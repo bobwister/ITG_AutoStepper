@@ -1,0 +1,771 @@
+"""Local web server behind the interface.
+
+All work happens on this machine: songs are analyzed in a single worker thread
+and the interface polls ``/api/state`` for progress. Nothing is sent anywhere.
+"""
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import traceback
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import soundfile as sf
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel
+
+from . import generate, metrics, parity, rating, simfile
+from .simfile import Chart, ROWS_PER_MEASURE, Timing
+
+WEB_DIR = Path(__file__).parent / "web"
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+CONFIG_PATH = Path(os.environ.get("AUTOSTEPPER_CONFIG", PROJECT_DIR / "autostepper_config.json"))
+ACCEPTED_AUDIO = simfile.AUDIO_SUFFIXES
+ITGMANIA_SONGS = Path(r"C:\Jeux\ITGmania\Songs")
+
+# Runs in its own process: Tk only behaves on the main thread of a program.
+_CHART_PICKER = """
+import sys
+import tkinter
+from tkinter import filedialog
+
+root = tkinter.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+print(filedialog.askopenfilename(
+    parent=root, title="Ouvrir une chart à analyser", initialdir=sys.argv[1] or None,
+    filetypes=[("Simfiles", "*.ssc *.sm"), ("Tous les fichiers", "*.*")]) or "")
+"""
+
+
+# ---------------------------------------------------------------------------
+# Session state
+# ---------------------------------------------------------------------------
+@dataclass
+class SongEntry:
+    id: str
+    name: str
+    path: Path
+    status: str = "pending"   # pending, analyzing, ready, generating, done, error
+    progress: float = 0.0
+    label: str = "En attente"
+    error: str = ""
+    analysis: Optional[generate.SongAnalysis] = None
+    charts: dict[str, Chart] = field(default_factory=dict)
+    reports: dict[str, dict] = field(default_factory=dict)
+    title: str = ""
+    artist: str = ""
+    credit: str = "AutoStepper"
+    exported_to: str = ""
+    # Set when this entry is an existing simfile opened for analysis.
+    song: Optional[simfile.Song] = None
+    has_audio: bool = True
+    edited: bool = False
+    skipped_charts: int = 0  # charts of other game modes: kept when saving, not analyzed
+
+    @property
+    def exportable(self) -> bool:
+        # An opened simfile already exists on disk: only changes are worth writing.
+        return bool(self.charts) and (self.song is None or self.edited)
+
+    @property
+    def opened_label(self) -> str:
+        return "Chart existante" if self.has_audio else "Chart existante, sans audio"
+
+
+class Session:
+    def __init__(self) -> None:
+        self.songs: dict[str, SongEntry] = {}
+        self.order: list[str] = []
+        self.tasks: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self.upload_dir = Path(tempfile.mkdtemp(prefix="autostepper_"))
+        self.config = self._load_config()
+        self.lock = threading.Lock()
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def _load_config(self) -> dict[str, Any]:
+        config = {"output_dir": str(PROJECT_DIR / "output")}
+        if CONFIG_PATH.exists():
+            try:
+                config.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                pass  # a damaged settings file falls back on defaults
+        return config
+
+    def save_config(self) -> None:
+        CONFIG_PATH.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+
+    def _worker(self) -> None:
+        while True:
+            task = self.tasks.get()
+            try:
+                task()
+            except Exception:  # keep the worker alive whatever a task does
+                traceback.print_exc()
+
+    def get(self, song_id: str) -> SongEntry:
+        entry = self.songs.get(song_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Chanson inconnue")
+        return entry
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.upload_dir, ignore_errors=True)
+
+
+session = Session()
+atexit.register(session.cleanup)
+app = FastAPI(title="ITG AutoStepper")
+# Local tool: refuse requests that don't address this machine by name.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+# ---------------------------------------------------------------------------
+# Payloads
+# ---------------------------------------------------------------------------
+class DifficultyPayload(BaseModel):
+    slot: str
+    meter: Optional[int] = None
+    stream: Optional[float] = None
+    speed: Optional[float] = None
+    tech: Optional[float] = None
+    seed: Optional[int] = None
+
+
+class GeneratePayload(BaseModel):
+    song_ids: list[str]
+    difficulties: list[DifficultyPayload]
+    seed: int = 1
+
+
+class TimingPayload(BaseModel):
+    bpm: Optional[float] = None
+    offset: Optional[float] = None
+    bpms: Optional[list[list[float]]] = None
+
+
+class ChartPayload(BaseModel):
+    rows: list[list[Any]]
+    meter: Optional[int] = None
+    description: Optional[str] = None
+
+
+class MetadataPayload(BaseModel):
+    title: Optional[str] = None
+    artist: Optional[str] = None
+    credit: Optional[str] = None
+    slot: Optional[str] = None  # the credit of this chart only, as opened simfiles have one per chart
+
+
+class ExportPayload(BaseModel):
+    song_ids: Optional[list[str]] = None
+    output_dir: Optional[str] = None
+
+
+class ConfigPayload(BaseModel):
+    output_dir: str
+
+
+class EstimatePayload(BaseModel):
+    song_id: Optional[str] = None
+    difficulties: list[DifficultyPayload]
+
+
+# ---------------------------------------------------------------------------
+# Serialization
+# ---------------------------------------------------------------------------
+def _timing_dict(timing: Timing) -> dict:
+    return {"offset": timing.offset, "bpms": timing.bpms, "stops": timing.stops,
+            "delays": timing.delays, "warps": timing.warps}
+
+
+def _timing_of(entry: SongEntry, chart: Chart) -> Timing:
+    return chart.timing or entry.analysis.timing
+
+
+def _summary(entry: SongEntry) -> dict:
+    analysis = entry.analysis
+    return {
+        "id": entry.id, "name": entry.name, "status": entry.status,
+        "progress": round(entry.progress, 3), "label": entry.label, "error": entry.error,
+        "title": entry.title, "artist": entry.artist,
+        "bpm": analysis.bpm if analysis else None,
+        "duration": analysis.duration if analysis else None,
+        "charts": [{"slot": slot, "meter": chart.meter} for slot, chart in entry.charts.items()],
+        "exported_to": entry.exported_to,
+        "source": "simfile" if entry.song else "audio",
+        "has_audio": entry.has_audio, "edited": entry.edited, "exportable": entry.exportable,
+    }
+
+
+def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, rated: Optional[float] = None) -> dict:
+    counts, rows, annotations = parity.analyze(chart, timing)
+    stats = metrics.chart_stats(chart, timing)
+    if rated is None:
+        rated = rating.predict_meter(chart, timing, counts)
+    feet = {}
+    tech_rows = {}
+    for row, notes in zip(rows, annotations):
+        feet[row.row] = _feet_of(row)
+        if notes:
+            tech_rows[row.row] = notes
+    return {
+        "rated": round(rated, 2),
+        "stats": {
+            "notes": stats.notes, "steps": stats.steps, "jumps": stats.jumps, "hands": stats.hands,
+            "holds": stats.holds, "rolls": stats.rolls, "mines": stats.mines,
+            "avg_nps": round(stats.avg_nps, 2), "peak_nps": round(stats.peak_nps, 2),
+            "stream_measures": stats.stream_measures, "break_measures": stats.break_measures,
+            "breakdown": stats.breakdown, "seconds": round(stats.seconds, 1),
+        },
+        "nps": [round(value, 2) for value in stats.nps],
+        "per_measure": stats.per_measure,
+        "tech": {key: counts[key] for key in
+                 ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
+                  "jacks", "brackets", "doublesteps")},
+        "theme_tech": metrics.theme_techniques(chart),
+        "feet": feet,
+        "tech_rows": tech_rows,
+        "radar": metrics.radar_values(chart, timing, analysis.duration),
+    }
+
+
+def _feet_of(row: parity.Row) -> str:
+    """One character per column: l/r for the foot on a note of this row."""
+    out = []
+    for column in range(4):
+        if row.note_mask & (1 << column):
+            foot = row.columns[column]
+            out.append("l" if foot in (parity.LEFT_HEEL, parity.LEFT_TOE) else "r" if foot else "-")
+        else:
+            out.append("-")
+    return "".join(out)
+
+
+def _chart_dict(entry: SongEntry, slot: str) -> dict:
+    chart = entry.charts[slot]
+    return {
+        "slot": slot, "name": generate.SLOT_NAMES.get(chart.difficulty, slot), "meter": chart.meter,
+        "description": chart.description, "credit": chart.credit,
+        "rows": [[row, line] for row, line in chart.sorted_rows()],
+        "report": entry.reports.get(slot, {}),
+        "timing": _timing_dict(chart.timing) if chart.timing else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Tasks
+# ---------------------------------------------------------------------------
+def _analysis_task(entry: SongEntry) -> Callable[[], None]:
+    def run() -> None:
+        entry.status, entry.label, entry.progress = "analyzing", "Analyse audio", 0.0
+
+        def report(fraction: float, label: str) -> None:
+            entry.progress, entry.label = fraction, label
+
+        try:
+            entry.analysis = generate.analyze_song(entry.path, report)
+            entry.title = entry.title or entry.analysis.title
+            entry.artist = entry.artist or entry.analysis.artist
+            entry.status, entry.label, entry.progress = "ready", "Prête", 1.0
+        except sf.LibsndfileError:
+            entry.status, entry.label = "error", "Erreur d'analyse"
+            entry.error = "Fichier audio illisible ou corrompu"
+        except Exception as error:  # surface the failure in the queue
+            traceback.print_exc()
+            entry.status, entry.label, entry.error = "error", "Erreur d'analyse", str(error)
+
+    return run
+
+
+def _generation_task(entry: SongEntry, difficulties: list[DifficultyPayload], seed: int) -> Callable[[], None]:
+    def run() -> None:
+        if entry.analysis is None:
+            entry.status, entry.label, entry.error = "error", "Analyse manquante", "Analyse manquante"
+            return
+        entry.status, entry.error = "generating", ""
+        total = max(len(difficulties), 1)
+        try:
+            for index, wanted in enumerate(difficulties):
+                def report(fraction: float, label: str, position: int = index, slot: str = wanted.slot) -> None:
+                    entry.progress = (position + fraction) / total
+                    entry.label = f"{generate.SLOT_NAMES.get(slot, slot)} : {label}"
+
+                request = generate.ChartRequest(
+                    slot=wanted.slot, meter=wanted.meter, stream=wanted.stream, speed=wanted.speed,
+                    tech=wanted.tech, seed=(wanted.seed if wanted.seed is not None else seed) + index * 101,
+                    credit=entry.credit,
+                )
+                chart, report_data = generate.generate_chart(entry.analysis, request, report)
+                entry.charts[wanted.slot] = chart
+                entry.reports[wanted.slot] = _report_dict(chart, entry.analysis.timing, entry.analysis, report_data.rated)
+                entry.reports[wanted.slot]["stream_flags"] = report_data.stream_flags
+            entry.status, entry.label, entry.progress = "done", "Terminé", 1.0
+        except Exception as error:  # surface the failure in the queue
+            traceback.print_exc()
+            entry.status, entry.label, entry.error = "error", "Erreur de génération", str(error)
+
+    return run
+
+
+def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Path]) -> Callable[[], None]:
+    def run() -> None:
+        entry.status, entry.label, entry.progress = "analyzing", "Lecture de la chart", 0.0
+        try:
+            entry.analysis = generate.simfile_analysis(song, audio_path)
+            # The analysis of the feet only knows the four panels of dance-single.
+            singles = [chart for chart in song.charts if chart.steps_type == "dance-single"]
+            if not singles:
+                raise ValueError("Aucune chart dance-single dans ce fichier")
+            charts: dict[str, Chart] = {}
+            reports: dict[str, dict] = {}
+            for index, chart in enumerate(singles):
+                # A simfile can hold several charts of one difficulty, usually Edits.
+                slot, number = chart.difficulty, 1
+                while slot in charts:
+                    number += 1
+                    slot = f"{chart.difficulty}-{number}"
+                entry.label = f"Analyse des pieds : {generate.SLOT_NAMES.get(chart.difficulty, slot)}"
+                entry.progress = index / len(singles)
+                reports[slot] = _report_dict(chart, song.chart_timing(chart), entry.analysis)
+                charts[slot] = chart
+            entry.charts, entry.reports = charts, reports
+            entry.skipped_charts = len(song.charts) - len(singles)
+            entry.status, entry.label, entry.progress = "done", entry.opened_label, 1.0
+        except Exception as error:  # surface the failure in the queue
+            traceback.print_exc()
+            entry.status, entry.label, entry.error = "error", "Chart illisible", str(error)
+
+    return run
+
+
+def _open_simfile(path: Path) -> SongEntry:
+    """Queue a simfile for analysis.
+
+    Its audio is copied to the session folder like any upload, so that originals are
+    only ever read, and removing the song from the queue can't touch them.
+    """
+    song_id = uuid.uuid4().hex[:12]
+    folder = session.upload_dir / song_id
+    folder.mkdir(parents=True)
+    entry = SongEntry(id=song_id, name=path.name, path=folder / path.name, credit="")
+    session.songs[song_id] = entry
+    session.order.append(song_id)
+    try:
+        song = simfile.load(path)
+        music = simfile.find_music(song)
+        if music is not None:
+            entry.path = folder / music.name
+            shutil.copy2(music, entry.path)
+    except (OSError, ValueError) as error:
+        entry.status, entry.label, entry.error = "error", "Chart illisible", str(error)
+        return entry
+    entry.song = song
+    entry.has_audio = music is not None
+    entry.title = song.title or path.stem
+    entry.artist = song.artist
+    entry.credit = song.tags.get("CREDIT", "")
+    session.tasks.put(_simfile_task(entry, song, entry.path if entry.has_audio else None))
+    return entry
+
+
+def _opened(entries: list[SongEntry]) -> dict:
+    return {"created": [entry.id for entry in entries],
+            "without_audio": [entry.title or entry.name for entry in entries if not entry.has_audio]}
+
+
+def _safe_name(name: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")
+    return cleaned or "Song"
+
+
+def _export_target(entry: SongEntry, output_dir: Path) -> Path:
+    name = _safe_name(entry.title or entry.path.stem)
+    return output_dir / name / f"{name}.ssc"
+
+
+def _export(entry: SongEntry, output_dir: Path) -> Path:
+    if entry.analysis is None or not entry.charts:
+        raise HTTPException(status_code=400, detail=f"{entry.name} : aucune chart à exporter")
+    target = _export_target(entry, output_dir)
+    folder = target.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    music_name = _safe_name(entry.path.name)
+    target_music = folder / music_name
+    if entry.has_audio and entry.path.resolve() != target_music.resolve():
+        shutil.copy2(entry.path, target_music)
+    if entry.song is not None:
+        song = entry.song
+        song.tags["TITLE"] = entry.title
+        song.tags["ARTIST"] = entry.artist
+        if entry.has_audio:
+            song.tags["MUSIC"] = music_name
+        # Saving over a simfile can replace someone's work: the first version stays
+        # next to it, under the extension the game itself uses for its backups.
+        backup = target.with_name(f"{target.name}.old")
+        if target.exists() and not backup.exists():
+            shutil.copy2(target, backup)
+    else:
+        order = {name: i for i, name in enumerate(simfile.DIFFICULTIES)}
+        charts = [entry.charts[slot] for slot in sorted(entry.charts, key=lambda s: order.get(s, 9))]
+        song = generate.build_song(entry.analysis, charts)
+        song.tags["TITLE"] = entry.title
+        song.tags["ARTIST"] = entry.artist
+        song.tags["MUSIC"] = music_name
+        song.tags["CREDIT"] = entry.credit
+    simfile.save(song, target)
+    entry.exported_to = str(target)
+    return target
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+@app.get("/", response_class=HTMLResponse)
+def index() -> HTMLResponse:
+    return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/api/state")
+def state() -> dict:
+    return {"songs": [_summary(session.songs[i]) for i in session.order], "config": session.config,
+            "itgmania_songs": str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else ""}
+
+
+@app.post("/api/songs")
+async def upload(files: list[UploadFile] = File(...)) -> dict:
+    created, refused = [], []
+    for upload_file in files:
+        filename = Path(upload_file.filename or "song.ogg").name
+        if Path(filename).suffix.lower() not in ACCEPTED_AUDIO:
+            refused.append(filename)
+            continue
+        song_id = uuid.uuid4().hex[:12]
+        folder = session.upload_dir / song_id
+        folder.mkdir(parents=True)
+        path = folder / filename
+        await _save_upload(upload_file, path)
+        entry = SongEntry(id=song_id, name=filename, path=path)
+        session.songs[song_id] = entry
+        session.order.append(song_id)
+        session.tasks.put(_analysis_task(entry))
+        created.append(song_id)
+    return {"created": created, "refused": refused}
+
+
+async def _save_upload(upload_file: UploadFile, path: Path) -> None:
+    with path.open("wb") as handle:
+        while chunk := await upload_file.read(1 << 20):
+            handle.write(chunk)
+
+
+@app.post("/api/charts")
+async def upload_charts(files: list[UploadFile] = File(...)) -> dict:
+    """Open existing simfiles, sent along with the audio files of the same folder."""
+    batch = session.upload_dir / f"batch_{uuid.uuid4().hex[:12]}"
+    batch.mkdir(parents=True)
+    try:
+        saved: list[Path] = []
+        refused: list[str] = []
+        for upload_file in files:
+            filename = Path(upload_file.filename or "").name
+            if Path(filename).suffix.lower() not in ACCEPTED_AUDIO | simfile.SIMFILE_SUFFIXES or filename.startswith("._"):
+                refused.append(filename)
+                continue
+            saved.append(batch / filename)
+            await _save_upload(upload_file, saved[-1])
+        # Folders often hold the same song twice: like the game, prefer the .ssc.
+        newer = {path.stem.lower() for path in saved if path.suffix.lower() == ".ssc"}
+        simfiles = [path for path in saved if path.suffix.lower() == ".ssc"
+                    or (path.suffix.lower() == ".sm" and path.stem.lower() not in newer)]
+        if not simfiles:
+            raise HTTPException(status_code=400, detail="Aucun fichier .ssc ou .sm reçu")
+        return _opened([_open_simfile(path) for path in simfiles]) | {"refused": refused}
+    finally:
+        shutil.rmtree(batch, ignore_errors=True)
+
+
+@app.post("/api/charts/browse")
+def browse_chart() -> dict:
+    """Ask for a simfile with the system's file dialog.
+
+    Unlike a browser, it gives the file's real location, so its audio comes with it.
+    """
+    start = session.config.get("chart_dir") or (str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else "")
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", _CHART_PICKER, start], capture_output=True, encoding="utf-8", check=True,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.CalledProcessError) as error:
+        traceback.print_exc()
+        raise HTTPException(status_code=501, detail="Sélecteur de fichiers indisponible : déposez le dossier de la chanson") from error
+    chosen = result.stdout.strip()
+    if not chosen:
+        return _opened([])
+    path = Path(chosen)
+    if path.suffix.lower() not in simfile.SIMFILE_SUFFIXES:
+        raise HTTPException(status_code=400, detail=f"{path.name} n'est pas un fichier .ssc ou .sm")
+    session.config["chart_dir"] = str(path.parent.parent)  # next time, open on the same pack
+    session.save_config()
+    return _opened([_open_simfile(path)])
+
+
+@app.delete("/api/songs/{song_id}")
+def delete_song(song_id: str) -> dict:
+    session.get(song_id)
+    session.order.remove(song_id)
+    del session.songs[song_id]
+    shutil.rmtree(session.upload_dir / song_id, ignore_errors=True)
+    return {"ok": True}
+
+
+@app.get("/api/songs/{song_id}")
+def song_detail(song_id: str) -> dict:
+    entry = session.get(song_id)
+    analysis = entry.analysis
+    result = _summary(entry)
+    if analysis is not None:
+        result["analysis"] = {
+            "timing": _timing_dict(analysis.timing),
+            "confidence": round(analysis.tempo_confidence, 3),
+            "candidates": analysis.tempo_candidates[:5],
+            "silences": analysis.silences,
+            "first_sound": analysis.first_sound,
+            "last_sound": analysis.last_sound,
+            "sample_start": analysis.sample_start,
+            "natural_meter": round(analysis.natural_meter, 1),
+            "sections": [asdict(section) for section in analysis.sections],
+            "waveform": [round(float(v), 3) for v in analysis.waveform],
+            "flux": [round(float(v), 3) for v in analysis.flux_curve],
+            "repeat_of": [int(v) for v in analysis.repeat_of],
+        }
+        result["credit"] = entry.credit
+        result["chart_data"] = {slot: _chart_dict(entry, slot) for slot in entry.charts}
+    if entry.song is not None:
+        result["music"] = entry.song.music
+        result["skipped_charts"] = entry.skipped_charts
+    return result
+
+
+@app.get("/api/songs/{song_id}/audio")
+def song_audio(song_id: str) -> FileResponse:
+    entry = session.get(song_id)
+    if not entry.has_audio:
+        raise HTTPException(status_code=404, detail="Pas d'audio pour cette chart")
+    return FileResponse(entry.path)
+
+
+@app.post("/api/generate")
+def start_generation(payload: GeneratePayload) -> dict:
+    if not payload.difficulties:
+        raise HTTPException(status_code=400, detail="Aucune difficulté sélectionnée")
+    started = []
+    for song_id in payload.song_ids:
+        entry = session.get(song_id)
+        if entry.status in ("error",) and entry.analysis is None:
+            continue
+        if entry.song is not None:
+            continue  # an opened chart is there to be inspected, not replaced
+        entry.status, entry.label, entry.progress = "pending", "En file d'attente", 0.0
+        session.tasks.put(_generation_task(entry, payload.difficulties, payload.seed))
+        started.append(song_id)
+    return {"started": started}
+
+
+@app.post("/api/songs/{song_id}/timing")
+def change_timing(song_id: str, payload: TimingPayload) -> dict:
+    entry = session.get(song_id)
+    if entry.analysis is None:
+        raise HTTPException(status_code=400, detail="Analyse en cours")
+    current = entry.analysis.timing
+    if payload.bpm is not None and payload.bpm <= 0:
+        raise HTTPException(status_code=400, detail="BPM invalide")
+    bpms = current.bpms
+    if payload.bpms:
+        bpms = [(float(a), float(b)) for a, b in payload.bpms]
+    elif payload.bpm is not None:
+        bpms = [(0.0, float(payload.bpm))]
+    offset = current.offset if payload.offset is None else float(payload.offset)
+    timing = Timing(offset=offset, bpms=bpms, stops=current.stops, delays=current.delays, warps=current.warps,
+                    fakes=current.fakes)
+
+    only_offset = bpms == current.bpms
+    opened = entry.song is not None
+    changed = not only_offset or offset != current.offset
+    entry.status, entry.label = "analyzing", "Recalage de la grille"
+
+    def run() -> None:
+        try:
+            if opened:
+                # Nothing was derived from this timing: the file's grid simply moves.
+                entry.analysis.timing = entry.song.timing = timing
+                entry.edited = entry.edited or changed
+            else:
+                entry.analysis = generate.reanalyze_with_timing(entry.analysis, timing)
+            if only_offset or opened:
+                # Notes keep their rows: only their timing moved.
+                for slot, chart in entry.charts.items():
+                    entry.reports[slot] = _report_dict(chart, _timing_of(entry, chart), entry.analysis) | {
+                        "stream_flags": entry.reports.get(slot, {}).get("stream_flags", [])}
+            else:
+                # Rows no longer mean the same thing: charts must be regenerated.
+                entry.charts.clear()
+                entry.reports.clear()
+            entry.status = "done" if entry.charts else "ready"
+            entry.label = entry.opened_label if opened else "Grille recalée"
+        except Exception as error:  # surface the failure in the queue
+            traceback.print_exc()
+            entry.status, entry.label, entry.error = "error", "Erreur de recalage", str(error)
+
+    session.tasks.put(run)
+    return {"ok": True, "charts_kept": only_offset or opened}
+
+
+@app.put("/api/songs/{song_id}/charts/{slot}")
+def update_chart(song_id: str, slot: str, payload: ChartPayload) -> dict:
+    entry = session.get(song_id)
+    if entry.analysis is None:
+        raise HTTPException(status_code=400, detail="Analyse manquante")
+    chart = entry.charts.get(slot)
+    if chart is None:
+        if entry.song is not None:
+            raise HTTPException(status_code=404, detail="Chart inconnue")
+        chart = Chart(difficulty=slot, credit=entry.credit)
+        entry.charts[slot] = chart
+    rows: dict[int, str] = {}
+    for row, line in payload.rows:
+        line = str(line)
+        if len(line) == 4 and set(line) <= set("01234MFLK") and line != "0000":
+            rows[int(row)] = line
+    chart.rows = rows
+    chart.raw_notes = ""  # the notes as read no longer stand
+    entry.edited = True
+    if payload.meter is not None:
+        chart.meter = int(payload.meter)
+    if payload.description is not None:
+        chart.description = payload.description
+    timing = _timing_of(entry, chart)
+    chart.radar = metrics.format_radar(metrics.radar_values(chart, timing, entry.analysis.duration))
+    previous = entry.reports.get(slot, {})
+    entry.reports[slot] = _report_dict(chart, timing, entry.analysis) | {
+        "stream_flags": previous.get("stream_flags", [])}
+    return {"report": entry.reports[slot], "meter": chart.meter}
+
+
+@app.delete("/api/songs/{song_id}/charts/{slot}")
+def delete_chart(song_id: str, slot: str) -> dict:
+    entry = session.get(song_id)
+    chart = entry.charts.pop(slot, None)
+    entry.reports.pop(slot, None)
+    if entry.song is not None and chart is not None:
+        entry.song.charts = [other for other in entry.song.charts if other is not chart]
+        entry.edited = True
+    return {"ok": True}
+
+
+@app.post("/api/songs/{song_id}/metadata")
+def change_metadata(song_id: str, payload: MetadataPayload) -> dict:
+    entry = session.get(song_id)
+    if payload.title is not None:
+        entry.title = payload.title
+    if payload.artist is not None:
+        entry.artist = payload.artist
+    if payload.credit is not None:
+        if payload.slot is not None:
+            if payload.slot not in entry.charts:
+                raise HTTPException(status_code=404, detail="Chart inconnue")
+            entry.charts[payload.slot].credit = payload.credit
+        else:
+            entry.credit = payload.credit
+            for chart in entry.charts.values():
+                chart.credit = payload.credit
+    if entry.song is not None:
+        entry.edited = True
+    return {"ok": True}
+
+
+@app.post("/api/export")
+def export_songs(payload: ExportPayload) -> dict:
+    output = Path(payload.output_dir or session.config["output_dir"])
+    ids = payload.song_ids or [i for i in session.order if session.songs[i].exportable]
+    written = []
+    errors = []
+    targets = set()
+    for song_id in ids:
+        entry = session.get(song_id)
+        # A generated song and the existing chart of that song easily share a title.
+        target = _export_target(entry, output)
+        if target in targets:
+            errors.append(f"{entry.name} : non enregistrée, une autre chanson de la liste porte le même titre. Changez son titre.")
+            continue
+        targets.add(target)
+        try:
+            written.append(str(_export(entry, output)))
+            if not entry.has_audio:
+                errors.append(f"{entry.name} : enregistrée sans audio, à placer à côté du .ssc")
+        except (OSError, HTTPException) as error:
+            errors.append(f"{entry.name} : {getattr(error, 'detail', error)}")
+    return {"written": written, "errors": errors}
+
+
+@app.post("/api/estimate")
+def estimate(payload: EstimatePayload) -> dict:
+    """What each setting will mean for this song: live feedback for the sliders."""
+    analysis = None
+    if payload.song_id and payload.song_id in session.songs and session.songs[payload.song_id].song is None:
+        analysis = session.songs[payload.song_id].analysis
+    natural = analysis.natural_meter if analysis else 11.0
+    bpm = analysis.bpm if analysis else 140.0
+    results = {}
+    for wanted in payload.difficulties:
+        meter = wanted.meter if wanted.meter is not None else generate.auto_meter_for_slot(wanted.slot, natural)
+        request = generate.ChartRequest(slot=wanted.slot, meter=meter, stream=wanted.stream,
+                                        speed=wanted.speed, tech=wanted.tech)
+        limits = generate.compute_limits(meter, request, bpm)
+        tech = generate.tech_targets(meter, wanted.tech)
+        results[wanted.slot] = {
+            "meter": meter,
+            "target_nps": round(limits.target_nps, 1),
+            "max_nps": round(limits.max_nps, 1),
+            "stream_percent": round(limits.stream_share * 100),
+            "stream_note": {1: "noires", 2: "croches", 4: "doubles"}.get(limits.unit, ""),
+            "tech_per_100": round(tech.crossovers + tech.footswitches + tech.sideswitches
+                                  + tech.jacks + tech.brackets + tech.doublesteps, 1),
+            "bursts": (wanted.speed is not None and wanted.speed >= 0.6) or (wanted.speed is None and meter >= 13),
+        }
+    return {"natural_meter": round(natural, 1), "bpm": bpm, "results": results}
+
+
+@app.post("/api/open_folder")
+def open_folder(payload: ConfigPayload) -> dict:
+    """Show a folder in the file explorer."""
+    folder = Path(payload.output_dir)
+    folder = folder if folder.is_dir() else folder.parent
+    if not folder.is_dir():
+        raise HTTPException(status_code=404, detail="Dossier introuvable")
+    os.startfile(str(folder))  # noqa: S606 - local, user-chosen path, Windows only
+    return {"ok": True}
+
+
+@app.post("/api/config")
+def set_config(payload: ConfigPayload) -> dict:
+    session.config["output_dir"] = payload.output_dir
+    session.save_config()
+    return session.config
+
+
+app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")

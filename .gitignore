@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated charts and local settings
+output/
+autostepper_config.json
+
+# Reference-pack caches and evaluation results (rebuilt by tools/)
+data/

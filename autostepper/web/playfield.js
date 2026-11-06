@@ -1,0 +1,1025 @@
+// Scrolling chart: live preview with audio, and editor when paused.
+//
+// Notes scroll upward onto the receptors, as in the game. All arrows are drawn
+// from vector shapes here and cached as sprites.
+
+export const ROWS_PER_BEAT = 48;
+export const ROWS_PER_MEASURE = 192;
+
+/** Beat <-> second conversion, mirrors autostepper/simfile.py. */
+export class Timing {
+  constructor({ offset = 0, bpms = [[0, 120]], stops = [], delays = [], warps = [] } = {}) {
+    this.offset = offset;
+    this.bpms = bpms.map((p) => [...p]).sort((a, b) => a[0] - b[0]);
+    this.stops = stops.map((p) => [...p]).sort((a, b) => a[0] - b[0]);
+    const pauseAt = (pauses) => {
+      const at = new Map();
+      for (const [beat, seconds] of pauses) at.set(beat, (at.get(beat) || 0) + seconds);
+      return at;
+    };
+    const stopAt = pauseAt(this.stops);
+    const delayAt = pauseAt(delays);
+    const knots = [...new Set([
+      0, ...this.bpms.map((p) => p[0]), ...stopAt.keys(), ...delayAt.keys(),
+      ...warps.flatMap(([beat, length]) => [beat, beat + length]),
+    ])].sort((a, b) => a - b);
+    const first = this.bpms[0][1];
+    this.leadSpb = first > 0 ? 60 / first : 0;
+    this.beats = [];
+    this.noteTime = [];
+    this.postTime = [];
+    this.spb = [];
+    let now = -offset;
+    let previous = 0;
+    for (const beat of knots) {
+      if (beat < 0) continue;
+      if (this.spb.length) now += (beat - previous) * this.spb[this.spb.length - 1];
+      const noteTime = now + (delayAt.get(beat) || 0);
+      now = noteTime + (stopAt.get(beat) || 0);
+      let bpm = first;
+      for (const [b, value] of this.bpms) { if (b <= beat) bpm = value; else break; }
+      const warped = warps.some(([start, length]) => start <= beat && beat < start + length);
+      this.beats.push(beat);
+      this.noteTime.push(noteTime);
+      this.postTime.push(now);
+      this.spb.push(bpm > 0 && !warped ? 60 / bpm : 0);
+      previous = beat;
+    }
+  }
+
+  beatToSec(beat) {
+    let i = upperBound(this.beats, beat) - 1;
+    if (i < 0) return -this.offset + beat * this.leadSpb;
+    if (beat === this.beats[i]) return this.noteTime[i];
+    return this.postTime[i] + (beat - this.beats[i]) * this.spb[i];
+  }
+
+  secToBeat(seconds) {
+    if (seconds < this.noteTime[0]) return this.leadSpb ? (seconds + this.offset) / this.leadSpb : 0;
+    let i = upperBound(this.noteTime, seconds) - 1;
+    if (seconds <= this.postTime[i]) return this.beats[i];
+    const spb = this.spb[i];
+    return spb > 0 ? this.beats[i] + (seconds - this.postTime[i]) / spb : this.beats[i];
+  }
+}
+
+function upperBound(list, value) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (list[middle] <= value) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+
+function lowerBound(list, value) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (list[middle] < value) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+
+// Note colours by quantization (rows per note value).
+const QUANT_COLORS = [
+  [48, "#ff2d55"], [24, "#2f8dff"], [16, "#b24dff"], [12, "#ffd60a"],
+  [8, "#ff5fd2"], [6, "#ff8c1a"], [4, "#25e0e0"], [3, "#3ddc5a"],
+];
+function quantColor(row) {
+  for (const [rows, color] of QUANT_COLORS) if (row % rows === 0) return color;
+  return "#9aa7b8";
+}
+// Grid values (rows per step) in the order Left/Right cycles through them.
+export const SNAPS = [48, 24, 16, 12, 8, 6, 4, 3, 1];
+export const SNAP_LABELS = { 48: "4e", 24: "8e", 16: "12e", 12: "16e", 8: "24e", 6: "32e", 4: "48e", 3: "64e", 1: "192e" };
+export const snapColor = (snap) => quantColor(snap);
+const DIGIT_CODES = ["Digit1", "Digit2", "Digit3", "Digit4"];
+const ARROW_ROTATION = [-Math.PI / 2, Math.PI, 0, Math.PI / 2]; // left, down, up, right
+const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JK: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff" };
+const FOOT_COLORS = { l: "#5ec8ff", r: "#ffa35e" };
+
+function arrowPath(ctx, size) {
+  // Up-pointing chevron arrow in a box of side `size`, centered on the origin.
+  const s = size / 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -s);
+  ctx.lineTo(s, 0);
+  ctx.lineTo(s * 0.62, s * 0.34);
+  ctx.lineTo(s * 0.26, -0.02 * s);
+  ctx.lineTo(s * 0.26, s);
+  ctx.lineTo(-s * 0.26, s);
+  ctx.lineTo(-s * 0.26, -0.02 * s);
+  ctx.lineTo(-s * 0.62, s * 0.34);
+  ctx.lineTo(-s, 0);
+  ctx.closePath();
+}
+
+export class Playfield {
+  constructor(canvas, callbacks = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.callbacks = callbacks;
+    this.rows = new Map();
+    this.sortedRows = [];
+    this.holds = [];
+    this.timing = new Timing();
+    this.report = null;
+    this.color = "#00c8de";
+    this.duration = 0;
+    this.xmod = 3;
+    this.snap = 12;
+    this.held = new Map();
+    this.shiftDown = false;
+    this.tool = "tap";
+    this.showFeet = true;
+    this.showTech = true;
+    this.claps = true;
+    this.volume = 0.8;
+    this.rate = 1;
+    this.cursorBeat = 0;
+    this.hover = null;
+    this.selection = null;
+    this.clipboard = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.playing = false;
+    this.sprites = new Map();
+    this.flashes = [0, 0, 0, 0];
+    this.pressed = [0, 0, 0, 0];
+    this.audioCtx = null;
+    this.buffer = null;
+    this.source = null;
+    this.gain = null;
+    this.drag = null;
+    this.dirty = true;
+    this.clapIndex = 0;
+    this._bindEvents();
+    this._resize();
+    new ResizeObserver(() => this._resize()).observe(canvas);
+    requestAnimationFrame((t) => this._frame(t));
+  }
+
+  // ---------- data ----------
+  load({ rows, timing, report, color, duration }) {
+    const keepPlaying = this.playing;
+    if (keepPlaying) this.pause();
+    this.rows = new Map(rows.map(([row, line]) => [row, line]));
+    this.timing = timing;
+    this.report = report || null;
+    this.color = color || this.color;
+    this.duration = duration || 0;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.selection = null;
+    this._reindex();
+    this.dirty = true;
+  }
+
+  setReport(report) { this.report = report; this.dirty = true; }
+
+  setTiming(timing) { this.timing = timing; this._reindex(); this.dirty = true; }
+
+  exportRows() { return [...this.rows.entries()].sort((a, b) => a[0] - b[0]); }
+
+  _reindex() {
+    this.sortedRows = [...this.rows.keys()].sort((a, b) => a - b);
+    this.holds = [];
+    const open = [null, null, null, null];
+    for (const row of this.sortedRows) {
+      const line = this.rows.get(row);
+      for (let c = 0; c < 4; c++) {
+        const ch = line[c];
+        if (ch === "2" || ch === "4") open[c] = { col: c, head: row, tail: null, roll: ch === "4" };
+        else if (ch === "3" && open[c]) {
+          open[c].tail = row;
+          this.holds.push(open[c]);
+          open[c] = null;
+        }
+      }
+    }
+    this.clapRows = this.sortedRows.filter((row) => /[124]/.test(this.rows.get(row)));
+    this.clapSeconds = this.clapRows.map((row) => this.timing.beatToSec(row / ROWS_PER_BEAT));
+  }
+
+  // ---------- editing ----------
+  _snapshot() {
+    this.undoStack.push(new Map(this.rows));
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  _changed() {
+    this._reindex();
+    this.dirty = true;
+    if (this.callbacks.onEdit) this.callbacks.onEdit();
+  }
+
+  undo() {
+    if (!this.undoStack.length) return;
+    this.redoStack.push(new Map(this.rows));
+    this.rows = this.undoStack.pop();
+    this._changed();
+  }
+
+  redo() {
+    if (!this.redoStack.length) return;
+    this.undoStack.push(new Map(this.rows));
+    this.rows = this.redoStack.pop();
+    this._changed();
+  }
+
+  _setCell(row, col, ch) {
+    const line = (this.rows.get(row) || "0000").split("");
+    line[col] = ch;
+    const text = line.join("");
+    if (text === "0000") this.rows.delete(row); else this.rows.set(row, text);
+  }
+
+  _holdAt(row, col) {
+    return this.holds.find((h) => h.col === col && row >= h.head && row <= h.tail) || null;
+  }
+
+  toggleNote(row, col, kind = "1") {
+    const hold = this._holdAt(row, col);
+    this._snapshot();
+    if (hold) {
+      if (row === hold.head || row === hold.tail) {
+        this._setCell(hold.head, col, "0");
+        this._setCell(hold.tail, col, "0");
+      } else {
+        this.undoStack.pop();
+        this._warn("Une note ne peut pas tomber sur un hold de la même colonne");
+        return;
+      }
+      this._changed();
+      return;
+    }
+    const current = (this.rows.get(row) || "0000")[col];
+    this._setCell(row, col, current === kind || (current !== "0" && kind === "1") ? "0" : kind);
+    this._changed();
+  }
+
+  eraseAt(row, col) {
+    const hold = this._holdAt(row, col);
+    if (hold) {
+      this._snapshot();
+      this._setCell(hold.head, col, "0");
+      this._setCell(hold.tail, col, "0");
+      this._changed();
+      return;
+    }
+    if ((this.rows.get(row) || "0000")[col] === "0") return;
+    this._snapshot();
+    this._setCell(row, col, "0");
+    this._changed();
+  }
+
+  addHold(startRow, endRow, col, roll) {
+    const head = Math.min(startRow, endRow);
+    const tail = Math.max(startRow, endRow);
+    if (tail - head < 3) return;
+    for (const row of this.sortedRows) {
+      if (row < head || row > tail) continue;
+      if (this.rows.get(row)[col] !== "0") {
+        this._warn("Ce hold chevauche une note existante");
+        return;
+      }
+    }
+    if (this._holdAt(head, col) || this._holdAt(tail, col)) {
+      this._warn("Ce hold chevauche un autre hold");
+      return;
+    }
+    this._snapshot();
+    this._setCell(head, col, roll ? "4" : "2");
+    this._setCell(tail, col, "3");
+    this._changed();
+  }
+
+  _selectedRows() {
+    if (!this.selection) return [];
+    const low = Math.min(this.selection.start, this.selection.end);
+    const high = Math.max(this.selection.start, this.selection.end);
+    return this.sortedRows.filter((row) => row >= low && row <= high);
+  }
+
+  applyAction(action) {
+    if (action === "paste") return this.paste();
+    if (!this.selection) { this._warn("Sélectionnez d'abord une zone avec Maj + glisser"); return; }
+    if (action === "copy") {
+      const low = Math.min(this.selection.start, this.selection.end);
+      this.clipboard = this._selectedRows().map((row) => [row - low, this.rows.get(row)]);
+      this._warn(`${this.clipboard.length} ligne(s) copiée(s)`);
+      return;
+    }
+    const rows = this._selectedRows();
+    if (!rows.length) return;
+    this._snapshot();
+    const swaps = { mirror: [3, 1, 2, 0], flip: [0, 2, 1, 3] };
+    for (const row of rows) {
+      const line = this.rows.get(row);
+      if (action === "delete") {
+        this.rows.delete(row);
+      } else {
+        const map = swaps[action];
+        this.rows.set(row, map.map((source) => line[source]).join(""));
+      }
+    }
+    if (action === "delete") this._sanitizeHolds();
+    this._changed();
+  }
+
+  paste() {
+    if (!this.clipboard || !this.clipboard.length) { this._warn("Rien à coller"); return; }
+    this._snapshot();
+    const base = this._cursorRow();
+    for (const [delta, line] of this.clipboard) this.rows.set(base + delta, line);
+    this._sanitizeHolds();
+    this._changed();
+  }
+
+  /** Removes orphan hold heads and tails left by partial deletions. */
+  _sanitizeHolds() {
+    const rows = [...this.rows.keys()].sort((a, b) => a - b);
+    const open = [null, null, null, null];
+    for (const row of rows) {
+      const line = this.rows.get(row);
+      for (let c = 0; c < 4; c++) {
+        const ch = line[c];
+        if (ch === "2" || ch === "4") {
+          if (open[c] !== null) this._setCell(open[c], c, "1");
+          open[c] = row;
+        } else if (ch === "3") {
+          if (open[c] === null) this._setCell(row, c, "0");
+          open[c] = null;
+        }
+      }
+    }
+    for (let c = 0; c < 4; c++) if (open[c] !== null) this._setCell(open[c], c, "1");
+  }
+
+  _warn(message) { if (this.callbacks.onWarn) this.callbacks.onWarn(message); }
+
+  _cursorRow() {
+    return Math.max(0, Math.round((this.cursorBeat * ROWS_PER_BEAT) / this.snap) * this.snap);
+  }
+
+  // ---------- geometry ----------
+  _resize() {
+    const ratio = window.devicePixelRatio || 1;
+    const rect = this.canvas.getBoundingClientRect();
+    this.width = Math.max(rect.width, 100);
+    this.height = Math.max(rect.height, 100);
+    this.canvas.width = Math.round(this.width * ratio);
+    this.canvas.height = Math.round(this.height * ratio);
+    this.ratio = ratio;
+    this.lane = Math.min(84, Math.max(46, this.height / 8.5));
+    this.fieldWidth = this.lane * 4;
+    this.fieldLeft = Math.round((this.width - this.fieldWidth) / 2);
+    this.receptorY = Math.round(Math.max(this.lane * 1.0, this.height * 0.15));
+    this.sprites.clear();
+    this.dirty = true;
+  }
+
+  _pxPerBeat() { return 48 * this.xmod; }
+  _yOfBeat(beat, nowBeat) { return this.receptorY + (beat - nowBeat) * this._pxPerBeat(); }
+  _beatOfY(y, nowBeat) { return nowBeat + (y - this.receptorY) / this._pxPerBeat(); }
+  _colOfX(x) {
+    const col = Math.floor((x - this.fieldLeft) / this.lane);
+    return col >= 0 && col < 4 ? col : -1;
+  }
+  _rowOfY(y) {
+    const row = Math.round((this._beatOfY(y, this.cursorBeat) * ROWS_PER_BEAT) / this.snap) * this.snap;
+    return Math.max(0, row);
+  }
+
+  // ---------- audio ----------
+  _ensureAudioContext() {
+    if (this.audioCtx) return;
+    this.audioCtx = new AudioContext();
+    this.gain = this.audioCtx.createGain();
+    this.gain.gain.value = this.volume;
+    this.gain.connect(this.audioCtx.destination);
+  }
+
+  /** No audio file: playback still scrolls and claps, over silence. */
+  setSilence(duration) {
+    this.audioUrl = null;
+    this._ensureAudioContext();
+    this.buffer = this.audioCtx.createBuffer(1, Math.max(1, Math.ceil(duration * 8000)), 8000);
+  }
+
+  async setAudio(url) {
+    this.buffer = null;
+    this.audioUrl = url;
+    this._ensureAudioContext();
+    const response = await fetch(url);
+    const data = await response.arrayBuffer();
+    if (this.audioUrl !== url) return;
+    const buffer = await this.audioCtx.decodeAudioData(data);
+    if (this.audioUrl !== url) return; // another song was opened during the decoding
+    this.buffer = buffer;
+    if (this.callbacks.onAudioReady) this.callbacks.onAudioReady();
+  }
+
+  setVolume(value) { this.volume = value; if (this.gain) this.gain.gain.value = value; }
+
+  setRate(value) {
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.rate = value;
+    if (wasPlaying) this.play();
+  }
+
+  currentSecond() {
+    if (this.playing && this.audioCtx) {
+      return this.startSecond + (this.audioCtx.currentTime - this.startContextTime) * this.rate;
+    }
+    return this.timing.beatToSec(this.cursorBeat);
+  }
+
+  async play() {
+    if (this.playing) return;
+    if (!this.buffer) { this._warn("Audio en cours de chargement…"); return; }
+    await this.audioCtx.resume();
+    const start = this.timing.beatToSec(this.cursorBeat);
+    const leadIn = Math.max(0, -start);
+    this.source = this.audioCtx.createBufferSource();
+    this.source.buffer = this.buffer;
+    this.source.playbackRate.value = this.rate;
+    this.source.connect(this.gain);
+    const startAt = this.audioCtx.currentTime + 0.06;
+    this.source.start(startAt + leadIn / this.rate, Math.max(0, start));
+    this.startContextTime = startAt;
+    this.startSecond = start;
+    this.clapIndex = lowerBound(this.clapSeconds, start);
+    this.playing = true;
+    this.source.onended = () => {
+      if (this.playing && this.currentSecond() >= this.buffer.duration - 0.2) this.pause();
+    };
+    if (this.callbacks.onPlayState) this.callbacks.onPlayState(true);
+  }
+
+  pause() {
+    if (!this.playing) return;
+    const second = this.currentSecond();
+    this.playing = false;
+    try { this.source.stop(); } catch { /* already stopped */ }
+    this.source = null;
+    this.cursorBeat = Math.max(0, this.timing.secToBeat(second));
+    this.dirty = true;
+    if (this.callbacks.onPlayState) this.callbacks.onPlayState(false);
+  }
+
+  toggle() { if (this.playing) this.pause(); else this.play(); }
+
+  seekSecond(second) {
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.cursorBeat = Math.max(0, this.timing.secToBeat(second));
+    this.dirty = true;
+    if (wasPlaying) this.play();
+  }
+
+  moveBeats(delta) {
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.cursorBeat = Math.max(0, this.cursorBeat + delta);
+    this.dirty = true;
+    if (wasPlaying) this.play();
+  }
+
+  moveSnap(direction) {
+    const row = this._cursorRow() + direction * this.snap;
+    this.cursorBeat = Math.max(0, row) / ROWS_PER_BEAT;
+    this._noteCursorMoved();
+    this.dirty = true;
+  }
+
+  _scheduleClaps(now) {
+    if (!this.claps || !this.gain) return;
+    const lookahead = now + 0.12 * this.rate;
+    while (this.clapIndex < this.clapSeconds.length && this.clapSeconds[this.clapIndex] < lookahead) {
+      const when = this.startContextTime + (this.clapSeconds[this.clapIndex] - this.startSecond) / this.rate;
+      this.clapIndex++;
+      if (when < this.audioCtx.currentTime) continue;
+      const oscillator = this.audioCtx.createOscillator();
+      const envelope = this.audioCtx.createGain();
+      oscillator.type = "square";
+      oscillator.frequency.value = 2200;
+      envelope.gain.setValueAtTime(0.22, when);
+      envelope.gain.exponentialRampToValueAtTime(0.001, when + 0.03);
+      oscillator.connect(envelope).connect(this.gain);
+      oscillator.start(when);
+      oscillator.stop(when + 0.035);
+    }
+  }
+
+  // ---------- input ----------
+  _bindEvents() {
+    const canvas = this.canvas;
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (e.ctrlKey) {
+        this.xmod = Math.min(8, Math.max(1, this.xmod + (e.deltaY < 0 ? 0.25 : -0.25)));
+        if (this.callbacks.onXmod) this.callbacks.onXmod(this.xmod);
+        this.dirty = true;
+        return;
+      }
+      if (this.playing) this.pause();
+      this.moveSnap(e.deltaY > 0 ? 1 : -1);
+    }, { passive: false });
+
+    const position = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (this.playing) return;
+      const { x, y } = position(e);
+      const col = this._colOfX(x);
+      const row = this._rowOfY(y);
+      this.hover = col >= 0 ? { col, row } : null;
+      if (this.drag && this.drag.kind === "selection") this.selection.end = row;
+      if (this.drag && this.drag.kind === "note") this.drag.endRow = row;
+      this.dirty = true;
+    });
+    canvas.addEventListener("pointerleave", () => { this.hover = null; this.dirty = true; });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.focus();
+      if (this.playing) return;
+      const { x, y } = position(e);
+      const col = this._colOfX(x);
+      const row = this._rowOfY(y);
+      canvas.setPointerCapture(e.pointerId);
+      if (e.shiftKey) {
+        this.selection = { start: row, end: row };
+        this.drag = { kind: "selection" };
+      } else if (e.button === 2) {
+        if (col >= 0) this.eraseAt(row, col);
+      } else if (col >= 0) {
+        this.drag = { kind: "note", col, startRow: row, endRow: row };
+        this.selection = null;
+      } else {
+        this.selection = null;
+      }
+      this.dirty = true;
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      if (!this.drag) return;
+      const drag = this.drag;
+      this.drag = null;
+      if (drag.kind === "note") {
+        if (Math.abs(drag.endRow - drag.startRow) >= this.snap && this.tool !== "mine") {
+          this.addHold(drag.startRow, drag.endRow, drag.col, this.tool === "roll");
+        } else if (this.tool === "roll") {
+          this._warn("Glissez pour dessiner un roll");
+        } else {
+          this.toggleNote(drag.startRow, drag.col, this.tool === "mine" ? "M" : "1");
+        }
+      }
+      this.dirty = true;
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Shift") { this.shiftDown = true; this._noteCursorMoved(); }
+      this._onKey(e);
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "Shift") this.shiftDown = false;
+      this._onKeyUp(e);
+    });
+    window.addEventListener("blur", () => { this.held.clear(); this.shiftDown = false; this.dirty = true; });
+  }
+
+  _onKey(e) {
+    if (!this.active) return;
+    const target = e.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && target.type !== "range") return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    // Top-row digits only (physical key, so AZERTY works); the numpad is ignored.
+    const digitColumn = DIGIT_CODES.indexOf(e.code);
+    if (digitColumn >= 0) {
+      e.preventDefault();
+      if (ctrl || e.repeat || this.playing || this.held.has(digitColumn)) return;
+      this.held.set(digitColumn, { col: digitColumn, startRow: this._cursorRow(), moved: false, roll: false, mineKey: e.shiftKey });
+      this.dirty = true;
+      return;
+    }
+    if (e.code === "Space") { e.preventDefault(); this.toggle(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      this.cycleSnap(e.key === "ArrowRight" ? 1 : -1);
+    }
+    else if (ctrl && key === "z") { e.preventDefault(); this.undo(); }
+    else if (ctrl && key === "y") { e.preventDefault(); this.redo(); }
+    else if (ctrl && key === "c") { e.preventDefault(); this.applyAction("copy"); }
+    else if (ctrl && key === "v") { e.preventDefault(); this.applyAction("paste"); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); if (this.playing) this.pause(); this.moveSnap(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (this.playing) this.pause(); this.moveSnap(-1); }
+    else if (e.key === "PageDown") { e.preventDefault(); this.moveBeats(4); }
+    else if (e.key === "PageUp") { e.preventDefault(); this.moveBeats(-4); }
+    else if (e.key === "Home") { e.preventDefault(); this.seekSecond(0); }
+    else if (e.key === "Delete") { e.preventDefault(); this.applyAction("delete"); }
+  }
+
+  _onKeyUp(e) {
+    const column = DIGIT_CODES.indexOf(e.code);
+    if (column < 0) return;
+    const held = this.held.get(column);
+    if (!held) return;
+    this.held.delete(column);
+    if (!this.active || this.playing) return;
+    const mine = held.mineKey || this.tool === "mine";
+    if (held.moved) {
+      this.addHold(held.startRow, this._cursorRow(), column, held.roll || e.shiftKey || this.tool === "roll");
+    } else {
+      this.toggleNote(held.startRow, column, mine ? "M" : "1");
+    }
+    this.dirty = true;
+  }
+
+  /** Called whenever the cursor moves: a held digit key turns into a hold or roll. */
+  _noteCursorMoved() {
+    for (const held of this.held.values()) {
+      if (this._cursorRow() !== held.startRow) held.moved = true;
+      if (this.shiftDown) held.roll = true;
+    }
+  }
+
+  setSnap(value) {
+    this.snap = value;
+    this.dirty = true;
+    if (this.callbacks.onSnap) this.callbacks.onSnap(value);
+  }
+
+  cycleSnap(direction) {
+    const index = SNAPS.indexOf(this.snap);
+    const next = SNAPS[(Math.max(0, index) + direction + SNAPS.length) % SNAPS.length];
+    this.setSnap(next);
+  }
+
+  // ---------- drawing ----------
+  _sprite(col, color) {
+    const key = `${col}|${color}|${this.lane}`;
+    let sprite = this.sprites.get(key);
+    if (sprite) return sprite;
+    const padding = 12;
+    const size = Math.ceil(this.lane * 0.82);
+    const canvas = document.createElement("canvas");
+    const dimension = size + padding * 2;
+    canvas.width = dimension * this.ratio;
+    canvas.height = dimension * this.ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(this.ratio, this.ratio);
+    ctx.translate(dimension / 2, dimension / 2);
+    ctx.rotate(ARROW_ROTATION[col]);
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 9;
+    arrowPath(ctx, size);
+    const gradient = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+    gradient.addColorStop(0, "#ffffff");
+    gradient.addColorStop(0.2, color);
+    gradient.addColorStop(1, color);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(0,0,0,0.75)";
+    ctx.stroke();
+    sprite = { canvas, dimension };
+    this.sprites.set(key, sprite);
+    return sprite;
+  }
+
+  _drawArrow(col, y, color) {
+    const sprite = this._sprite(col, color);
+    const x = this.fieldLeft + this.lane * (col + 0.5);
+    this.ctx.drawImage(sprite.canvas, x - sprite.dimension / 2, y - sprite.dimension / 2, sprite.dimension, sprite.dimension);
+  }
+
+  _drawMine(col, y) {
+    const ctx = this.ctx;
+    const x = this.fieldLeft + this.lane * (col + 0.5);
+    const radius = this.lane * 0.27;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = "#ff5a6e";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      const angle = (Math.PI / 4) * i;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(angle) * radius, Math.sin(angle) * radius);
+      ctx.lineTo(Math.cos(angle) * radius * 1.45, Math.sin(angle) * radius * 1.45);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#31121c";
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = "#ff5a6e";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  _drawHold(hold, nowBeat, active) {
+    const ctx = this.ctx;
+    const yHead = this._yOfBeat(hold.head / ROWS_PER_BEAT, nowBeat);
+    const yTail = this._yOfBeat(hold.tail / ROWS_PER_BEAT, nowBeat);
+    const x = this.fieldLeft + this.lane * hold.col + this.lane * 0.2;
+    const width = this.lane * 0.6;
+    const top = active ? Math.max(yHead, this.receptorY) : yHead;
+    if (yTail < top) return;
+    if (hold.roll) {
+      ctx.fillStyle = active ? "rgba(255, 214, 10, 0.75)" : "rgba(255, 214, 10, 0.42)";
+      ctx.fillRect(x, top, width, yTail - top);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      const step = 14;
+      for (let y = top; y < yTail; y += step) ctx.fillRect(x, y, width, Math.min(5, yTail - y));
+    } else {
+      const gradient = ctx.createLinearGradient(x, 0, x + width, 0);
+      const alpha = active ? 0.95 : 0.62;
+      gradient.addColorStop(0, `rgba(61, 220, 132, ${alpha * 0.55})`);
+      gradient.addColorStop(0.5, `rgba(120, 255, 180, ${alpha})`);
+      gradient.addColorStop(1, `rgba(61, 220, 132, ${alpha * 0.55})`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(x, top, width, yTail - top);
+    }
+    ctx.fillStyle = hold.roll ? "#ffd60a" : "#78ffb4";
+    ctx.fillRect(x, yTail - 3, width, 5);
+  }
+
+  _frame() {
+    requestAnimationFrame(() => this._frame());
+    if (!this.active) return;
+    let nowBeat = this.cursorBeat;
+    if (this.playing) {
+      const second = this.currentSecond();
+      nowBeat = this.timing.secToBeat(second);
+      this._scheduleClaps(second);
+      this._triggerFlashes(second);
+      this.cursorBeat = Math.max(0, nowBeat);
+      if (this.buffer && second > this.buffer.duration + 0.3) this.pause();
+      this.dirty = true;
+    } else if (this.flashes.some((v) => v > 0.01)) {
+      this.dirty = true;
+    }
+    if (this.callbacks.onTick) this.callbacks.onTick(this.playing ? this.currentSecond() : this.timing.beatToSec(this.cursorBeat));
+    if (!this.dirty) return;
+    this.dirty = false;
+    this._draw(nowBeat);
+  }
+
+  _triggerFlashes(second) {
+    while (this._flashIndex < this.clapSeconds.length && this.clapSeconds[this._flashIndex] <= second) {
+      const line = this.rows.get(this.clapRows[this._flashIndex]) || "0000";
+      for (let c = 0; c < 4; c++) if ("124".includes(line[c])) this.flashes[c] = 1;
+      this._flashIndex++;
+    }
+    if (this._lastFlashSecond === undefined || second < this._lastFlashSecond - 0.2) {
+      this._flashIndex = lowerBound(this.clapSeconds, second);
+    }
+    this._lastFlashSecond = second;
+  }
+
+  _draw(nowBeat) {
+    const ctx = this.ctx;
+    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+    const left = this.fieldLeft;
+    const lane = this.lane;
+    const fieldWidth = this.fieldWidth;
+    const pixels = this._pxPerBeat();
+    const firstBeat = this._beatOfY(-lane, nowBeat);
+    const lastBeat = this._beatOfY(this.height + lane, nowBeat);
+
+    // Lanes
+    const laneGradient = ctx.createLinearGradient(left, 0, left + fieldWidth, 0);
+    laneGradient.addColorStop(0, "rgba(14, 26, 48, 0.75)");
+    laneGradient.addColorStop(0.5, "rgba(18, 32, 58, 0.45)");
+    laneGradient.addColorStop(1, "rgba(14, 26, 48, 0.75)");
+    ctx.fillStyle = laneGradient;
+    ctx.fillRect(left, 0, fieldWidth, this.height);
+    ctx.strokeStyle = "rgba(47, 88, 136, 0.5)";
+    ctx.lineWidth = 1;
+    for (let c = 0; c <= 4; c++) {
+      ctx.beginPath();
+      ctx.moveTo(left + c * lane + 0.5, 0);
+      ctx.lineTo(left + c * lane + 0.5, this.height);
+      ctx.stroke();
+    }
+
+    // Selection
+    if (this.selection) {
+      const low = Math.min(this.selection.start, this.selection.end) / ROWS_PER_BEAT;
+      const high = Math.max(this.selection.start, this.selection.end) / ROWS_PER_BEAT;
+      ctx.fillStyle = "rgba(0, 200, 222, 0.18)";
+      ctx.fillRect(left, this._yOfBeat(low, nowBeat), fieldWidth, (high - low) * pixels);
+      ctx.strokeStyle = "rgba(0, 200, 222, 0.9)";
+      ctx.strokeRect(left + 0.5, this._yOfBeat(low, nowBeat) + 0.5, fieldWidth - 1, (high - low) * pixels);
+    }
+
+    // Beat lines and measure numbers
+    ctx.font = "12px Bahnschrift, Segoe UI, sans-serif";
+    ctx.textBaseline = "middle";
+    const startBeat = Math.max(0, Math.floor(firstBeat));
+    for (let beat = startBeat; beat <= lastBeat; beat++) {
+      const y = this._yOfBeat(beat, nowBeat);
+      const isMeasure = beat % 4 === 0;
+      ctx.strokeStyle = isMeasure ? "rgba(98, 236, 255, 0.55)" : "rgba(98, 236, 255, 0.15)";
+      ctx.lineWidth = isMeasure ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(left + fieldWidth, y);
+      ctx.stroke();
+      if (isMeasure) {
+        ctx.fillStyle = "#8399b4";
+        ctx.textAlign = "right";
+        ctx.fillText(String(beat / 4 + 1), left - 10, y);
+      }
+    }
+
+    // Finer grid and hover while editing
+    if (!this.playing) {
+      const snapBeats = this.snap / ROWS_PER_BEAT;
+      if (snapBeats * pixels >= 8 && this.snap < 48) {
+        ctx.lineWidth = 1;
+        const first = Math.max(0, Math.floor(firstBeat / snapBeats));
+        const last = Math.ceil(lastBeat / snapBeats);
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = snapColor(this.snap);
+        for (let k = first; k <= last; k++) {
+          const y = this._yOfBeat(k * snapBeats, nowBeat);
+          ctx.beginPath();
+          ctx.moveTo(left, y);
+          ctx.lineTo(left + fieldWidth, y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Holds
+    const nowRow = nowBeat * ROWS_PER_BEAT;
+    for (const hold of this.holds) {
+      if (hold.tail / ROWS_PER_BEAT < firstBeat || hold.head / ROWS_PER_BEAT > lastBeat) continue;
+      this._drawHold(hold, nowBeat, this.playing && nowRow >= hold.head && nowRow <= hold.tail);
+    }
+
+    // Receptors
+    const pulse = 1 - ((nowBeat % 1) + 1) % 1;
+    for (let c = 0; c < 4; c++) {
+      const x = left + lane * (c + 0.5);
+      ctx.save();
+      ctx.translate(x, this.receptorY);
+      ctx.rotate(ARROW_ROTATION[c]);
+      arrowPath(ctx, lane * 0.82);
+      ctx.strokeStyle = `rgba(190, 225, 255, ${0.45 + 0.4 * pulse * pulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      const flash = this.flashes[c];
+      if (flash > 0.01) {
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 24 * flash;
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * flash})`;
+        ctx.fill();
+        this.flashes[c] = flash * 0.86;
+      } else {
+        this.flashes[c] = 0;
+      }
+      ctx.restore();
+    }
+
+    // Notes
+    const rows = this.sortedRows;
+    const firstIndex = lowerBound(rows, firstBeat * ROWS_PER_BEAT);
+    const feet = this.report && this.report.feet;
+    const techRows = this.report && this.report.tech_rows;
+    for (let i = firstIndex; i < rows.length; i++) {
+      const row = rows[i];
+      const beat = row / ROWS_PER_BEAT;
+      if (beat > lastBeat) break;
+      if (this.playing && row < nowRow - 2) continue;
+      const y = this._yOfBeat(beat, nowBeat);
+      const line = this.rows.get(row);
+      const color = quantColor(row);
+      const rowFeet = feet ? feet[row] : null;
+      let any = false;
+      for (let c = 0; c < 4; c++) {
+        const ch = line[c];
+        if (ch === "M") { this._drawMine(c, y); continue; }
+        if (ch === "F") { ctx.globalAlpha = 0.35; this._drawArrow(c, y, color); ctx.globalAlpha = 1; continue; }
+        if (ch === "1" || ch === "2" || ch === "4" || ch === "L") {
+          any = true;
+          this._drawArrow(c, y, ch === "2" ? "#3ddc84" : ch === "4" ? "#ffd60a" : color);
+          if (this.showFeet && rowFeet && rowFeet[c] !== "-") {
+            const x = left + lane * (c + 0.5);
+            const badge = Math.max(6, lane * 0.13);
+            ctx.fillStyle = "rgba(4, 8, 18, 0.85)";
+            ctx.beginPath();
+            ctx.arc(x, y, badge, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = FOOT_COLORS[rowFeet[c]];
+            ctx.font = `bold ${Math.round(badge * 1.3)}px Bahnschrift, Segoe UI, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.fillText(rowFeet[c] === "l" ? "G" : "D", x, y + 0.5);
+          }
+        }
+      }
+      if (any && this.showTech && techRows && techRows[row]) {
+        ctx.font = "bold 12px Bahnschrift, Segoe UI, sans-serif";
+        ctx.textAlign = "left";
+        let tagX = left + fieldWidth + 8;
+        for (const tag of new Set(techRows[row])) {
+          const width = ctx.measureText(tag).width + 8;
+          ctx.fillStyle = TECH_COLORS[tag] || "#ffffff";
+          ctx.fillRect(tagX, y - 8, width, 16);
+          ctx.fillStyle = "#06101c";
+          ctx.fillText(tag, tagX + 4, y + 0.5);
+          tagX += width + 3;
+        }
+      }
+    }
+
+    // Hover ghost and hold being drawn
+    if (!this.playing) {
+      if (this.drag && this.drag.kind === "note" && this.tool !== "mine") {
+        const { col, startRow, endRow } = this.drag;
+        if (Math.abs(endRow - startRow) >= this.snap) {
+          this._drawHold({ col, head: Math.min(startRow, endRow), tail: Math.max(startRow, endRow), roll: this.tool === "roll" }, nowBeat, false);
+        }
+      }
+      // Keys currently held: tap/mine preview, or hold/roll being stretched
+      const cursorRow = this._cursorRow();
+      for (const held of this.held.values()) {
+        if (held.moved) {
+          const roll = held.roll || this.shiftDown || this.tool === "roll";
+          this._drawHold({ col: held.col, head: Math.min(held.startRow, cursorRow), tail: Math.max(held.startRow, cursorRow), roll }, nowBeat, false);
+        } else {
+          const y = this._yOfBeat(held.startRow / ROWS_PER_BEAT, nowBeat);
+          ctx.globalAlpha = 0.6;
+          if (held.mineKey || this.tool === "mine") this._drawMine(held.col, y);
+          else this._drawArrow(held.col, y, quantColor(held.startRow));
+          ctx.globalAlpha = 1;
+        }
+      }
+      if (this.hover && !this.drag) {
+        const y = this._yOfBeat(this.hover.row / ROWS_PER_BEAT, nowBeat);
+        ctx.globalAlpha = 0.35;
+        if (this.tool === "mine") this._drawMine(this.hover.col, y);
+        else this._drawArrow(this.hover.col, y, this.tool === "roll" ? "#ffd60a" : quantColor(this.hover.row));
+        ctx.globalAlpha = 1;
+      }
+      // Current position marker
+      const snapTint = snapColor(this.snap);
+      ctx.fillStyle = snapTint;
+      ctx.fillRect(left - 6, this.receptorY - 1, fieldWidth + 12, 2);
+      // Grid badge: current rhythm in its note colour, with the Left/Right hint
+      const label = `◀ ${SNAP_LABELS[this.snap] || this.snap + "/192"} ▶`;
+      ctx.font = "bold 13px Bahnschrift, Segoe UI, sans-serif";
+      const badgeWidth = ctx.measureText(label).width + 16;
+      const badgeX = left - 14 - badgeWidth;
+      ctx.fillStyle = "rgba(4, 8, 18, 0.9)";
+      ctx.fillRect(badgeX, this.receptorY - 11, badgeWidth, 22);
+      ctx.strokeStyle = snapTint;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(badgeX, this.receptorY - 11, badgeWidth, 22);
+      ctx.fillStyle = snapTint;
+      ctx.textAlign = "center";
+      ctx.fillText(label, badgeX + badgeWidth / 2, this.receptorY + 0.5);
+    }
+
+    // Position readout
+    const second = this.timing.beatToSec(nowBeat);
+    ctx.fillStyle = "#8399b4";
+    ctx.font = "13px Bahnschrift, Segoe UI, sans-serif";
+    ctx.textAlign = "left";
+    const measure = Math.floor(nowBeat / 4) + 1;
+    ctx.fillText(`Mesure ${measure}  ·  temps ${(nowBeat % 4 + 1).toFixed(2)}  ·  ${formatTime(second)}`, 12, this.height - 16);
+    // The hint only appears where it can't overlap the lanes.
+    if (!this.playing && this.width - this.fieldLeft - this.fieldWidth > 340) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#51667f";
+      ctx.fillText("1-4 : note  ·  maintenir + ↑↓ : hold  ·  Maj : roll / mine  ·  ←→ : rythme", this.width - 12, this.height - 16);
+    }
+  }
+}
+
+export function formatTime(seconds) {
+  const sign = seconds < 0 ? "-" : "";
+  const value = Math.abs(seconds);
+  const minutes = Math.floor(value / 60);
+  return `${sign}${minutes}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+}
