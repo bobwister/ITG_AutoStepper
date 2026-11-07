@@ -13,18 +13,31 @@ const RELANDING = 0.06;
 const LIFT = 0.08;
 // Seconds off a key before a mine reaches it.
 const MINE_CLEARANCE = 0.1;
+// A foot leaving its hold for its next arrow as the hold ends lets go of it this close to its end.
+const HOLD_LET_GO = 0.03;
 // A note the analysis has no foot for (not analysed yet, just added) moves a foot of its own.
 const UNKNOWN_FOOT = "?";
 
 /**
- * When each key is down: for each column, its [start, end] in seconds, in order.
+ * When each key is down, and where each foot stands: `{ spans, steps }`.
+ *
+ * `spans`: for each column, its [start, end] in seconds, in order.
+ * `steps`: for each foot (`l`, `r`), each time it stands on the pad, in order: `{ cols, down, up }`.
+ * A foot tapping an arrow next to the one it holds stands on both, as on a bracket. Sent further by the
+ * analysis, it lets go of the hold, whose key stays lit to its end all the same. Between two steps, the
+ * foot is in the air, unless one ends as the next starts: then it turns from one to the other without
+ * lifting (on a hold, off a bracket's key for a mine). A note the analysis has no foot for moves no foot.
+ *
  * `feet` gives, per row, one character per column (l, r or -). `secondOf` converts a row.
  */
-export function padSpans(sortedRows, rows, holds, feet, secondOf) {
+export function padMotion(sortedRows, rows, holds, feet, secondOf) {
   const spans = [[], [], [], []];
   const downSince = [null, null, null, null];
   const holdEnd = [-Infinity, -Infinity, -Infinity, -Infinity];
+  const holder = [null, null, null, null];
   const standing = { l: new Set(), r: new Set(), [UNKNOWN_FOOT]: new Set() };
+  const steps = { l: [], r: [] };
+  const placed = { l: null, r: null };
   const tails = new Map(holds.map((hold) => [`${hold.head}:${hold.col}`, hold.tail]));
   const noteRows = sortedRows.filter((row) => /[124]/.test(rows.get(row)));
   let notesPlayed = 0;
@@ -36,23 +49,74 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
     spans[col].push([downSince[col], Math.max(second, holdEnd[col])]);
     downSince[col] = null;
   };
+  // The second a key that has been down since `downSince` is let go of, to be taken again at `second`.
+  const offBefore = (col, second, gap) => second - Math.min(gap, (second - downSince[col]) / 2);
+  // Where a foot stands: its keys, and those it still holds after tapping elsewhere. One foot covers one
+  // key, or two across a corner: Left or Right with Up or Down. A hold out of its reach is let go of for good.
+  const footing = (foot, second) => {
+    const cols = new Set(standing[foot]);
+    for (let col = 0; col < 4; col++) {
+      if (holder[col] !== foot || holdEnd[col] <= second || cols.has(col)) continue;
+      const sides = [...cols, col].filter((key) => key === 0 || key === 3).length;
+      if (cols.size === 0 || (cols.size === 1 && sides === 1)) cols.add(col);
+      else holder[col] = null;
+    }
+    return [...cols].sort();
+  };
+  // The foot leaves where it stood at `up`, and stands on `cols` from `down` on.
+  const move = (foot, up, cols = [], down = up) => {
+    if (!(foot in placed)) return;
+    if (placed[foot] && up > placed[foot].down) steps[foot].push({ ...placed[foot], up });
+    placed[foot] = cols.length ? { cols, down } : null;
+  };
+  // From where the foot stood to `place`, landing at `second`: off each key at its time in `leaving`. A key
+  // it keeps (a hold it pivots on) it never leaves: then it never lifts, it only turns onto its new keys.
+  const settle = (foot, leaving, place, second) => {
+    let on = placed[foot]?.cols || [];
+    for (const [col, at] of [...leaving].sort((a, b) => a[1] - b[1])) {
+      on = on.filter((key) => key !== col);
+      if (!on.length) return move(foot, at, place, second);
+      move(foot, at, on, at);
+    }
+    move(foot, second, place, second);
+  };
+  // A foot that only held a key is off it once the hold is over, as the key goes off. Before the notes of
+  // a row (`before`), only for holds over before it: the foot may leave from there for one of those notes.
+  const endHolds = (second, before = false) => {
+    for (const foot of Object.keys(placed)) {
+      for (;;) {
+        const ended = (placed[foot]?.cols || []).filter((col) => !standing[foot].has(col)
+          && (before ? holdEnd[col] < second : holdEnd[col] <= second));
+        if (!ended.length) break;
+        const at = Math.min(...ended.map((col) => holdEnd[col]));
+        move(foot, at, footing(foot, at), at);
+      }
+    }
+  };
   const goBackToRest = () => {
+    endHolds(restAt);
     for (const keys of Object.values(standing)) {
       for (const col of keys) release(col, restAt);
       keys.clear();
     }
+    for (const foot of Object.keys(placed)) move(foot, restAt);
     restAt = Infinity;
   };
 
   for (const row of sortedRows) {
     const line = rows.get(row);
     const second = secondOf(row);
+    endHolds(second, true);
 
     for (let col = 0; col < 4; col++) {
       if (line[col] !== "M" || downSince[col] === null || holdEnd[col] >= second) continue;
       // Halfway if the foot has only just landed: it does land, and is still gone in time.
-      release(col, Math.min(restAt, Math.max(second - MINE_CLEARANCE, (downSince[col] + second) / 2)));
-      for (const keys of Object.values(standing)) keys.delete(col);
+      const off = Math.min(restAt, Math.max(second - MINE_CLEARANCE, (downSince[col] + second) / 2));
+      release(col, off);
+      for (const [foot, keys] of Object.entries(standing)) {
+        // Out of a bracket, the foot stays on its other key.
+        if (keys.delete(col)) move(foot, off, footing(foot, off), off);
+      }
     }
     if (second >= restAt) goBackToRest();
 
@@ -64,32 +128,65 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
     }
     for (const [foot, cols] of Object.entries(landing)) {
       if (!cols.length) continue;
+      // When the foot is off each key it stood on: it lifts a little before landing on its next arrow,
+      // to travel there. Not before the end of its hold, or nearly: the key stays lit up to there.
+      const leaving = new Map();
+      const offs = new Map();
       for (const col of standing[foot]) {
         if (cols.includes(col)) continue;
-        // The foot lifts a little before landing on its next arrow, to travel there.
-        release(col, second - Math.min(LIFT, (second - downSince[col]) / 2));
+        let off = offBefore(col, second, LIFT);
+        offs.set(col, off);
+        if (holder[col] === foot && holdEnd[col] > off && holdEnd[col] <= second) off = Math.max(off, holdEnd[col] - HOLD_LET_GO);
+        release(col, off);
+        // Still holding it: unless out of reach of its next keys (see `footing`), it stays on it.
+        if (!(holder[col] === foot && holdEnd[col] > second)) leaving.set(col, off);
         standing[foot].delete(col);
       }
       for (const col of cols) {
         for (const [other, keys] of Object.entries(standing)) {
           if (other === foot || !keys.has(col)) continue;
           keys.delete(col);
+          // Not for a note the analysis has no foot for yet, which may be that very foot: only that key changes.
+          if (foot === UNKNOWN_FOOT || other === UNKNOWN_FOOT) {
+            const off = offBefore(col, second, RELANDING);
+            move(other, off, footing(other, off), off);
+            continue;
+          }
           // The other foot gives up its key, so it has lifted: off its other key too, as off this one.
-          // Not for a note the analysis has no foot for yet, which may be that very foot.
-          if (foot === UNKNOWN_FOOT || other === UNKNOWN_FOOT) continue;
-          for (const left of keys) release(left, second - Math.min(RELANDING, (second - downSince[left]) / 2));
+          let otherLifted = offBefore(col, second, RELANDING);
+          for (const left of keys) {
+            const off = offBefore(left, second, RELANDING);
+            release(left, off);
+            otherLifted = Math.min(otherLifted, off);
+          }
           keys.clear();
+          move(other, otherLifted, footing(other, otherLifted), otherLifted);
         }
-        if (downSince[col] !== null) release(col, second - Math.min(RELANDING, (second - downSince[col]) / 2));
+        if (downSince[col] !== null) {
+          const off = offBefore(col, second, RELANDING);
+          if (standing[foot].has(col)) leaving.set(col, off);
+          release(col, off);
+        }
         standing[foot].add(col);
         downSince[col] = second;
         const tail = tails.get(`${row}:${col}`);
         if (tail !== undefined) {
           holdEnd[col] = secondOf(tail);
+          holder[col] = foot;
           busyUntilRow = Math.max(busyUntilRow, tail);
         }
       }
+      const place = footing(foot, second);
+      const lifted = Math.min(...(leaving.size ? leaving : offs).values(), second);
+      for (const col of placed[foot]?.cols || []) {
+        if (leaving.has(col) || place.includes(col)) continue;
+        // A key it only held: off at the end of the hold, or as it leaves if it can't keep it.
+        leaving.set(col, holdEnd[col] <= second ? Math.min(second, Math.max(lifted, holdEnd[col] - HOLD_LET_GO)) : offs.get(col) ?? lifted);
+      }
+      settle(foot, leaving, place, second);
     }
+
+    endHolds(second);
 
     if (noteRows[notesPlayed] === row) {
       notesPlayed++;
@@ -101,7 +198,12 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
     }
   }
   goBackToRest();
-  return spans;
+  return { spans, steps };
+}
+
+/** When each key is down: for each column, its [start, end] in seconds, in order (see `padMotion`). */
+export function padSpans(sortedRows, rows, holds, feet, secondOf) {
+  return padMotion(sortedRows, rows, holds, feet, secondOf).spans;
 }
 
 /** Whether a key is down at this second, from its spans. */

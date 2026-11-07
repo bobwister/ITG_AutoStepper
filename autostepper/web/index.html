@@ -6,6 +6,8 @@
 <title>ITG AutoStepper</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" href="/static/autostepper.ico" sizes="any">
+<!-- Three.js, shipped with the app (it works offline): only the 3D robot loads it. -->
+<script type="importmap">{ "imports": { "three": "/static/vendor/three/build/three.module.min.js", "three/addons/": "/static/vendor/three/examples/jsm/" } }</script>
 </head>
 <body>
 <div class="scene" aria-hidden="true"></div>
@@ -195,6 +197,7 @@
         </div>
         <div class="pip-head">
           <span class="pip-title">Robot danseur</span>
+          <button class="pip-3d" id="pip-3d" aria-pressed="false" title="Robot 3D qui danse la chart (expérimental)" aria-label="Robot 3D animé, expérimental">3D</button>
           <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
         </div>
       </aside>

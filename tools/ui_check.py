@@ -219,6 +219,10 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 2.92]], [[3, 4]], [], [[1, 4]]]),
         ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
          [[[0, 2]], [[1, 3]], [], []]),
+        # Up Up Up, Challenge, measure 27: the right foot holds Down, and the analysis sends it to Up meanwhile.
+        ("hold let go: its foot taps a key out of its reach, the hold stays lit to its end",
+         [(0, "1200", "lr--"), (24, "0010", "--r-"), (48, "0301", "---r")], [(1, 0, 48)],
+         [[[0, 2]], [[0, 1]], [[0.5, 0.92]], [[1, 2]]]),
         ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (48, "1000", "l---")], [],
          [[[0, 0.65], [1, 2]], [], [], []]),
         ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
@@ -248,17 +252,38 @@ async def check_pad_feet(page: Page) -> None:
         ("tempo change: the beat is that of the moment", [(0, "1000", "l---"), (120, "0100", "-l--")], [],
          [[[0, 0.5]], [[2, 3]], [], []], [(0, 120), (1, 60)]),
     ]
+    # Where each foot stands meanwhile, for the 3D robot: the keys it is on, from its landing to its leaving.
+    # Its keys are those lit by it: off a bracket on a hold, it stays on the hold, and off it once the hold is over.
+    steps = {
+        "bracket": {"l": [("01", 0, 1.92), ("2", 2, 3)], "r": [("3", 1, 3)]},
+        "footswitch: the key changes foot": {"l": [("0", 0, 1.94), ("1", 3, 4)], "r": [("3", 1, 1.92), ("0", 2, 4)]},
+        "bracket and footswitch: the foot giving up its key lifts off its bracket": {"l": [("01", 1, 3)], "r": [("13", 0, 0.94), ("3", 2, 3)]},
+        "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.94), ("3", 0.94, 2)]},
+        "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
+        "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.42), ("2", 0.5, 0.92), ("3", 1, 2)]},
+        "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
+        "silence: both feet lift one beat after the last arrow": {"l": [("0", 0, 1.5), ("1", 4, 5)], "r": [("3", 0.5, 1.5)]},
+        "no analysis: the keys follow the notes": {"l": [], "r": []},
+    }
     for name, rows, holds, expected, *tempo in cases:
         feet = {row: foot for row, _, foot in rows if foot}
         config = {"offset": 0, "bpms": tempo[0] if tempo else [(0, 60)], "stops": [], "delays": [], "warps": []}
-        result = await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padSpans }}, {{ Timing }}]) => {{
+        result = await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padMotion }}, {{ Timing }}]) => {{
           const rows = new Map({json.dumps([[row, line] for row, line, _ in rows])});
           const holds = {json.dumps([{"col": col, "head": head, "tail": tail} for col, head, tail in holds])};
           const timing = new Timing({json.dumps(config)});
-          return padSpans([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48))
-            .map((spans) => spans.map((span) => span.map((second) => +second.toFixed(3))));
+          const motion = padMotion([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48));
+          const round = (second) => +second.toFixed(3);
+          return {{
+            spans: motion.spans.map((spans) => spans.map((span) => span.map(round))),
+            steps: Object.fromEntries(Object.entries(motion.steps).map(([foot, list]) => [foot, list.map((s) => [s.cols.join(''), round(s.down), round(s.up)])])),
+          }};
         }})""")
-        expect(result == expected, f"{name} {result}")
+        expect(result["spans"] == expected, f"{name} {result['spans']}")
+        if name in steps:
+            wanted = {foot: [list(step) for step in list_] for foot, list_ in steps[name].items()}
+            expect(result["steps"] == wanted, f"  and the feet: {result['steps']}")
+    expect(not set(steps) - {case[0] for case in cases}, "every foot case is a case")
 
 
 async def check_pad_lights(page: Page, out: Path) -> None:
@@ -356,6 +381,145 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     await page.wait(f"{field}.padLights.every((level) => level === 0)", 3, "all keys off before the first note")
     expect(await page.eval(lit_keys) == [], "no key shown lit before the first note")
     await page.eval(f"(() => {{ {field}.cursorBeat = {cursor}; {field}.dirty = true; }})()")
+
+
+async def robot_on_keys(page: Page) -> dict:
+    """Whether the 3D robot's feet are where the keys are lit, on the chart in the editor."""
+    from cut_assets import KEYS
+
+    field = "window.__autostepper.field"
+    robot = "window.__autostepper.robot3d"
+    quads = [KEYS[name] for name in ("left", "down", "up", "right")]
+    return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/dancer.js')]).then(([{{ isDown }}, {{ poseAt }}]) => {{
+      const f = {field}, robot = {robot}, quads = {json.dumps(quads)};
+      const secondOf = (row) => f.timing.beatToSec(row / 48);
+      const side = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+      const inside = (p, quad) => [0, 1, 2, 3].every((i) => side(p, quad[i], quad[(i + 1) % 4]) >= 0)
+        || [0, 1, 2, 3].every((i) => side(p, quad[i], quad[(i + 1) % 4]) <= 0);
+      const toSegment = (p, a, b) => {{
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        const s = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(p[0] - a[0] - s * dx, p[1] - a[1] - s * dy);
+      }};
+      const distance = (p, quad) => inside(p, quad) ? 0 : Math.min(...[0, 1, 2, 3].map((i) => toSegment(p, quad[i], quad[(i + 1) % 4])));
+      const standsOn = (foot, col, t) => {{
+        const steps = f.padSteps[foot];
+        let low = 0, high = steps.length;
+        while (low < high) {{ const middle = (low + high) >> 1; if (steps[middle].down <= t) low = middle + 1; else high = middle; }}
+        return low > 0 && t < steps[low - 1].up && steps[low - 1].cols.includes(col);
+      }};
+      // A key is lit when, and only when, a foot stands on it: away from the instants where either changes.
+      const changes = [...f.padSpans.flat(2), ...['l', 'r'].flatMap((foot) => f.padSteps[foot].flatMap((s) => [s.down, s.up]))]
+        .filter(Number.isFinite).sort((a, b) => a - b);
+      let next = 0;
+      const seen = {{ samples: 0, mismatches: [], holdsLetGo: 0, unplayed: 0, notes: 0, brackets: 0, offKey: [] }};
+      const first = secondOf(f.sortedRows[0]) - 1, last = secondOf(f.sortedRows[f.sortedRows.length - 1]) + 2;
+      // Unless the analysis sends a foot holding a key to one out of reach: it lets go of the hold, still lit.
+      // It has left the hold for keys without it, or is on its way there.
+      const letGo = (col, t) => f.holds.some((hold) => {{
+        const head = secondOf(hold.head), tail = secondOf(hold.tail);
+        if (hold.col !== col || t < head || t > tail) return false;
+        const steps = f.padSteps[f.report.feet[hold.head]?.[col]] || [];
+        const next = steps.findIndex((s) => t < s.up);
+        return steps.some((s, i) => s.down > head && s.down < tail && !s.cols.includes(col) && (s.down <= t || i === next));
+      }});
+      // Or a note the analysis gives no foot (a fake): its key lights up, and no foot goes there.
+      const noteRows = f.sortedRows.filter((row) => /[124]/.test(f.rows.get(row)));
+      const unplayed = (col, t) => {{
+        const row = noteRows.filter((r) => '124'.includes(f.rows.get(r)[col]) && secondOf(r) <= t).pop();
+        return row !== undefined && !'lr'.includes((f.report.feet[row] || '----')[col]);
+      }};
+      for (let t = first; t < last; t += 0.01) {{
+        while (next < changes.length && changes[next] < t - 0.035) next++;
+        if (next < changes.length && changes[next] < t + 0.035) continue;
+        for (let col = 0; col < 4; col++) {{
+          seen.samples++;
+          const lit = isDown(f.padSpans[col], t), stood = standsOn('l', col, t) || standsOn('r', col, t);
+          if (lit === stood) continue;
+          if (lit && letGo(col, t)) seen.holdsLetGo++;
+          else if (lit && unplayed(col, t)) seen.unplayed++;
+          else seen.mismatches.push([+t.toFixed(3), col]);
+        }}
+      }}
+      // On each note, its foot is on the ground, on its key as painted: on both, for a bracket.
+      for (const row of f.sortedRows) {{
+        const line = f.rows.get(row), feet = f.report.feet[row] || '----';
+        let pose = null;
+        for (let col = 0; col < 4; col++) {{
+          if (!'124'.includes(line[col]) || !'lr'.includes(feet[col])) continue;
+          pose = pose || poseAt(robot.plan, secondOf(row) + 0.001, robot.body);
+          const foot = pose.feet[feet[col]];
+          const pixel = robot.padPixel(foot.x, 0, foot.z);
+          const bracket = foot.keys.length > 1;
+          seen.notes++;
+          if (bracket) seen.brackets++;
+          const onKey = bracket ? foot.keys.every((key) => distance(pixel, quads[key]) < 15) : inside(pixel, quads[col]);
+          if (foot.load !== 1 || foot.y !== 0 || !foot.keys.includes(col) || !onKey) {{
+            seen.offKey.push({{ row, col, keys: foot.keys, pixel: pixel.map(Math.round), load: foot.load, y: foot.y }});
+          }}
+        }}
+      }}
+      // What one picture costs, the frame of the page apart.
+      const start = performance.now();
+      for (let i = 0; i < 60; i++) robot.show(first + 1 + i * 0.37, f.padSteps);
+      seen.msPerPicture = +((performance.now() - start) / 60).toFixed(2);
+      const around = (second) => ({{
+        rows: f.sortedRows.filter((row) => Math.abs(secondOf(row) - second) < 0.4).map((row) => `${{row}}:${{f.rows.get(row)}}:${{f.report.feet[row] || ''}}`).join(' '),
+        steps: ['l', 'r'].map((foot) => foot + ' ' + f.padSteps[foot].filter((s) => s.up > second - 0.4 && s.down < second + 0.4)
+          .map((s) => `[${{s.cols.join('')}}] ${{s.down.toFixed(3)}}-${{s.up.toFixed(3)}}`).join(' ')).join(' | '),
+        spans: f.padSpans.map((spans) => spans.filter(([a, b]) => b > second - 0.4 && a < second + 0.4).map(([a, b]) => `${{a.toFixed(3)}}-${{b.toFixed(3)}}`).join(' ')).join(' | '),
+      }});
+      seen.mismatches = seen.mismatches.slice(0, 4).map(([t, col]) => ({{ t, col, ...around(t) }}));
+      seen.offKey = seen.offKey.slice(0, 4).map((miss) => ({{ ...miss, ...around(secondOf(miss.row)) }}));
+      return seen;
+    }})""")
+
+
+async def check_robot3d(page: Page, out: Path) -> None:
+    """The 3D robot: shown on request, its feet on the lit keys, and only there, dancing in play."""
+    field = "window.__autostepper.field"
+    robot = "window.__autostepper.robot3d"
+    stored = "localStorage.getItem('autostepper.pip3d.v1')"
+    drawing_shown = "getComputedStyle(document.querySelector('.pip-robot')).display !== 'none'"
+    expect(await page.eval(drawing_shown) and not await page.eval(robot), "the drawing by default")
+    await page.click("#pip-3d")
+    await page.wait(f"!!{robot} && document.getElementById('pip').classList.contains('is-3d')", 30, "3D robot loaded")
+    view = await page.eval("(() => { const c = document.querySelector('.pip-3d-view'); return c ? [c.clientWidth, c.clientHeight] : null; })()")
+    expect(view and view[0] > 100 and view[1] > 100, f"3D view over the stage {view}")
+    expect(not await page.eval(drawing_shown), "drawing hidden in 3D")
+    expect(await page.eval("document.getElementById('pip-3d').getAttribute('aria-pressed')") == "true" and await page.eval(stored) == "3d",
+           "button pressed, choice remembered")
+
+    found = await robot_on_keys(page)
+    print("  robot on this chart:", found)
+    expect(found["samples"] > 1000 and not found["mismatches"], "a key is lit when, and only when, a foot of the robot stands on it")
+    expect(found["notes"] > 100 and not found["offKey"], "on each note, its foot is down on its key as painted")
+    expect(found["brackets"] > 0 or "BR" not in json.dumps(await page.eval(f"{field}.report.tech_rows")), "brackets checked on both keys")
+
+    # In play, it dances.
+    await page.click("#btn-play")
+    await asyncio.sleep(1.5)
+    before = await page.eval(f"({{ second: {robot}.second, feet: JSON.stringify({robot}.pose.feet) }})")
+    await asyncio.sleep(1)
+    after = await page.eval(f"({{ second: {robot}.second, feet: JSON.stringify({robot}.pose.feet) }})")
+    await shot(page, out / "04d_robot3d_playing.png")
+    await page.click("#btn-play")
+    expect(after["second"] > before["second"] + 0.5 and after["feet"] != before["feet"], "the robot moves in play")
+
+    await page.click("#pip-3d")
+    await asyncio.sleep(0.3)
+    expect(await page.eval(drawing_shown) and not await page.eval("document.querySelector('.pip-3d-view')") and await page.eval(stored) == "2d",
+           "back to the drawing, remembered")
+    await page.click("#pip-3d")
+    await page.wait(f"!!{robot} && document.getElementById('pip').classList.contains('is-3d')", 30, "3D robot again")
+
+
+async def shot(page: Page, path: Path) -> None:
+    """The picture in picture alone, at twice its size."""
+    rect = await page.eval("(() => { const r = document.getElementById('pip').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
+    data = await page.send("Page.captureScreenshot", format="png", clip={"x": rect[0], "y": rect[1], "width": rect[2], "height": rect[3], "scale": 2})
+    path.write_bytes(base64.b64decode(data["data"]))
+    print(f"  screenshot {path}")
 
 
 async def check_claps(page: Page) -> None:
@@ -698,6 +862,7 @@ async def run(args: argparse.Namespace) -> int:
             await check_pip(page, out)
             await check_pad_feet(page)
             await check_pad_lights(page, out)
+            await check_robot3d(page, out)
             # A browser doesn't give the path of what it uploads: the editor says so.
             expect(await page.eval("!document.getElementById('source-note').hidden && document.getElementById('btn-reveal').hidden"), "uploaded file: location unknown, and said so")
             expect(await page.eval("document.getElementById('source-file').textContent") == song.name, "uploaded file named all the same")

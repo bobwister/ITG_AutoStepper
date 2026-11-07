@@ -26,6 +26,7 @@ const SECTION_COLORS = { intro: "#3f5f86", calm: "#2d6f8f", verse: "#3a7d6b", bu
 const SECTION_NAMES = { intro: "Intro", calm: "Calme", verse: "Couplet", build: "Montée", drop: "Drop / refrain", outro: "Fin" };
 const SETTINGS_KEY = "autostepper.settings.v1";
 const PIP_KEY = "autostepper.pip.v1";
+const PIP_3D_KEY = "autostepper.pip3d.v1";
 const PROFILE_KEY = "autostepper.profile.v1";
 
 const $ = (id) => document.getElementById(id);
@@ -68,6 +69,49 @@ function bindPip() {
   try { show(localStorage.getItem(PIP_KEY) !== "hidden"); } catch { /* storage may be unavailable: shown is fine */ }
   $("show-pip").addEventListener("change", (e) => choose(e.target.checked));
   $("pip-close").addEventListener("click", () => choose(false));
+}
+
+// The experimental 3D robot, instead of the drawing. Loaded on first use only: three.js and the model weigh 3.5 MB.
+let robot3d = null;
+function bindRobot3d() {
+  const button = $("pip-3d");
+  let wanted = false;
+  const set = async (on, remember) => {
+    wanted = on;
+    button.setAttribute("aria-pressed", String(on));
+    if (remember) {
+      try { localStorage.setItem(PIP_3D_KEY, on ? "3d" : "2d"); } catch { /* per-viewer convenience only */ }
+    }
+    if (!on) {
+      $("pip").classList.remove("is-3d");
+      if (robot3d) robot3d.dispose();
+      robot3d = null;
+      return;
+    }
+    if (robot3d || button.classList.contains("loading")) return;
+    button.classList.add("loading");
+    try {
+      const { Robot3D } = await import("./robot3d.js");
+      const robot = await Robot3D.create(document.querySelector(".pip-stage"), document.querySelector(".pip-pad"));
+      // Switched back to the drawing while it loaded.
+      if (!wanted) robot.dispose();
+      else {
+        robot3d = robot;
+        $("pip").classList.add("is-3d");
+      }
+    } catch (error) {
+      console.error(error);
+      toast(`Le robot 3D n'a pas pu s'afficher : ${error.message}`, "error");
+      wanted = false;
+      button.setAttribute("aria-pressed", "false");
+    } finally {
+      button.classList.remove("loading");
+    }
+  };
+  button.addEventListener("click", () => set(button.getAttribute("aria-pressed") !== "true", true));
+  let stored = null;
+  try { stored = localStorage.getItem(PIP_3D_KEY); } catch { /* storage may be unavailable: the drawing is fine */ }
+  if (stored === "3d") set(true, false);
 }
 
 function loadSettings() {
@@ -1136,6 +1180,7 @@ function bindEditor() {
       return (second) => {
         const rounded = Math.round(second * 12);
         if (rounded !== last) { last = rounded; drawTimeline(second); }
+        if (robot3d) robot3d.show(second, field.padSteps);
       };
     })(),
   });
@@ -1170,6 +1215,7 @@ function bindEditor() {
   $("show-tech").addEventListener("change", (e) => { field.showTech = e.target.checked; field.dirty = true; });
   $("show-voices").addEventListener("change", (e) => { field.showVoices = e.target.checked; field.dirty = true; });
   bindPip();
+  bindRobot3d();
   bindProfile();
   $("snap").addEventListener("change", (e) => {
     field.setSnap(Number(e.target.value));
@@ -1566,4 +1612,4 @@ bindActions();
 bindLibrary();
 refreshEstimates();
 refreshState(true);
-window.__autostepper = { state, lib, get field() { return field; }, openEditor, setView };
+window.__autostepper = { state, lib, get field() { return field; }, get robot3d() { return robot3d; }, openEditor, setView };

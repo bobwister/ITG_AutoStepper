@@ -3,7 +3,7 @@
 // Notes scroll upward onto the receptors, as in the game. All arrows are drawn
 // from vector shapes here and cached as sprites.
 
-import { isDown, padSpans } from "./pad.js";
+import { isDown, padMotion } from "./pad.js";
 
 export const ROWS_PER_BEAT = 48;
 export const ROWS_PER_MEASURE = 192;
@@ -203,6 +203,8 @@ export class Playfield {
     this.sprites = new Map();
     this.flashes = [0, 0, 0, 0];
     this.padSpans = [[], [], [], []];
+    // Where each foot stands, for the 3D robot: see padMotion.
+    this.padSteps = { l: [], r: [] };
     this.padLights = [0, 0, 0, 0];
     this.padTime = performance.now();
     this.pressed = [0, 0, 0, 0];
@@ -258,7 +260,9 @@ export class Playfield {
 
   _placeFeet() {
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
-    this.padSpans = padSpans(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf);
+    const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf);
+    this.padSpans = motion.spans;
+    this.padSteps = motion.steps;
   }
 
   setTiming(timing) {
