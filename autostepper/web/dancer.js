@@ -33,16 +33,21 @@ const TURN = 0.5;
 const MAX_TURN = 0.95;
 // A foot on one key points where the body faces, by this much: the rest is the toes turned out.
 const FOOT_TURN = 0.6;
-// Seconds around a moment over which the body's turn and weight are averaged, and their weights:
-// the hips follow the feet a little late, and start to move a little early.
-const WINDOW = [[-0.16, 1], [-0.11, 2], [-0.06, 3], [-0.02, 3], [0.02, 2], [0.06, 1]];
+// Seconds around a moment over which the body's turn and weight are averaged, and their weights. Centred
+// on it: the weight starts to move before a landing and is halfway there on the note, not after it.
+const WINDOW = [[-0.1, 1], [-0.06, 2], [-0.02, 3], [0.02, 3], [0.06, 2], [0.1, 1]];
 // Share of the body's weight on a foot in the air: the hips lean toward the foot on the ground.
 const AIR_WEIGHT = 0.2;
 // How long a foot about to land, or just gone, still holds the hips down, in seconds.
 const LOAD_RAMP = 0.07;
-// The hips sink this much after a landing, over this long.
-const LANDING_DIP = 0.012;
-const LANDING_TIME = 0.16;
+// The hips sink this much as a foot lands, from a little before to a little after: deepest on the note.
+const LANDING_DIP = 0.015;
+const DIP_BEFORE = 0.04;
+const DIP_AFTER = 0.12;
+// Share of its flight a foot takes to be over its key: it then comes down on it, the press on the note.
+const OVER_KEY = 0.85;
+// How high a foot rises, in metres: more for a longer way, less for a quick one.
+const LIFT = { least: 0.1, perMetre: 0.12, most: 0.19, quick: 0.1, quickest: 0.6 };
 
 const side = (foot) => (foot === "l" ? -1 : 1);
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -174,10 +179,10 @@ export function footAt(path, second) {
   if (!b) return { x: a.x, z: a.z, y: 0, yaw: a.yaw ?? 0, pitch: 0, load: 1, keys: a.cols || [] };
   const length = segment.to - segment.from;
   const s = clamp((second - segment.from) / length, 0, 1);
-  const eased = s * s * (3 - 2 * s);
+  const across = Math.min(1, s / OVER_KEY);
+  const eased = across * across * (3 - 2 * across);
   const distance = Math.hypot(b.x - a.x, b.z - a.z);
-  // Higher for a longer way, lower for a quick one: a jack barely leaves the pad.
-  const lift = clamp(0.03 + 0.12 * distance, 0.03, 0.11) * clamp(length / 0.12, 0.45, 1);
+  const lift = clamp(LIFT.least + LIFT.perMetre * distance, LIFT.least, LIFT.most) * clamp(length / LIFT.quick, LIFT.quickest, 1);
   const arc = segment.pivot ? 0 : Math.sin(Math.PI * s);
   const fromYaw = a.yaw ?? 0;
   const toYaw = b.yaw ?? 0;
@@ -260,12 +265,14 @@ export function poseAt(plan, second, body) {
   turn /= total;
   hips.x /= total;
   hips.z /= total;
-  // After a landing the hips sink a little, and come back up.
+  // As a foot lands the hips sink a little, and come back up: from its last landing, or toward its next one.
   let dip = 0;
   for (const foot of ["l", "r"]) {
     const segment = segmentAt(plan[foot], second);
-    const since = second - segment.from;
-    if (!segment.b && Number.isFinite(segment.from) && since < LANDING_TIME) dip += LANDING_DIP * Math.sin(Math.PI * since / LANDING_TIME);
+    if (segment.pivot) continue;
+    const landing = segment.b ? segment.to : segment.from;
+    const along = (second - landing + DIP_BEFORE) / (DIP_BEFORE + DIP_AFTER);
+    if (Number.isFinite(landing) && along > 0 && along < 1) dip += LANDING_DIP * Math.sin(Math.PI * along ** 0.6);
   }
   // A foot on the ground stays on it: the hips come down as far as it needs.
   hips.y = Math.min(height / total - dip, hipsHeight(body, hips, turn, feet, true));

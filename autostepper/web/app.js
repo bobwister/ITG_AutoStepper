@@ -1180,7 +1180,7 @@ function bindEditor() {
       return (second) => {
         const rounded = Math.round(second * 12);
         if (rounded !== last) { last = rounded; drawTimeline(second); }
-        if (robot3d) robot3d.show(second, field.padSteps);
+        if (robot3d) robot3d.show(field.padSecond, field.padSteps);
       };
     })(),
   });

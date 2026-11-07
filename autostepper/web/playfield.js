@@ -132,6 +132,9 @@ const READOUT_WIDTH = 228;
 const TAGS_WIDTH = 90;
 // How fast a key of the pad goes off when the foot leaves it: gone by the time a mine arrives.
 const PAD_HALF_LIFE_MS = 40;
+// In play, the pad and its robot are shown this many seconds ahead of the music: a foot is seen pressing
+// its key on the note, not just after it. Stopped, they show the marker's moment exactly.
+const PAD_LEAD = 0.02;
 
 // The clap on the notes: noise around 2.2 kHz, in three quick bursts and a tail, like hands. The former
 // 10 ms beep lay 6 dB under a mastered song in its own band (SPIDER, ITL Online 2026 Unlocks); this one
@@ -206,6 +209,7 @@ export class Playfield {
     // Where each foot stands, for the 3D robot: see padMotion.
     this.padSteps = { l: [], r: [] };
     this.padLights = [0, 0, 0, 0];
+    this.padSecond = 0;
     this.padTime = performance.now();
     this.pressed = [0, 0, 0, 0];
     this.audioCtx = null;
@@ -868,7 +872,8 @@ export class Playfield {
       this.dirty = true;
     }
     const shownSecond = this.playing ? this.currentSecond() : this.timing.beatToSec(this.cursorBeat);
-    this._updatePad(shownSecond);
+    this.padSecond = shownSecond + (this.playing ? PAD_LEAD : 0);
+    this._updatePad(this.padSecond);
     if (this.callbacks.onTick) this.callbacks.onTick(shownSecond);
     if (!this.dirty) return;
     this.dirty = false;
