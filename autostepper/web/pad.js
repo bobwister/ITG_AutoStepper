@@ -1,7 +1,8 @@
 // Where the robot's feet are, and so which keys of the pad are lit.
 //
 // A foot stays down on its key until it leaves for its next arrow, or lifts to let a mine pass.
-// In a silence, the player goes back to rest: both feet lift.
+// When the other foot takes one of its keys (a footswitch), it lifts off the pad: out of a bracket,
+// its other key goes off too. In a silence, the player goes back to rest: both feet lift.
 
 // A silence is more than one beat with no arrow, counted from the last arrow or the end of the last
 // hold: one arrow per beat isn't one. The feet lift as soon as that beat is over. In rows, to follow the tempo.
@@ -70,8 +71,16 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
         standing[foot].delete(col);
       }
       for (const col of cols) {
+        for (const [other, keys] of Object.entries(standing)) {
+          if (other === foot || !keys.has(col)) continue;
+          keys.delete(col);
+          // The other foot gives up its key, so it has lifted: off its other key too, as off this one.
+          // Not for a note the analysis has no foot for yet, which may be that very foot.
+          if (foot === UNKNOWN_FOOT || other === UNKNOWN_FOOT) continue;
+          for (const left of keys) release(left, second - Math.min(RELANDING, (second - downSince[left]) / 2));
+          keys.clear();
+        }
         if (downSince[col] !== null) release(col, second - Math.min(RELANDING, (second - downSince[col]) / 2));
-        for (const keys of Object.values(standing)) keys.delete(col);
         standing[foot].add(col);
         downSince[col] = second;
         const tail = tails.get(`${row}:${col}`);

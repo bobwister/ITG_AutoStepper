@@ -32,8 +32,10 @@ what it answers is "how is this played":
   one foot, and it makes jacks of the runs around it, even across a short silence:
   ``D D D L L L`` is two jacks, whatever the tempo (``_mark_jack_chains``). When
   the walk reaches the burst with the foot of the other side, it is played in
-  sideswitches instead, and makes jacks of nothing. A sequence that opens on a bracket
-  of its first arrow alternates too, since charts almost never ask for a jack of a bracket.
+  sideswitches instead, and makes jacks of nothing. So is a burst of three notes in a
+  chart written for sideswitches, one whose walk already has plenty of them: ``R R R``
+  goes ``D G D`` there. A sequence that opens on a bracket of its first arrow alternates
+  too, since charts almost never ask for a jack of a bracket.
 * A longer run on Up or Down is decided by the side arrows around it, not the tempo:
   all footswitches when alternating lands right, all jacks when only a jack does. Jacks
   are free for the engine above 0.1 s and footswitches nearly free, so it mixes them to fix
@@ -118,6 +120,8 @@ STREAM_JACK = 15.0          # divided by the gap, like the engine's distance cos
 FAST_CROSSOVER = 80.0       # keeps a repeat a jack when a footswitch would cross the feet
 FAST_JUMP = 60.0            # adjacent arrows in a stream: both feet can't land there in time
 SIDE_BURST = 3              # this many notes in a row on Left or Right are played with one foot
+SIDESWITCH_CHART = 0.5      # sideswitches per 100 rows in the walk: a chart written for them, so its bursts of three alternate too
+CHART_SIDESWITCHES = 3      # and at least this many: in a short chart, one or two don't make a style
 JACK_SWITCH = 15.0          # divided by the gap: changing feet inside a sequence of jacks
 OPPOSITE_BRACKET = 100000.0  # after a bracket, an adjacent jump on the other side is a bracket: no exception
 JACK_SILENCE = 0.4          # a shorter silence doesn't interrupt a sequence of jacks
@@ -818,7 +822,7 @@ def _repeats_a_bracket(rows: list[Row], index: int) -> bool:
             and _is_bracket(bracket))
 
 
-def _mark_jack_chains(rows: list[Row]) -> bool:
+def _mark_jack_chains(rows: list[Row], sideswitching: bool = False) -> bool:
     """Flag the notes that repeat an arrow inside a sequence of jacks, or in sideswitches.
 
     A chain is a series of runs with no other note between them, like ``D D D L L L``,
@@ -832,8 +836,14 @@ def _mark_jack_chains(rows: list[Row]) -> bool:
     The exceptions need the feet of a first reading, made without these flags. When
     the walk reaches a burst with the foot of the other side, that foot can't settle
     on the arrow: the burst alternates in sideswitches, and counts for nothing in
-    its chain. And a chain that opens on a bracket is a series of footswitches: its
-    first note would otherwise be a jack of that bracket, which charts almost never ask.
+    its chain. In a chart written for sideswitches (``sideswitching``, see
+    ``_leans_on_sideswitches``), a burst of exactly ``SIDE_BURST`` notes does too, from the
+    foot of its side: two sideswitches bring that foot back on the arrow, so the walk goes on
+    as after a jack, and changing feet is more precise than a jack at that speed. A longer
+    burst stays a jack: an even one would end on the wrong foot, and no chart tagged SS has
+    an odd one reached with the foot of its side. And a chain that opens on a bracket is a
+    series of footswitches: its first note would otherwise be a jack of that bracket, which
+    charts almost never ask.
 
     Returns whether it flagged anything, which calls for a second reading.
     """
@@ -843,11 +853,15 @@ def _mark_jack_chains(rows: list[Row]) -> bool:
     def is_burst(start: int, end: int) -> bool:
         return rows[start].note_mask in SIDE_NOTE_MASKS and end - start >= SIDE_BURST
 
+    def in_sideswitches(start: int, end: int) -> bool:
+        return is_burst(start, end) and (_hit_by_the_wrong_foot(rows[start])
+                                         or (sideswitching and end - start == SIDE_BURST))
+
     def close_chain() -> None:
         nonlocal flagged
         runs = []
         for start, end in chain:
-            if is_burst(start, end) and _hit_by_the_wrong_foot(rows[start]):
+            if in_sideswitches(start, end):
                 for row in rows[start + 1:end]:
                     row.side_switch = True
                 flagged = True
@@ -1130,24 +1144,39 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     walk reaches them, so a first search reads the walk and a second one applies them.
 
     A ``profile`` rules out what its player avoids in both searches, so that the walk the
-    second one relies on is already this player's.
+    second one relies on is already this player's. How much the chart asks for sideswitches
+    is the chart's, whoever plays it: that comes from the reference walk, read first.
     """
     if not engine:
         for row in rows:
             row.new_start = row.after_mines or (row.rest >= LONG_SILENCE and row.note_mask in SINGLE_NOTE_MASKS)
-        if profile is not None:
-            for previous, row in zip(rows, rows[1:]):
-                row.avoids_tech = not row.new_start and profile.avoids(_gap(previous, row))
     if not _search_feet(rows, engine):
         return False
     if engine:
         return True
+    sideswitching = _leans_on_sideswitches(rows)
+    if profile is not None:
+        for previous, row in zip(rows, rows[1:]):
+            row.avoids_tech = not row.new_start and profile.avoids(_gap(previous, row))
+        _search_feet(rows, engine)
     # Each of these can flag something, so all of them must run.
-    marks = [mark(rows) for mark in (_mark_jack_chains, _mark_bracket_runs, _mark_long_runs, _mark_wanted_brackets)]
+    marks = [_mark_jack_chains(rows, sideswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
+             _mark_wanted_brackets(rows)]
     if not any(marks):
         return True
     _mark_stream_repeats(rows)
     return _search_feet(rows, engine)
+
+
+def _leans_on_sideswitches(rows: list[Row]) -> bool:
+    """Whether the walk alone already puts ``SIDESWITCH_CHART`` sideswitches or more in every 100 rows.
+
+    That is where the authors who tag their charts SS write them, and where the others almost
+    never do (see docs/ANALYSE.md). It is the whole chart's, a long silence included. It needs
+    a reading made without the flags of a second one.
+    """
+    sideswitches = tech_counts(rows)[0]["sideswitches"]
+    return sideswitches >= CHART_SIDESWITCHES and sideswitches * 100 >= SIDESWITCH_CHART * len(rows)
 
 
 def _same_foot_moves(first: State, second: State) -> bool:

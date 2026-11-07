@@ -134,6 +134,39 @@ def test_a_real_song_opens_like_a_generated_one(client):
     assert client.get(f"/api/songs/{detail['id']}/audio").status_code == 200
 
 
+def wait_voices(client, song_id):
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        detail = client.get(f"/api/songs/{song_id}").json()
+        if detail["voices"] != "pending":
+            return detail
+        time.sleep(0.1)
+    raise TimeoutError(song_id)
+
+
+@needs_example
+def test_the_voices_of_an_opened_song_come_after_its_charts(client):
+    result = post_files(client, EXAMPLE / "Exquisite.ssc", EXAMPLE / "Exquisite.ogg").json()
+    song_id = result["created"][0]
+    detail = wait(client, song_id)
+    # The charts are there first, the voices after: the separation takes seconds.
+    assert detail["status"] == "done" and detail["chart_data"]
+    assert detail["voices"] in ("pending", "ready")
+    detail = wait_voices(client, song_id)
+    assert detail["voices"] == "ready"
+    voices = detail["analysis"]["voices"]
+    assert all(voices["marks"][name] for name in ("kick", "snare", "melody"))
+    assert len(voices["calm"]) == len(voices["lanes"]["kick"])
+
+    # On a new timing, the same attacks fall on other rows.
+    kicks = voices["marks"]["kick"]
+    client.post(f"/api/songs/{song_id}/timing", json={"bpm": 70.0})
+    detail = wait(client, song_id)
+    assert detail["voices"] == "ready"
+    moved = detail["analysis"]["voices"]["marks"]["kick"]
+    assert moved and moved != kicks and max(row for row, _ in moved) < max(row for row, _ in kicks)
+
+
 def test_without_audio_everything_but_the_music_works(client, simfile_path):
     result = post_files(client, simfile_path).json()
     assert result["without_audio"] == ["Re:Start"]
@@ -144,6 +177,7 @@ def test_without_audio_everything_but_the_music_works(client, simfile_path):
     assert detail["chart_data"]["Hard"]["report"]["feet"]
     assert detail["duration"] > 0
     assert detail["analysis"]["waveform"] == []
+    assert detail["voices"] == "" and detail["analysis"]["voices"] is None
     assert client.get(f"/api/songs/{detail['id']}/audio").status_code == 404
 
 
@@ -153,6 +187,7 @@ def test_an_unreadable_audio_file_only_loses_the_waveform(client, simfile_path):
     detail = wait(client, post_files(client, simfile_path, audio).json()["created"][0])
     assert detail["status"] == "done"
     assert detail["analysis"]["waveform"] == []
+    assert detail["voices"] == ""
     assert detail["chart_data"]["Hard"]["report"]["feet"]
 
 

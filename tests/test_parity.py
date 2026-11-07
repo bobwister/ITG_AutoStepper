@@ -273,6 +273,45 @@ def test_sideswitches_start_on_a_crossover_and_end_by_uncrossing():
     assert [i for i, tech in enumerate(annotations) if "SS" in tech] == [9, 10]
 
 
+TIMING_130 = simfile.Timing(offset=0.0, bpms=[(0.0, 130.0)])
+# Pairs reached with the wrong foot: the walk alone makes sideswitches of them, four in these 24 rows.
+SIDESWITCH_WALK = "L R D U R R L D U L L R " * 2
+WALKED = len(SIDESWITCH_WALK.split())
+# Measure 24 of SPIDER (ITL Online 2026 Unlocks, Expert 12, tagged SS+): Right in 8ths, then three 16ths.
+SPIDER_24 = "R . R . R . R R R . R . L . D"
+
+
+def test_burst_of_three_alternates_in_a_chart_written_for_sideswitches():
+    # As read by a player: the three 16ths are a double sideswitch, the 8ths around them stay on the right foot.
+    chart = chart_from(SIDESWITCH_WALK + SPIDER_24)
+    _, rows, annotations = parity.analyze(chart, TIMING_130)
+    assert feet_of(chart, TIMING_130)[WALKED:] == "D D D D G D D G D".split()
+    assert [" ".join(tech) for tech in annotations[WALKED:]] == ["JA", "", "", "", "SS", "SS", "", "", ""]
+    assert not any(row.jack_chain for row in rows)
+    mirror = chart_from(mirrored(SIDESWITCH_WALK + SPIDER_24))
+    assert feet_of(mirror, TIMING_130) == swapped(feet_of(chart, TIMING_130))
+
+
+def test_burst_of_three_stays_a_jack_in_a_chart_without_sideswitches():
+    _, _, annotations = parity.analyze(chart_from(SPIDER_24), TIMING_130)
+    assert feet_of(chart_from(SPIDER_24), TIMING_130) == "D D D D D D D G D".split()
+    assert [" ".join(tech) for tech in annotations] == ["", "", "", "", "JA", "JA", "", "", ""]
+
+
+def test_longer_bursts_stay_jacks_in_a_chart_written_for_sideswitches():
+    # Four would end on the wrong foot. Five could alternate, but no chart tagged SS asks for it.
+    for burst in ("R . R . R R R R . R . L . D", "R . R . R R R R R . R . L . D"):
+        chart = chart_from(SIDESWITCH_WALK + burst)
+        assert set(feet_of(chart, TIMING_130)[WALKED:-2]) == {"D"}, burst
+
+
+def test_burst_of_three_stays_a_jack_at_a_speed_the_profile_avoids():
+    chart = chart_from(SIDESWITCH_WALK + SPIDER_24)
+    # 16ths at 130 BPM: avoided under a minimum of 140, played between 120 and 200.
+    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(140, None))[WALKED:] == "D D D D D D D G D".split()
+    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(120, 200))[WALKED:] == "D D D D G D D G D".split()
+
+
 def test_burst_in_sideswitches_makes_no_jacks_of_the_run_touching_it():
     chart = chart_from("L R D U R R R D D R")
     _, rows, _ = parity.analyze(chart, TIMING_140)
@@ -798,7 +837,9 @@ def test_lone_notes_between_long_silences_keep_alternating():
     assert feet_of(chart_from("L U D R", 96), TIMING_60) == "G D G D".split()
 
 
-def test_notes_after_a_long_silence_read_like_a_new_chart():
+def test_notes_after_a_long_silence_read_like_a_new_chart(monkeypatch):
+    # How much a chart leans on sideswitches is the whole chart's, silences included: only the walk is compared here.
+    monkeypatch.setattr(parity, "_leans_on_sideswitches", lambda rows: False)
     rng = random.Random(7)
     singles, jumps = "L D U R".split(), "LD LU DR UR LR".split()
     for _ in range(300):

@@ -240,6 +240,10 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .source-path b { color: var(--text); font-weight: 400; }
 .source-note { flex: 0 1 auto; min-width: 0; font-size: 11.5px; color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #btn-reveal { flex: none; }
+.icon-button { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; cursor: pointer; color: var(--muted); background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 5px; }
+.icon-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.icon-button:hover { border-color: var(--cyan); color: var(--cyan-bright); box-shadow: 0 0 8px rgba(0, 200, 222, 0.5); }
+.icon-button[hidden] { display: none; }
 .chart-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .chart-tab { --c: var(--cyan); background: rgba(8, 14, 28, 0.8); border: 1px solid color-mix(in srgb, var(--c) 40%, var(--line)); border-bottom: 3px solid var(--c); padding: 5px 12px; cursor: pointer; font-size: 12.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--c); display: flex; align-items: baseline; gap: 7px; }
 .chart-tab b { font-size: 17px; font-variant-numeric: tabular-nums; }
@@ -311,6 +315,10 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .control select { background: rgba(5, 10, 22, 0.8); border: 1px solid var(--line); padding: 3px 5px; outline: none; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; color: var(--text); }
 .check input { accent-color: var(--cyan); margin: 0; }
+.check:has(input:disabled) { color: var(--muted); cursor: default; }
+.check:has(.check-state:not(:empty)) { flex-wrap: wrap; row-gap: 0; }
+.check-state { flex-basis: 100%; padding-left: 19px; font-size: 10.5px; color: var(--muted); }
+.check-state:empty { display: none; }
 .tools { display: flex; flex-direction: column; gap: 3px; }
 .tool { background: rgba(8, 14, 28, 0.8); border: 1px solid var(--line); padding: 5px 8px; cursor: pointer; text-align: left; font-size: 12px; }
 .tool:hover { border-color: var(--line-bright); }

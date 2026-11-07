@@ -308,6 +308,40 @@ def simfile_analysis(song: Song, audio_path: Optional[Path]) -> SongAnalysis:
     )
 
 
+# Grid positions a score can hold. Past that, a timing is a gimmick, like a huge BPM spike, that a grid can't follow.
+MAX_SCORE_POSITIONS = 500_000
+
+
+def add_voices(analysis: SongAnalysis, audio_path: Path) -> bool:
+    """Separate the voices of an opened simfile's audio, which only the display needs.
+
+    About ten seconds for a song, so it runs once the charts are on screen. Returns
+    whether there are voices to show.
+    """
+    y, sr = audio.load_audio(audio_path)
+    analysis.layers = layer_analysis.analyze(y, sr)
+    return rescore(analysis)
+
+
+def rescore(analysis: SongAnalysis) -> bool:
+    """Put an opened simfile's voices on its timing: once separated, and whenever the timing changes.
+
+    Nothing else is derived from the score here, unlike a song analysed for generation.
+    Returns whether there are voices to show.
+    """
+    if analysis.layers is None:
+        return False
+    last_row = int(analysis.timing.sec_to_beat(analysis.duration) * ROWS_PER_BEAT)
+    if not ROWS_PER_MEASURE <= last_row <= MAX_SCORE_POSITIONS * ROWS_PER_BEAT // score_module.GRID_SIZE:
+        analysis.score = None
+        return False
+    score = score_module.build_score(analysis.layers, analysis.timing, last_row)
+    # The calm measures before the score: whoever reads a score finds its calm measures.
+    analysis.calm = _calm_measures(features.ScoreContext(score), last_row // ROWS_PER_MEASURE + 1)
+    analysis.score = score
+    return True
+
+
 def _waveform_peaks(y: np.ndarray, points: int = 2400) -> np.ndarray:
     block = max(1, y.size // points)
     return np.abs(y[:block * points]).reshape(-1, block).max(axis=1).astype(np.float32)

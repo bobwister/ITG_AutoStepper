@@ -95,6 +95,15 @@ class SongEntry:
     has_audio: bool = True
     edited: bool = False
     skipped_charts: int = 0  # charts of other game modes: kept when saving, not analyzed
+    # The voices of an opened simfile come after its charts: "pending" until then.
+    separating_voices: bool = False
+
+    @property
+    def voices(self) -> str:
+        """Whether the music's voices can be shown: "ready", "pending", or "" when there are none."""
+        if self.analysis is not None and self.analysis.score is not None:
+            return "ready"
+        return "pending" if self.separating_voices else ""
 
     @property
     def exportable(self) -> bool:
@@ -255,6 +264,7 @@ def _summary(entry: SongEntry) -> dict:
         "source_path": str(entry.source_path) if entry.source_path else "",
         "source": "simfile" if entry.song else "audio",
         "has_audio": entry.has_audio, "edited": entry.edited, "exportable": entry.exportable,
+        "voices": entry.voices,
     }
 
 
@@ -405,9 +415,27 @@ def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Pat
             entry.charts, entry.reports = charts, reports
             entry.skipped_charts = len(song.charts) - len(singles)
             entry.status, entry.label, entry.progress = "done", entry.opened_label, 1.0
+            if audio_path is not None and entry.analysis.waveform.size:
+                # Behind whatever else was queued meanwhile: the charts of other songs come first.
+                entry.separating_voices = True
+                session.tasks.put(_voices_task(entry, audio_path))
         except Exception as error:  # surface the failure in the queue
             traceback.print_exc()
             entry.status, entry.label, entry.error = "error", "Chart illisible", str(error)
+
+    return run
+
+
+def _voices_task(entry: SongEntry, audio_path: Path) -> Callable[[], None]:
+    """Separate the voices of an opened simfile: they only serve the display, so its charts don't wait for them."""
+    def run() -> None:
+        try:
+            if session.songs.get(entry.id) is entry:  # not if the song was removed meanwhile
+                generate.add_voices(entry.analysis, audio_path)
+        except Exception:  # the charts stand without the voices
+            traceback.print_exc()
+        finally:
+            entry.separating_voices = False
 
     return run
 
@@ -791,8 +819,9 @@ def change_timing(song_id: str, payload: TimingPayload) -> dict:
     def run() -> None:
         try:
             if opened:
-                # Nothing was derived from this timing: the file's grid simply moves.
+                # Nothing was derived from this timing but the voices: the file's grid simply moves.
                 entry.analysis.timing = entry.song.timing = timing
+                generate.rescore(entry.analysis)
                 entry.edited = entry.edited or changed
             else:
                 entry.analysis = generate.reanalyze_with_timing(entry.analysis, timing)

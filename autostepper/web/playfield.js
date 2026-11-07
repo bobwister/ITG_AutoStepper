@@ -133,6 +133,42 @@ const TAGS_WIDTH = 90;
 // How fast a key of the pad goes off when the foot leaves it: gone by the time a mine arrives.
 const PAD_HALF_LIFE_MS = 40;
 
+// The clap on the notes: noise around 2.2 kHz, in three quick bursts and a tail, like hands. The former
+// 10 ms beep lay 6 dB under a mastered song in its own band (SPIDER, ITL Online 2026 Unlocks); this one
+// comes out about 8 dB above it, over its first 40 ms.
+const CLAP_SECONDS = 0.12;
+const CLAP_BURSTS = [0, 0.006, 0.012];  // seconds
+const CLAP_BURST_DECAY = 0.0025;        // seconds for a burst to fall by e
+const CLAP_TAIL_DECAY = 0.035;
+const CLAP_CENTER = 2200;               // Hz
+const CLAP_Q = 1;
+const CLAP_LEVEL = 1;                   // its peak, before the volume
+
+function clapBuffer(context) {
+  const rate = context.sampleRate;
+  const buffer = context.createBuffer(1, Math.round(rate * CLAP_SECONDS), rate);
+  const data = buffer.getChannelData(0);
+  // Band-pass biquad, constant peak gain (RBJ cookbook).
+  const w0 = (2 * Math.PI * CLAP_CENTER) / rate;
+  const alpha = Math.sin(w0) / (2 * CLAP_Q);
+  const [b0, b2, a0, a1, a2] = [alpha, -alpha, 1 + alpha, -2 * Math.cos(w0), 1 - alpha];
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0, peak = 0;
+  const last = CLAP_BURSTS[CLAP_BURSTS.length - 1];
+  const fadeOut = Math.round(rate * 0.01);
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate;
+    const x = Math.random() * 2 - 1;
+    const y = (b0 * x + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+    [x2, x1, y2, y1] = [x1, x, y1, y];
+    let envelope = t >= last ? 0.8 * Math.exp(-(t - last) / CLAP_TAIL_DECAY) : 0;
+    for (const start of CLAP_BURSTS) if (t >= start) envelope = Math.max(envelope, Math.exp(-(t - start) / CLAP_BURST_DECAY));
+    data[i] = y * envelope * Math.min(1, (data.length - i) / fadeOut);
+    peak = Math.max(peak, Math.abs(data[i]));
+  }
+  for (let i = 0; i < data.length; i++) data[i] /= peak;
+  return buffer;
+}
+
 export class Playfield {
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
@@ -212,6 +248,11 @@ export class Playfield {
   setReport(report) {
     this.report = report;
     this._placeFeet();
+    this.dirty = true;
+  }
+
+  setVoices(voices) {
+    this.voices = voices || null;
     this.dirty = true;
   }
 
@@ -451,6 +492,10 @@ export class Playfield {
     this.gain = this.audioCtx.createGain();
     this.gain.gain.value = this.volume;
     this.gain.connect(this.audioCtx.destination);
+    this.clapSound = clapBuffer(this.audioCtx);
+    this.clapGain = this.audioCtx.createGain();
+    this.clapGain.gain.value = CLAP_LEVEL;
+    this.clapGain.connect(this.gain);
   }
 
   /** No audio file: playback still scrolls and claps, over silence. */
@@ -568,15 +613,10 @@ export class Playfield {
       const when = this.startContextTime + (this.clapSeconds[this.clapIndex] - this.startSecond) / this.rate;
       this.clapIndex++;
       if (when < this.audioCtx.currentTime) continue;
-      const oscillator = this.audioCtx.createOscillator();
-      const envelope = this.audioCtx.createGain();
-      oscillator.type = "square";
-      oscillator.frequency.value = 2200;
-      envelope.gain.setValueAtTime(0.22, when);
-      envelope.gain.exponentialRampToValueAtTime(0.001, when + 0.03);
-      oscillator.connect(envelope).connect(this.gain);
-      oscillator.start(when);
-      oscillator.stop(when + 0.035);
+      const clap = this.audioCtx.createBufferSource();
+      clap.buffer = this.clapSound;
+      clap.connect(this.clapGain);
+      clap.start(when);
     }
   }
 

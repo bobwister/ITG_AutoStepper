@@ -137,6 +137,7 @@
       <div class="source-bar">
         <span class="source-label">Chargé depuis</span>
         <span class="source-path" id="source-path"><span id="source-folder"></span><b id="source-file"></b></span>
+        <button class="icon-button" id="btn-copy-path" title="Copier le chemin" aria-label="Copier le chemin"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="4" rx="1"/><path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2"/></svg></button>
         <span class="source-note" id="source-note" hidden>Dossier inconnu : le navigateur ne donne pas le chemin d'un fichier déposé. Pour le voir ici, ouvrez le fichier en cliquant sur la zone de dépôt.</span>
         <button class="btn small" id="btn-reveal" title="Afficher ce fichier dans l'Explorateur">Ouvrir l'emplacement du fichier</button>
       </div>
@@ -213,13 +214,13 @@
           <button class="btn ghost small" type="submit" title="Sauter à cette mesure (Entrée)">Aller</button>
         </form>
       </div>
-      <label class="control"><span>Vitesse <b id="rate-value">100 %</b></span><input id="rate" type="range" min="50" max="100" step="5" value="100"></label>
+      <label class="control"><span>Vitesse <b id="rate-value">100 %</b></span><input id="rate" type="range" min="50" max="200" step="5" value="100"></label>
       <label class="control"><span>Défilement <b id="xmod-value">×3</b></span><input id="xmod" type="range" min="1" max="8" step="0.25" value="3"></label>
       <label class="control"><span>Volume <b id="volume-value">80 %</b></span><input id="volume" type="range" min="0" max="100" value="80"></label>
       <label class="check"><input type="checkbox" id="clap" checked> Claps sur les notes</label>
       <label class="check"><input type="checkbox" id="show-feet" checked> Pieds (G / D)</label>
       <label class="check"><input type="checkbox" id="show-tech" checked> Techniques (XO, FS…)</label>
-      <label class="check" title="Attaques détectées à gauche des flèches : mélodie, basse, caisse claire, kick, charley"><input type="checkbox" id="show-voices" checked> Voix de la musique</label>
+      <label class="check" id="show-voices-label" title="Attaques détectées à gauche des flèches : mélodie, basse, caisse claire, kick, charley"><input type="checkbox" id="show-voices" checked> Voix de la musique <span class="check-state" id="voices-state"></span></label>
       <label class="check" title="Afficher le robot à droite des flèches, si la fenêtre est assez large"><input type="checkbox" id="show-pip" checked> Robot danseur</label>
 
       <h3>Édition</h3>

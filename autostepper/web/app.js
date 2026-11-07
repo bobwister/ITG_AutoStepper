@@ -1,5 +1,5 @@
 // Interface logic: queue, settings, generation, results and editor panels.
-import { Playfield, Timing, formatTime, snapColor } from "./playfield.js";
+import { Playfield, ROWS_PER_BEAT, Timing, formatTime, snapColor } from "./playfield.js";
 
 const SLOTS = [
   { slot: "Beginner", name: "Débutant", color: "var(--d-beginner)", hex: "#a355b8", on: true, level: 2 },
@@ -333,7 +333,7 @@ async function refreshState(force = false) {
     renderQueue();
     updateGenerateButton();
     const selected = state.songs.find((s) => s.id === state.selectedId);
-    const key = selected ? `${selected.id}|${selected.status}|${selected.charts.map((c) => `${c.slot}${c.meter}`).join()}` : "";
+    const key = selected ? `${selected.id}|${selected.status}|${selected.voices}|${selected.charts.map((c) => `${c.slot}${c.meter}`).join()}` : "";
     if (force || key !== state.detailKey) {
       state.detailKey = key;
       await refreshDetail();
@@ -806,10 +806,55 @@ function renderSourceBar() {
   $("source-path").title = path;
   $("source-note").hidden = Boolean(path);
   $("btn-reveal").hidden = !path;
+  $("btn-copy-path").hidden = !path;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Without the clipboard API (or its permission), the old way still works on a click.
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.cssText = "position: fixed; opacity: 0;";
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    if (!copied) throw new Error("le presse-papier a refusé");
+  }
 }
 
 // A chart of an opened simfile can have a timing of its own.
 const chartTiming = (data) => new Timing(data.timing || state.detail.analysis.timing);
+
+/** The voices under a chart. They follow the song's timing: on a chart with its own, they go where its beats fall. */
+function voicesFor(data) {
+  const voices = state.detail.analysis?.voices || null;
+  if (!voices || !data.timing) return voices;
+  const song = new Timing(state.detail.analysis.timing);
+  const chart = chartTiming(data);
+  const rowOf = (row) => Math.round(chart.secToBeat(song.beatToSec(row / ROWS_PER_BEAT)) * ROWS_PER_BEAT);
+  const byRow = (a, b) => a[0] - b[0];
+  return {
+    ...voices,
+    marks: Object.fromEntries(Object.entries(voices.marks).map(([name, marks]) => [name, marks.map(([row, strength]) => [rowOf(row), strength]).sort(byRow)])),
+    notes: voices.notes.map(([row, beats, pitch]) => {
+      const start = rowOf(row);
+      return [start, (rowOf(row + beats * ROWS_PER_BEAT) - start) / ROWS_PER_BEAT, pitch];
+    }).sort(byRow),
+  };
+}
+
+/** The voices box says why it does nothing: still being separated, or nothing to separate. */
+function renderVoicesOption() {
+  const status = state.songs.find((song) => song.id === state.editSongId)?.voices ?? "";
+  $("show-voices").disabled = status !== "ready";
+  $("voices-state").textContent = status === "pending" ? "(séparation…)" : status ? "" : "(indisponible)";
+  $("show-voices-label").title = status === "ready" ? "Attaques détectées à gauche des flèches : mélodie, basse, caisse claire, kick, charley"
+    : status === "pending" ? "Séparation des voix de la musique en cours : elles apparaîtront d'elles-mêmes"
+      : "Pas de voix pour cette chanson : pas d'audio lisible, ou une synchro que la grille ne peut pas suivre";
+}
 
 function syncEditorWithDetail() {
   const detail = state.detail;
@@ -826,6 +871,9 @@ function syncEditorWithDetail() {
   if (signature !== state.loadedSignature && !saveTimer) loadChartIntoEditor(state.editSlot);
   else {
     field.setTiming(chartTiming(data));
+    // The voices of an opened simfile come after its charts.
+    field.setVoices(voicesFor(data));
+    renderVoicesOption();
     if (state.profile.name === "tech") renderEditorStats(data.report, data);
     else showReading(data);
   }
@@ -844,8 +892,9 @@ function loadChartIntoEditor(slot) {
   const report = state.profile.name === "tech" ? data.report : { ...data.report, feet: {}, tech_rows: {} };
   field.load({
     rows: data.rows, timing: chartTiming(data), report,
-    color: info.hex, duration: detail.duration, voices: detail.analysis ? detail.analysis.voices : null,
+    color: info.hex, duration: detail.duration, voices: detail.analysis ? voicesFor(data) : null,
   });
+  renderVoicesOption();
   $("edit-meter").value = data.meter;
   $("edit-description").value = data.description || "";
   $("edit-credit").value = data.credit || detail.credit || "";
@@ -1436,6 +1485,14 @@ function bindActions() {
     setView("generate");
     // The song's cards show what the last edit changed.
     if (saving) saving.then(renderResults);
+  });
+  $("btn-copy-path").addEventListener("click", async () => {
+    const path = state.detail?.source_path;
+    if (!path) return;
+    try {
+      await copyText(path);
+      toast("Chemin copié dans le presse-papier", "good");
+    } catch (error) { toast(`Copie impossible : ${error.message}`, "error"); }
   });
   $("btn-reveal").addEventListener("click", async () => {
     try {

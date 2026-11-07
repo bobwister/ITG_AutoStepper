@@ -206,6 +206,15 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 0.94], [1, 2]], [], [], [[0.5, 2]]]),
         ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
          [[[0, 1.94], [2, 4]], [[3, 4]], [], [[1, 1.92]]]),
+        # Measure 26 of SPIDER: [DR] then [LD]. The right foot gives Down to the left one, so it lifts off Right too.
+        ("bracket and footswitch: the foot giving up its key lifts off its bracket",
+         [(0, "0101", "-r-r"), (48, "1100", "ll--"), (96, "0001", "---r")], [],
+         [[[1, 3]], [[0, 0.94], [1, 3]], [], [[0, 0.94], [2, 3]]]),
+        ("bracket and footswitch, mirrored", [(0, "1100", "ll--"), (48, "0101", "-r-r"), (96, "1000", "l---")], [],
+         [[[0, 0.94], [2, 3]], [[0, 0.94], [1, 3]], [], [[1, 3]]]),
+        ("footswitch out of a bracket on a hold: the hold stays down to its tail",
+         [(0, "0102", "-r-r"), (48, "0100", "-l--"), (96, "0003", "----")], [(3, 0, 96)],
+         [[], [[0, 0.94], [1, 3]], [], [[0, 2]]]),
         ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
          [[[0, 2.92]], [[3, 4]], [], [[1, 4]]]),
         ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
@@ -227,7 +236,7 @@ async def check_pad_feet(page: Page) -> None:
         ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
          [[[0, 3]], [[6, 7]], [], []]),
         ("a hold is no silence: the other foot stays", [(0, "0001", "---r"), (24, "2000", "l---"), (288, "3000", "----"), (312, "0100", "-l--")], [(0, 24, 288)],
-         [[[0.5, 6.5]], [[6.5, 7.5]], [], [[0, 7.5]]]),
+         [[[0.5, 6.42]], [[6.5, 7.5]], [], [[0, 7.5]]]),
         ("mine in a silence, foot already up", [(0, "1000", "l---"), (72, "M000", "----"), (192, "1000", "l---")], [],
          [[[0, 1], [4, 5]], [], [], []]),
         ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (48, "M000", "----"), (192, "1000", "l---")], [],
@@ -259,7 +268,7 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     found = await page.eval(f"""import('/static/pad.js').then(({{ isDown }}) => {{
       const f = {field}, secondOf = (row) => f.timing.beatToSec(row / 48);
       const down = (col, second) => isDown(f.padSpans[col], second + 0.001);
-      const seen = {{ notes: 0, notesOff: 0, mines: 0, minesDown: 0, waits: 0, waitsOff: 0, silences: 0, silencesDown: 0 }};
+      const seen = {{ notes: 0, notesOff: 0, mines: 0, minesDown: 0, waits: 0, waitsOff: 0, silences: 0, silencesDown: 0, lifts: 0, liftsDown: 0 }};
       const last = {{}}, mined = [-1, -1, -1, -1], landed = [-1, -1, -1, -1];
       // In a silence, once its beat is over, no key is down.
       const noteRows = f.sortedRows.filter((row) => /[124]/.test(f.rows.get(row)));
@@ -290,13 +299,24 @@ async def check_pad_lights(page: Page, out: Path) -> None:
           if (!down(c, second)) seen.notesOff++;
           (moved[feet[c]] = moved[feet[c]] || []).push(c);
         }}
+        // Taking a key of the other foot (a footswitch) lifts that foot: off the rest of its bracket too.
+        for (const [foot, cols] of Object.entries(moved)) {{
+          const other = foot === 'l' ? 'r' : foot === 'r' ? 'l' : null;
+          if (!other || !last[other] || !last[other].cols.some((c) => cols.includes(c))) continue;
+          for (const c of last[other].cols) {{
+            if (cols.includes(c) || (moved[other] || []).includes(c) || f._holdAt(row, c)) continue;
+            seen.lifts++;
+            if (down(c, second)) seen.liftsDown++;
+          }}
+        }}
         // Up to the foot's next arrow, its key stays down: looked at most of the way there.
-        // Unless a mine sent it away, the other foot took over the key (a footswitch), or a silence came.
+        // Unless a mine sent it away, the other foot took over one of its keys (a footswitch), or a silence came.
         for (const [foot, cols] of Object.entries(moved)) {{
           if (last[foot]) {{
             const from = secondOf(last[foot].row);
+            const displaced = last[foot].cols.some((c) => landed[c] > last[foot].row);
             for (const c of last[foot].cols) {{
-              if (mined[c] > last[foot].row || landed[c] > last[foot].row || rested > last[foot].row) continue;
+              if (mined[c] > last[foot].row || displaced || rested > last[foot].row) continue;
               seen.waits++;
               if (!down(c, from + (second - from) * 0.4)) seen.waitsOff++;
             }}
@@ -312,6 +332,7 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     expect(found["mines"] > 0 and found["minesDown"] == 0, "no foot on a key when a mine reaches it")
     expect(found["waits"] > 100 and found["waitsOff"] == 0, "a key stays down until its foot moves on")
     expect(found["silences"] > 1 and found["silencesDown"] == 0, "no key down in a silence")
+    expect(found["liftsDown"] == 0, "a foot giving up its key to the other one is off the rest of its bracket")
 
     # What the page shows follows that, key by key. The image of each column is checked here too.
     lit_keys = """[...document.querySelectorAll('.pip-key')]
@@ -335,6 +356,60 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     await page.wait(f"{field}.padLights.every((level) => level === 0)", 3, "all keys off before the first note")
     expect(await page.eval(lit_keys) == [], "no key shown lit before the first note")
     await page.eval(f"(() => {{ {field}.cursorBeat = {cursor}; {field}.dirty = true; }})()")
+
+
+async def check_claps(page: Page) -> None:
+    """While playing, the box sends claps on the notes, or none. Measured where they join the music, before the volume."""
+    field = "window.__autostepper.field"
+    loudest = f"""new Promise((done) => {{
+      const f = {field}, probe = f.audioCtx.createAnalyser(), samples = new Float32Array(2048), start = performance.now();
+      let peak = 0;
+      probe.fftSize = samples.length;
+      f.clapGain.connect(probe);
+      const look = () => {{
+        probe.getFloatTimeDomainData(samples);
+        for (const value of samples) peak = Math.max(peak, Math.abs(value));
+        if (performance.now() - start < 1500) requestAnimationFrame(look); else {{ f.clapGain.disconnect(probe); done(peak); }}
+      }};
+      look();
+    }})"""
+    expect(await page.eval(f"{field}.playing && document.getElementById('clap').checked"), "playing, claps on")
+    on = await page.eval(loudest)
+    expect(on > 0.5, f"claps heard at full level ({on:.2f})")
+    await page.click("#clap")
+    await asyncio.sleep(0.3)  # the claps already scheduled
+    off = await page.eval(loudest)
+    expect(off == 0, f"no clap once the box is unticked ({off:.2f})")
+    await page.click("#clap")
+    expect(await page.eval(f"{field}.claps"), "claps back")
+
+
+async def check_rate(page: Page) -> None:
+    """The playback speed goes from half to twice the music."""
+    expect(await page.eval("[document.getElementById('rate').min, document.getElementById('rate').max]") == ["50", "200"], "speed from 50 to 200 %")
+    result = await page.eval("""(() => {
+      const input = document.getElementById('rate'), f = window.__autostepper.field;
+      input.value = 200; input.dispatchEvent(new Event('input'));
+      const fast = [f.rate, document.getElementById('rate-value').textContent];
+      input.value = 100; input.dispatchEvent(new Event('input'));
+      return [...fast, f.rate];
+    })()""")
+    expect(result == [2, "200 %", 1], f"200 % plays twice as fast, and back to 100 % {result}")
+
+
+async def check_copy_path(page: Page) -> None:
+    """The icon next to the file's location copies its path, with a real click."""
+    path = r"C:\Jeux\ITGmania\Songs\Pack\Song\song.ssc"
+    # A browser gives no path for an upload: pretend this one has one, as a file opened from disk does.
+    await page.eval(f"(() => {{ window.__autostepper.state.detail.source_path = {json.dumps(path)}; document.getElementById('btn-copy-path').hidden = false; return true; }})()")
+    await page.send("Browser.grantPermissions", permissions=["clipboardReadWrite", "clipboardSanitizedWrite"])
+    box = await page.eval("(() => { const r = document.getElementById('btn-copy-path').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; })()")
+    expect(box["w"] > 0, "copy icon next to the path")
+    await page.mouse("mouseMoved", box["x"], box["y"])
+    await page.mouse("mousePressed", box["x"], box["y"])
+    await page.mouse("mouseReleased", box["x"], box["y"])
+    await page.wait("[...document.querySelectorAll('.toast-item.good')].some((e) => e.textContent.includes('Chemin copié'))", 5, "copy confirmed")
+    expect(await page.eval("navigator.clipboard.readText()") == path, "the path is in the clipboard")
 
 
 async def check_player_profile(page: Page, out: Path) -> None:
@@ -440,6 +515,14 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     field = "window.__autostepper.field"
     expect(await page.eval(f"Object.keys({field}.report.feet).length > 0"), "feet on the notes")
     expect(await page.eval(f"Object.keys({field}.report.tech_rows).length > 0"), "techniques on the rows")
+    # The voices come after the charts, and show up by themselves.
+    print("  voices when the editor opens:", await page.eval(f"{SELECTED}.voices"), await page.eval("document.getElementById('voices-state').textContent"))
+    await page.wait(f"{SELECTED}.voices === 'ready' && !!{field}.voices && !document.getElementById('show-voices').disabled", 60,
+                    "voices of the opened chart reach the editor")
+    expect(await page.eval(f"{field}._voicesShown()") and await page.eval("document.getElementById('voices-state').textContent") == "", "and are drawn")
+    await page.click("#show-voices")
+    expect(not await page.eval(f"{field}._voicesShown()"), "the box hides them")
+    await page.click("#show-voices")
     expect(await page.eval("document.querySelectorAll('.chart-tab').length") == cards, "a tab per chart")
     expect("sur leurs lignes" in await page.eval("document.getElementById('timing-note').textContent"), "synchro note for a file")
 
@@ -483,6 +566,8 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     print("  legend:", await page.eval("document.getElementById('song-legend').textContent"))
     await page.click(".result-card .open")
     await page.wait(f"{field}.active && !!{field}.buffer", 10, "silence ready")
+    expect(await page.eval("document.getElementById('show-voices').disabled && document.getElementById('voices-state').textContent === '(indisponible)'"),
+           "no audio, no voices: the box says so")
     await page.click("#btn-play")
     await asyncio.sleep(1.2)
     expect(await page.eval(f"{field}.playing && {field}.currentSecond() > 0.5"), "plays without audio")
@@ -616,6 +701,10 @@ async def run(args: argparse.Namespace) -> int:
             # A browser doesn't give the path of what it uploads: the editor says so.
             expect(await page.eval("!document.getElementById('source-note').hidden && document.getElementById('btn-reveal').hidden"), "uploaded file: location unknown, and said so")
             expect(await page.eval("document.getElementById('source-file').textContent") == song.name, "uploaded file named all the same")
+            expect(await page.eval("document.getElementById('btn-copy-path').hidden"), "no path to copy for an upload")
+            await check_copy_path(page)
+            await check_rate(page)
+            expect(await page.eval("!document.getElementById('show-voices').disabled && !!window.__autostepper.field.voices"), "voices of an analysed song shown")
 
             # Back to the songs, and into the same chart where it was left.
             cursor = await page.eval("window.__autostepper.field.cursorBeat")
@@ -705,6 +794,7 @@ async def run(args: argparse.Namespace) -> int:
               look();
             })""")
             expect(seen >= 3, f"at least 3 keys of the pad lit up in 3 s of play ({seen})")
+            await check_claps(page)
             await page.screenshot(out / "05_playing.png")
             await page.click("#btn-play")
             await asyncio.sleep(0.3)
