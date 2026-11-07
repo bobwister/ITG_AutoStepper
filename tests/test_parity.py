@@ -1,6 +1,5 @@
 """Foot assignment and technique counts on small, hand-checked patterns."""
 import random
-from pathlib import Path
 
 import pytest
 
@@ -1395,14 +1394,33 @@ def test_a_hold_never_changes_foot_to_avoid_a_crossover():
     assert rows[1].columns[1] == rows[0].columns[1]
 
 
+# Measures 32 to 37 of SPIDER (control freak), Expert 12, as {row: line} (192 rows per measure, mines included).
+SPIDER_MEASURES_32_TO_37 = {
+    # 32
+    6144: "0102", 6180: "1013", 6186: "0M00", 6192: "1000", 6204: "0M00", 6216: "1010",
+    6240: "0102", 6276: "1013", 6282: "0M00", 6288: "1000", 6300: "0M00", 6312: "1010",
+    # 33
+    6336: "0102", 6372: "1013", 6378: "0M00", 6384: "1000", 6396: "0M00", 6408: "1010",
+    6432: "0001", 6444: "1000", 6456: "0100", 6468: "0100", 6480: "0001", 6492: "1000", 6516: "0001",
+    # 34
+    6528: "2100", 6564: "3011", 6570: "0M00", 6576: "0001", 6588: "0M00", 6600: "0011",
+    6624: "2100", 6660: "3011", 6666: "0M00", 6672: "0001", 6684: "0M00", 6696: "0011",
+    # 35
+    6720: "2100", 6756: "3011", 6762: "0M00", 6768: "0001", 6780: "0M00", 6792: "0011",
+    6816: "1000", 6828: "0001", 6840: "0100", 6852: "0100", 6864: "1000", 6876: "0010", 6900: "1000",
+    # 36
+    6912: "0012", 6948: "1103", 6954: "00M0", 6960: "1000", 6972: "00M0", 6984: "1100",
+    7008: "0012", 7044: "1103", 7050: "00M0", 7056: "1000", 7068: "00M0", 7080: "1100",
+    # 37
+    7104: "0012", 7140: "1103", 7146: "00M0", 7152: "1000", 7164: "00M0", 7176: "1100",
+    7200: "0001", 7212: "1000", 7224: "0010", 7236: "0010", 7248: "0001", 7260: "1000", 7272: "0010", 7284: "0010",
+}
+
+
 def test_a_row_that_is_both_sideswitch_and_crossover_is_labelled_ss_only():
     # Measure 37 of SPIDER (control freak), Expert 12: the first sideswitch of the figure also uncrosses the feet.
-    simfile_path = Path(r"C:\Jeux\ITGmania\Songs\ITL Online 2026 Unlocks\[12] SPIDER (SX) [cmmf]\SPIDER (control freak).ssc")
-    if not simfile_path.exists():
-        pytest.skip("SPIDER is not in the library")
-    song = simfile.load(simfile_path)
-    chart = next(c for c in song.charts if c.meter == 12 and c.steps_type.endswith("single"))
-    counts, rows, annotations = parity.analyze(chart, song.chart_timing(chart))
+    chart = simfile.Chart(rows=dict(SPIDER_MEASURES_32_TO_37))
+    counts, rows, annotations = parity.analyze(chart, simfile.Timing(offset=-0.001, bpms=[(0.0, 130.0)]))
     assert not any("SS" in tech and "XO" in tech for tech in annotations)
     assert counts["crossovers"] == counts["full_crossovers"] + counts["half_crossovers"]
     assert counts["crossovers"] == sum("XO" in tech for tech in annotations)
