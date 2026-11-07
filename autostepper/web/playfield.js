@@ -3,6 +3,8 @@
 // Notes scroll upward onto the receptors, as in the game. All arrows are drawn
 // from vector shapes here and cached as sprites.
 
+import { isDown, padSpans } from "./pad.js";
+
 export const ROWS_PER_BEAT = 48;
 export const ROWS_PER_MEASURE = 192;
 
@@ -124,6 +126,12 @@ const NUMBERS_WIDTH = 34;
 const VOICE_BAR = 7;
 const VOICE_STEP = VOICE_BAR + 2;
 const VOICES_WIDTH = VOICE_ORDER.length * VOICE_STEP;
+// What must fit beside the lanes: the position readout and the measure numbers on the left,
+// the technique tags on the right.
+const READOUT_WIDTH = 228;
+const TAGS_WIDTH = 90;
+// How fast a key of the pad goes off when the foot leaves it: gone by the time a mine arrives.
+const PAD_HALF_LIFE_MS = 40;
 
 export class Playfield {
   constructor(canvas, callbacks = {}) {
@@ -158,6 +166,9 @@ export class Playfield {
     this.playing = false;
     this.sprites = new Map();
     this.flashes = [0, 0, 0, 0];
+    this.padSpans = [[], [], [], []];
+    this.padLights = [0, 0, 0, 0];
+    this.padTime = performance.now();
     this.pressed = [0, 0, 0, 0];
     this.audioCtx = null;
     this.buffer = null;
@@ -174,8 +185,9 @@ export class Playfield {
 
   // ---------- data ----------
   load({ rows, timing, report, color, duration, voices }) {
-    const keepPlaying = this.playing;
-    if (keepPlaying) this.pause();
+    // Playing: the audio source is left alone, so changing chart doesn't cut the music.
+    // The playback clock is audio-driven, so only the notes and timing are swapped under it.
+    const second = this.playing ? this.currentSecond() : null;
     this.rows = new Map(rows.map(([row, line]) => [row, line]));
     this.voices = voices || null;
     this.timing = timing;
@@ -186,12 +198,35 @@ export class Playfield {
     this.redoStack = [];
     this.selection = null;
     this._reindex();
+    if (second !== null) this._resyncPlayback(second);
     this.dirty = true;
   }
 
-  setReport(report) { this.report = report; this.dirty = true; }
+  /** After the notes changed under a running playback: reschedule claps and flashes from `second`. */
+  _resyncPlayback(second) {
+    this.clapIndex = lowerBound(this.clapSeconds, second);
+    this._flashIndex = this.clapIndex;
+    this._lastFlashSecond = second;
+  }
 
-  setTiming(timing) { this.timing = timing; this._reindex(); this.dirty = true; }
+  setReport(report) {
+    this.report = report;
+    this._placeFeet();
+    this.dirty = true;
+  }
+
+  _placeFeet() {
+    const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
+    this.padSpans = padSpans(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf);
+  }
+
+  setTiming(timing) {
+    const second = this.playing ? this.currentSecond() : null;
+    this.timing = timing;
+    this._reindex();
+    if (second !== null) this._resyncPlayback(second);
+    this.dirty = true;
+  }
 
   exportRows() { return [...this.rows.entries()].sort((a, b) => a[0] - b[0]); }
 
@@ -213,6 +248,7 @@ export class Playfield {
     }
     this.clapRows = this.sortedRows.filter((row) => /[124]/.test(this.rows.get(row)));
     this.clapSeconds = this.clapRows.map((row) => this.timing.beatToSec(row / ROWS_PER_BEAT));
+    this._placeFeet();
   }
 
   // ---------- editing ----------
@@ -388,7 +424,9 @@ export class Playfield {
     this.ratio = ratio;
     this.lane = Math.min(84, Math.max(46, this.height / 8.5));
     this.fieldWidth = this.lane * 4;
-    this.fieldLeft = Math.round((this.width - this.fieldWidth) / 2);
+    // Centered, unless that leaves too little for the readout and there is room to shift.
+    const free = this.width - this.fieldWidth;
+    this.fieldLeft = Math.round(Math.max(free / 2, Math.min(READOUT_WIDTH, free - TAGS_WIDTH)));
     this.receptorY = Math.round(Math.max(this.lane * 1.0, this.height * 0.15));
     this.sprites.clear();
     this.dirty = true;
@@ -502,6 +540,20 @@ export class Playfield {
     if (wasPlaying) this.play();
   }
 
+  /** Jump to the start of a measure (1-based, as displayed). Returns the measure actually reached. */
+  seekMeasure(measure) {
+    const lastBeat = Math.max(0, this.timing.secToBeat(this.buffer ? this.buffer.duration : 0));
+    const lastMeasure = Math.max(1, Math.floor(lastBeat / 4) + 1);
+    const target = Math.min(lastMeasure, Math.max(1, Math.floor(measure)));
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.cursorBeat = (target - 1) * 4;
+    this._noteCursorMoved();
+    this.dirty = true;
+    if (wasPlaying) this.play();
+    return target;
+  }
+
   moveSnap(direction) {
     const row = this._cursorRow() + direction * this.snap;
     this.cursorBeat = Math.max(0, row) / ROWS_PER_BEAT;
@@ -551,32 +603,21 @@ export class Playfield {
 
     canvas.addEventListener("pointermove", (e) => {
       if (this.playing) return;
-      const { x, y } = position(e);
-      const col = this._colOfX(x);
-      const row = this._rowOfY(y);
-      this.hover = col >= 0 ? { col, row } : null;
-      if (this.drag && this.drag.kind === "selection") this.selection.end = row;
-      if (this.drag && this.drag.kind === "note") this.drag.endRow = row;
+      const { y } = position(e);
+      if (this.drag && this.drag.kind === "selection") this.selection.end = this._rowOfY(y);
       this.dirty = true;
     });
-    canvas.addEventListener("pointerleave", () => { this.hover = null; this.dirty = true; });
 
     canvas.addEventListener("pointerdown", (e) => {
       canvas.focus();
       if (this.playing) return;
-      const { x, y } = position(e);
-      const col = this._colOfX(x);
-      const row = this._rowOfY(y);
+      const row = this._rowOfY(position(e).y);
       canvas.setPointerCapture(e.pointerId);
       if (e.shiftKey) {
         this.selection = { start: row, end: row };
         this.drag = { kind: "selection" };
-      } else if (e.button === 2) {
-        if (col >= 0) this.eraseAt(row, col);
-      } else if (col >= 0) {
-        this.drag = { kind: "note", col, startRow: row, endRow: row };
-        this.selection = null;
       } else {
+        // The mouse never edits arrows: notes go in with the number keys.
         this.selection = null;
       }
       this.dirty = true;
@@ -584,17 +625,7 @@ export class Playfield {
 
     canvas.addEventListener("pointerup", (e) => {
       if (!this.drag) return;
-      const drag = this.drag;
       this.drag = null;
-      if (drag.kind === "note") {
-        if (Math.abs(drag.endRow - drag.startRow) >= this.snap && this.tool !== "mine") {
-          this.addHold(drag.startRow, drag.endRow, drag.col, this.tool === "roll");
-        } else if (this.tool === "roll") {
-          this._warn("Glissez pour dessiner un roll");
-        } else {
-          this.toggleNote(drag.startRow, drag.col, this.tool === "mine" ? "M" : "1");
-        }
-      }
       this.dirty = true;
     });
 
@@ -792,7 +823,9 @@ export class Playfield {
     } else if (this.flashes.some((v) => v > 0.01)) {
       this.dirty = true;
     }
-    if (this.callbacks.onTick) this.callbacks.onTick(this.playing ? this.currentSecond() : this.timing.beatToSec(this.cursorBeat));
+    const shownSecond = this.playing ? this.currentSecond() : this.timing.beatToSec(this.cursorBeat);
+    this._updatePad(shownSecond);
+    if (this.callbacks.onTick) this.callbacks.onTick(shownSecond);
     if (!this.dirty) return;
     this.dirty = false;
     this._draw(nowBeat);
@@ -808,6 +841,22 @@ export class Playfield {
       this._flashIndex = lowerBound(this.clapSeconds, second);
     }
     this._lastFlashSecond = second;
+  }
+
+  // The keys of the pad: lit where a foot is down at this moment, in play or stopped alike.
+  _updatePad(second) {
+    const now = performance.now();
+    const fade = 0.5 ** ((now - this.padTime) / PAD_HALF_LIFE_MS);
+    this.padTime = now;
+    let changed = false;
+    for (let c = 0; c < 4; c++) {
+      const before = this.padLights[c];
+      const faded = before * fade;
+      // The small margin: stopped on a row, the marker's second is that of its notes, rounding aside.
+      this.padLights[c] = isDown(this.padSpans[c], second + 0.001) ? 1 : faded < 0.01 ? 0 : faded;
+      changed = changed || this.padLights[c] !== before;
+    }
+    if (changed && this.callbacks.onPadLights) this.callbacks.onPadLights(this.padLights);
   }
 
   _voicesShown() {
@@ -864,7 +913,9 @@ export class Playfield {
     const firstBeat = this._beatOfY(-lane, nowBeat);
     const lastBeat = this._beatOfY(this.height + lane, nowBeat);
 
-    // Lanes
+    // Lanes: dark enough underneath for the arrows to read over the background image.
+    ctx.fillStyle = "rgba(3, 6, 13, 0.85)";
+    ctx.fillRect(left, 0, fieldWidth, this.height);
     const laneGradient = ctx.createLinearGradient(left, 0, left + fieldWidth, 0);
     laneGradient.addColorStop(0, "rgba(14, 26, 48, 0.75)");
     laneGradient.addColorStop(0.5, "rgba(18, 32, 58, 0.45)");
@@ -1006,12 +1057,6 @@ export class Playfield {
 
     // Hover ghost and hold being drawn
     if (!this.playing) {
-      if (this.drag && this.drag.kind === "note" && this.tool !== "mine") {
-        const { col, startRow, endRow } = this.drag;
-        if (Math.abs(endRow - startRow) >= this.snap) {
-          this._drawHold({ col, head: Math.min(startRow, endRow), tail: Math.max(startRow, endRow), roll: this.tool === "roll" }, nowBeat, false);
-        }
-      }
       // Keys currently held: tap/mine preview, or hold/roll being stretched
       const cursorRow = this._cursorRow();
       for (const held of this.held.values()) {
@@ -1025,13 +1070,6 @@ export class Playfield {
           else this._drawArrow(held.col, y, quantColor(held.startRow));
           ctx.globalAlpha = 1;
         }
-      }
-      if (this.hover && !this.drag) {
-        const y = this._yOfBeat(this.hover.row / ROWS_PER_BEAT, nowBeat);
-        ctx.globalAlpha = 0.35;
-        if (this.tool === "mine") this._drawMine(this.hover.col, y);
-        else this._drawArrow(this.hover.col, y, quantColor(this.hover.row));
-        ctx.globalAlpha = 1;
       }
       // Current position marker
       const snapTint = snapColor(this.snap);
@@ -1055,11 +1093,15 @@ export class Playfield {
 
     // Position readout
     const second = this.timing.beatToSec(nowBeat);
-    ctx.fillStyle = "#8399b4";
     ctx.font = "13px Bahnschrift, Segoe UI, sans-serif";
     ctx.textAlign = "left";
     const measure = Math.floor(nowBeat / 4) + 1;
-    ctx.fillText(`Mesure ${measure}  ·  temps ${(nowBeat % 4 + 1).toFixed(2)}  ·  ${formatTime(second)}`, 12, this.height - 16);
+    const readout = `Mesure ${measure}  ·  temps ${(nowBeat % 4 + 1).toFixed(2)}  ·  ${formatTime(second)}`;
+    // On its own backing: the voice columns can pass behind it.
+    ctx.fillStyle = "rgba(3, 6, 13, 0.85)";
+    ctx.fillRect(8, this.height - 26, ctx.measureText(readout).width + 8, 20);
+    ctx.fillStyle = "#8399b4";
+    ctx.fillText(readout, 12, this.height - 16);
     // The hint only appears where it can't overlap the lanes.
     if (!this.playing && this.width - this.fieldLeft - this.fieldWidth > 340) {
       ctx.textAlign = "right";

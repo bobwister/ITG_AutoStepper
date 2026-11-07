@@ -25,6 +25,7 @@ const chartSlots = (charts) => Object.keys(charts).sort((a, b) => slotRank(a) - 
 const SECTION_COLORS = { intro: "#3f5f86", calm: "#2d6f8f", verse: "#3a7d6b", build: "#b58a2c", drop: "#ff2fa0", outro: "#3f5f86" };
 const SECTION_NAMES = { intro: "Intro", calm: "Calme", verse: "Couplet", build: "Montée", drop: "Drop / refrain", outro: "Fin" };
 const SETTINGS_KEY = "autostepper.settings.v1";
+const PIP_KEY = "autostepper.pip.v1";
 
 const $ = (id) => document.getElementById(id);
 const api = async (path, options = {}) => {
@@ -51,6 +52,21 @@ const state = {
   editSongId: null,
   estimates: {},
 };
+
+// The picture in picture takes room from the arrows: once hidden, it stays hidden.
+function bindPip() {
+  const show = (visible) => {
+    $("pip").hidden = !visible;
+    $("show-pip").checked = visible;
+  };
+  const choose = (visible) => {
+    show(visible);
+    try { localStorage.setItem(PIP_KEY, visible ? "shown" : "hidden"); } catch { /* per-viewer convenience only */ }
+  };
+  try { show(localStorage.getItem(PIP_KEY) !== "hidden"); } catch { /* storage may be unavailable: shown is fine */ }
+  $("show-pip").addEventListener("change", (e) => choose(e.target.checked));
+  $("pip-close").addEventListener("click", () => choose(false));
+}
 
 function loadSettings() {
   const defaults = {};
@@ -679,19 +695,52 @@ async function filesByFolder(entries) {
   return [...groups.values()];
 }
 
+const LIB_DRAG_TYPE = "application/x-autostepper-song";
+const isLibraryDrag = (e) => Boolean(e.dataTransfer) && [...e.dataTransfer.types].includes(LIB_DRAG_TYPE);
+
+/** A song dragged from the library, dropped on the work area: same as the Open button. */
+function bindLibraryDrop() {
+  const target = document.querySelector(".queue");
+  for (const name of ["dragenter", "dragover"]) {
+    target.addEventListener(name, (e) => {
+      if (!isLibraryDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      target.classList.add("drop-target");
+    });
+  }
+  target.addEventListener("dragleave", (e) => {
+    if (!target.contains(e.relatedTarget)) target.classList.remove("drop-target");
+  });
+  target.addEventListener("drop", (e) => {
+    if (!isLibraryDrag(e)) return;
+    e.preventDefault();
+    target.classList.remove("drop-target");
+    const id = e.dataTransfer.getData(LIB_DRAG_TYPE);
+    const song = lib.songs.find((s) => s.id === id);
+    if (song) openFromLibrary(song);
+  });
+  document.addEventListener("dragend", () => target.classList.remove("drop-target"));
+}
+
 function bindDropzone() {
   const zone = $("dropzone");
   for (const name of ["dragenter", "dragover"]) {
-    document.addEventListener(name, (e) => { e.preventDefault(); zone.classList.add("over"); });
+    document.addEventListener(name, (e) => {
+      if (isLibraryDrag(e)) return;
+      e.preventDefault();
+      zone.classList.add("over");
+    });
   }
   for (const name of ["dragleave", "drop"]) {
     document.addEventListener(name, (e) => {
+      if (isLibraryDrag(e)) return;
       e.preventDefault();
       if (name === "drop" || e.relatedTarget === null) zone.classList.remove("over");
     });
   }
   document.addEventListener("drop", async (e) => {
-    if (!e.dataTransfer) return;
+    if (!e.dataTransfer || isLibraryDrag(e)) return;
     // The entries of a drop can only be read during the event itself.
     const entries = [...e.dataTransfer.items].map((item) => item.webkitGetAsEntry()).filter(Boolean);
     if (entries.some((entry) => entry.isDirectory)) {
@@ -929,8 +978,10 @@ function drawTimeline(second) {
 }
 
 function bindEditor() {
+  const padKeys = document.querySelectorAll(".pip-key");
   field = new Playfield($("playfield"), {
     onEdit: scheduleSave,
+    onPadLights: (levels) => { for (const key of padKeys) key.style.setProperty("--lit", levels[key.dataset.col].toFixed(2)); },
     onWarn: (message) => {
       const box = $("field-toast");
       box.textContent = message;
@@ -960,6 +1011,14 @@ function bindEditor() {
   $("btn-start").addEventListener("click", () => field.seekSecond(0));
   $("btn-back").addEventListener("click", () => field.moveBeats(-4));
   $("btn-forward").addEventListener("click", () => field.moveBeats(4));
+  $("goto-measure").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("measure-input");
+    const value = parseInt(input.value, 10);
+    if (!Number.isFinite(value)) return;
+    input.value = field.seekMeasure(value);
+    document.getElementById("playfield").focus();
+  });
   const bindRange = (id, apply, label) => {
     const input = $(id);
     const update = () => {
@@ -977,6 +1036,7 @@ function bindEditor() {
   $("show-feet").addEventListener("change", (e) => { field.showFeet = e.target.checked; field.dirty = true; });
   $("show-tech").addEventListener("change", (e) => { field.showTech = e.target.checked; field.dirty = true; });
   $("show-voices").addEventListener("change", (e) => { field.showVoices = e.target.checked; field.dirty = true; });
+  bindPip();
   $("snap").addEventListener("change", (e) => {
     field.setSnap(Number(e.target.value));
     e.target.blur(); // keep Left/Right free for cycling the grid
@@ -1170,6 +1230,13 @@ function libraryRow(row) {
   go.title = entry ? "Déjà dans la zone de travail : la sélectionner" : "Ouvrir dans la zone de travail";
   go.addEventListener("click", (e) => { e.stopPropagation(); openFromLibrary(song); });
   item.addEventListener("dblclick", () => openFromLibrary(song));
+  if (playable) {
+    item.draggable = true;
+    item.addEventListener("dragstart", (e) => {
+      e.dataTransfer.setData(LIB_DRAG_TYPE, song.id);
+      e.dataTransfer.effectAllowed = "copy";
+    });
+  }
   return item;
 }
 
@@ -1351,6 +1418,7 @@ function bindActions() {
 buildDifficultyRows();
 renderDifficultyRows();
 bindDropzone();
+bindLibraryDrop();
 bindEditor();
 bindActions();
 bindLibrary();

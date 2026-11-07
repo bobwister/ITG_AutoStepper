@@ -34,7 +34,7 @@ Le panneau **Bibliothèque**, à gauche (bouton du même nom dans l'en-tête pou
 - **Parcourir** : les packs se déplient d'un clic. Chaque chanson affiche son artiste et le niveau de ses charts dance-single.
 - **Rechercher** : la recherche porte sur le titre, le sous-titre, l'artiste, leurs translittérations, le pack et le nom du dossier, sans tenir compte des accents ni de la casse. Plusieurs mots se cumulent.
 - **Trier et filtrer** : par pack, titre, artiste, niveau le plus haut ou le plus bas, ou date de modification ; un filtre isole un pack.
-- **Ouvrir** : le bouton **Ouvrir** (ou un double-clic) amène la chanson dans la **Zone de travail**, au milieu, où elle se comporte comme une chart existante. Une chanson déjà ouverte est simplement sélectionnée. Elle reste marquée « Ouverte » dans la bibliothèque.
+- **Ouvrir** : le bouton **Ouvrir** (ou un double-clic) amène la chanson dans la **Zone de travail**, au milieu, où elle se comporte comme une chart existante. Vous pouvez aussi **glisser-déposer** la chanson de la bibliothèque vers la Zone de travail. Une chanson déjà ouverte est simplement sélectionnée. Elle reste marquée « Ouverte » dans la bibliothèque.
 
 La bibliothèque ne lit que l'en-tête des fichiers et ne modifie rien dans le dossier de référence : une chanson ouverte est copiée comme n'importe quel fichier, et seul **Enregistrer les .ssc** écrit, dans le dossier de sortie. La zone de travail ne contient que ce que vous y amenez ou y déposez.
 
@@ -43,7 +43,7 @@ La bibliothèque ne lit que l'en-tête des fichiers et ne modifie rien dans le d
 | Action | Commande |
 |---|---|
 | Lecture / pause | `Espace` |
-| Poser ou retirer une note au repère | `1 2 3 4` ou `Q S D F`, ou clic |
+| Poser ou retirer une note au repère | `1 2 3 4` ou `Q S D F` (un simple clic ne pose rien) |
 | Dessiner un hold ou un roll | glisser verticalement |
 | Effacer | clic droit |
 | Avancer d'un pas de grille / d'une mesure | molette ou `↑ ↓` / `PgUp PgDn` |
@@ -54,6 +54,8 @@ La bibliothèque ne lit que l'en-tête des fichiers et ne modifie rien dans le d
 Le haut de l'éditeur indique le fichier d'origine et son dossier, avec un bouton pour l'afficher dans l'Explorateur, et le bouton **Retour** ramène à la sélection des chansons. Le chemin est connu pour tout fichier choisi avec **Analyser une chart existante** ou en cliquant sur la zone de dépôt. Il reste inconnu pour un fichier glissé dans la fenêtre : un navigateur ne le donne pas.
 
 Les pieds déduits par l'algorithme du moteur, corrigé sur deux points (voir [l'analyse](docs/ANALYSE.md#3-techniques--ce-que-le-moteur-compte-vraiment)), et les techniques détectées s'affichent sur les notes et se recalculent à chaque modification. À gauche des flèches, cinq colonnes montrent les attaques de chaque voix : mélodie, basse, caisse claire, kick, charley. On voit ainsi si une note tombe sur quelque chose et ce que l'outil a entendu. La case « Voix de la musique » les masque.
+
+À droite des flèches, un encart montre un robot sur un pad de danse. Le robot est pour l'instant une image fixe, mais les quatre touches du pad suivent ses pieds, d'après l'analyse G/D : une touche reste allumée tant qu'un pied y est posé, jusqu'à ce qu'il parte vers sa prochaine flèche ou qu'il se lève pour éviter une mine. Un hold garde sa touche allumée au moins jusqu'à sa fin. Dans un silence (aucune flèche pendant au moins 1,5 s), les deux pieds se lèvent après une demi-seconde, comme un joueur qui revient au repos. La croix de l'encart ou la case « Robot danseur » le masque, et ce choix est conservé. Si la fenêtre manque de place, il rétrécit puis disparaît au profit des flèches. Le fond de l'application et les images de l'encart sont découpés dans la planche `_assets` par `tools/cut_assets.py`.
 
 La synchro se corrige dans le panneau de gauche. Changer l'offset garde les notes ; changer le BPM (boutons `÷2` et `×2` compris) retire les charts et demande de relancer la génération. Sur une chart existante, offset et BPM gardent les notes sur leurs lignes. Une chart qui a sa propre synchro dans le fichier ne se règle pas ici.
 

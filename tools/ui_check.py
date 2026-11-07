@@ -150,6 +150,184 @@ async def check_timing_matches_python(page: Page) -> None:
     expect(not wrong, f"Timing in the browser matches Python with stops, delays, warps, negative BPM {wrong[:5]}")
 
 
+async def check_pip(page: Page, out: Path) -> None:
+    """The picture in picture shows its images, right of the arrows, and makes way for them."""
+    geometry = """(() => {
+      const f = window.__autostepper.field;
+      const pip = document.getElementById('pip').getBoundingClientRect();
+      const close = document.getElementById('pip-close').getBoundingClientRect();
+      const canvas = f.canvas.getBoundingClientRect();
+      return {
+        canvas: canvas.width, lanesEnd: canvas.left + f.fieldLeft + f.fieldWidth, fieldLeft: f.fieldLeft,
+        pipLeft: pip.width ? pip.left : null, closeX: close.left + close.width / 2, closeY: close.top + close.height / 2,
+      };
+    })()"""
+    stored = "localStorage.getItem('autostepper.pip.v1')"
+    expect(await page.eval("[...document.querySelectorAll('#pip img')].every((i) => i.complete && i.naturalWidth > 0)"), "robot images loaded")
+    shown = await page.eval(geometry)
+    expect(shown["pipLeft"] is not None and shown["lanesEnd"] + 90 <= shown["pipLeft"], f"robot right of the arrows and their tags {shown}")
+
+    # Real mouse: nothing of the frame must lie over the button.
+    await page.mouse("mouseMoved", shown["closeX"], shown["closeY"])
+    await page.mouse("mousePressed", shown["closeX"], shown["closeY"])
+    await page.mouse("mouseReleased", shown["closeX"], shown["closeY"])
+    await asyncio.sleep(0.3)
+    hidden = await page.eval(geometry)
+    expect(hidden["pipLeft"] is None and hidden["canvas"] > shown["canvas"], "closed robot gives its room to the arrows")
+    expect(not await page.eval("document.getElementById('show-pip').checked") and await page.eval(stored) == "hidden", "closed robot remembered, box unticked")
+
+    await page.click("#show-pip")
+    await asyncio.sleep(0.3)
+    expect(await page.eval(geometry) == shown, "robot back, arrows where they were")
+    expect(await page.eval(stored) == "shown", "shown robot remembered")
+
+    # Short of room, the arrows and what surrounds them come first.
+    await page.send("Emulation.setDeviceMetricsOverride", width=1100, height=800, deviceScaleFactor=1, mobile=False)
+    await asyncio.sleep(0.5)
+    narrow = await page.eval(geometry)
+    expect(narrow["pipLeft"] is None, f"no robot in a narrow window {narrow}")
+    await page.screenshot(out / "04b_editor_narrow.png")
+    await page.send("Emulation.clearDeviceMetricsOverride")
+    await asyncio.sleep(0.5)
+
+
+async def check_pad_feet(page: Page) -> None:
+    """A foot stays on its key until it leaves for its next arrow, lifts for a mine, or rests in a silence."""
+    # One row is 1/48 s here. Expected: for each column, its [start, end] spans.
+    # The last arrow of each chart is a silence too: its feet lift half a second later.
+    cases = [
+        ("alternating feet", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "0100", "-l--"), (144, "0010", "--r-")], [],
+         [[[0, 2]], [[2, 3.5]], [[3, 3.5]], [[1, 3]]]),
+        ("jump", [(0, "1001", "l--r"), (48, "0110", "-lr-")], [],
+         [[[0, 1]], [[1, 1.5]], [[1, 1.5]], [[0, 1]]]),
+        ("bracket", [(0, "1100", "ll--"), (48, "0001", "---r"), (96, "0010", "--l-")], [],
+         [[[0, 2]], [[0, 2]], [[2, 2.5]], [[1, 2.5]]]),
+        ("jack: the foot lifts just before landing again", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
+         [[[0, 0.94], [1, 1.5]], [], [], [[0.5, 1.5]]]),
+        ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
+         [[[0, 1.94], [2, 3.5]], [[3, 3.5]], [], [[1, 2]]]),
+        ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
+         [[[0, 3]], [[3, 3.5]], [], [[1, 3.5]]]),
+        ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
+         [[[0, 2]], [[1, 2.5]], [], []]),
+        ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (60, "1000", "l---")], [],
+         [[[0, 0.65], [1.25, 1.75]], [], [], []]),
+        ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
+         [[[0, 0.042]], [], [], []]),
+        ("mine elsewhere: the foot stays", [(0, "1000", "l---"), (36, "0M00", "----"), (60, "0100", "-l--")], [],
+         [[[0, 1.25]], [[1.25, 1.75]], [], []]),
+        ("no analysis: the keys follow the notes", [(0, "1000", None), (48, "0100", None), (96, "1001", None)], [],
+         [[[0, 1], [2, 2.5]], [[1, 2]], [], [[2, 2.5]]]),
+        ("silence: both feet lift, half a second after the last arrow", [(0, "1000", "l---"), (24, "0001", "---r"), (192, "0100", "-l--")], [],
+         [[[0, 1]], [[4, 4.5]], [], [[0.5, 1]]]),
+        ("just short of a silence: the feet stay", [(0, "1000", "l---"), (24, "0001", "---r"), (94, "0100", "-l--")], [],
+         [[[0, 1.958]], [[1.958, 2.458]], [], [[0.5, 2.458]]]),
+        ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
+         [[[0, 2.5]], [[6, 6.5]], [], []]),
+        ("a hold is no silence: the other foot stays", [(0, "0001", "---r"), (24, "2000", "l---"), (288, "3000", "----"), (312, "0100", "-l--")], [(0, 24, 288)],
+         [[[0.5, 6.5]], [[6.5, 7]], [], [[0, 7]]]),
+        ("mine in a silence, foot already up", [(0, "1000", "l---"), (72, "M000", "----"), (192, "1000", "l---")], [],
+         [[[0, 0.5], [4, 4.5]], [], [], []]),
+        ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (24, "M000", "----"), (192, "1000", "l---")], [],
+         [[[0, 0.4], [4, 4.5]], [], [], []]),
+    ]
+    for name, rows, holds, expected in cases:
+        feet = {row: foot for row, _, foot in rows if foot}
+        result = await page.eval(f"""import('/static/pad.js').then(({{ padSpans }}) => {{
+          const rows = new Map({json.dumps([[row, line] for row, line, _ in rows])});
+          const holds = {json.dumps([{"col": col, "head": head, "tail": tail} for col, head, tail in holds])};
+          return padSpans([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => row / 48)
+            .map((spans) => spans.map((span) => span.map((second) => +second.toFixed(3))));
+        }})""")
+        expect(result == expected, f"{name} {result}")
+
+
+async def check_pad_lights(page: Page, out: Path) -> None:
+    """On a real chart, and on screen: each key follows the feet."""
+    field = "window.__autostepper.field"
+    cursor = await page.eval(f"{field}.cursorBeat")
+    found = await page.eval(f"""import('/static/pad.js').then(({{ isDown }}) => {{
+      const f = {field}, secondOf = (row) => f.timing.beatToSec(row / 48);
+      const down = (col, second) => isDown(f.padSpans[col], second + 0.001);
+      const seen = {{ notes: 0, notesOff: 0, mines: 0, minesDown: 0, waits: 0, waitsOff: 0, silences: 0, silencesDown: 0 }};
+      const last = {{}}, mined = [-1, -1, -1, -1], landed = [-1, -1, -1, -1];
+      // In a silence, from a little after the feet were due to lift, no key is down.
+      const noteRows = f.sortedRows.filter((row) => /[124]/.test(f.rows.get(row)));
+      const busyUntil = (row) => Math.max(secondOf(row), ...f.holds.filter((h) => h.head <= row).map((h) => secondOf(h.tail)));
+      noteRows.forEach((row, index) => {{
+        const next = noteRows[index + 1], from = busyUntil(row);
+        if (next !== undefined && secondOf(next) - from < 1.5) return;
+        seen.silences++;
+        if ([0, 1, 2, 3].some((c) => down(c, from + 0.6))) seen.silencesDown++;
+      }});
+      let lastNote = null, rested = -1;
+      for (const row of f.sortedRows) {{
+        const line = f.rows.get(row), feet = f.report.feet[row] || '----', second = secondOf(row);
+        if (/[124]/.test(line)) {{
+          if (lastNote !== null && second - secondOf(lastNote) >= 1.5) rested = row;
+          lastNote = row;
+        }}
+        for (let c = 0; c < 4; c++) {{
+          if (line[c] === 'M' && !f._holdAt(row, c)) {{
+            seen.mines++; mined[c] = row;
+            if (down(c, second)) seen.minesDown++;
+          }}
+        }}
+        const moved = {{}};
+        for (let c = 0; c < 4; c++) {{
+          if (!'124'.includes(line[c])) continue;
+          seen.notes++;
+          if (!down(c, second)) seen.notesOff++;
+          (moved[feet[c]] = moved[feet[c]] || []).push(c);
+        }}
+        // Up to the foot's next arrow, its key stays down: looked at most of the way there.
+        // Unless a mine sent it away, the other foot took over the key (a footswitch), or a silence came.
+        for (const [foot, cols] of Object.entries(moved)) {{
+          if (last[foot]) {{
+            const from = secondOf(last[foot].row);
+            for (const c of last[foot].cols) {{
+              if (mined[c] > last[foot].row || landed[c] > last[foot].row || rested > last[foot].row) continue;
+              seen.waits++;
+              if (!down(c, from + (second - from) * 0.4)) seen.waitsOff++;
+            }}
+          }}
+          last[foot] = {{ row, cols }};
+        }}
+        for (const cols of Object.values(moved)) for (const c of cols) landed[c] = row;
+      }}
+      return seen;
+    }})""")
+    print("  on this chart:", found)
+    expect(found["notes"] > 100 and found["notesOff"] == 0, "every note has its key down")
+    expect(found["mines"] > 0 and found["minesDown"] == 0, "no foot on a key when a mine reaches it")
+    expect(found["waits"] > 100 and found["waitsOff"] == 0, "a key stays down until its foot moves on")
+    # The end of the chart always counts: there is at least that one.
+    expect(found["silences"] > 0 and found["silencesDown"] == 0, "no key down in a silence")
+
+    # What the page shows follows that, key by key. The image of each column is checked here too.
+    lit_keys = """[...document.querySelectorAll('.pip-key')]
+      .filter((key) => getComputedStyle(key).filter === 'brightness(1)').map((key) => key.getAttribute('src'))"""
+    expected = f"""['left', 'down', 'up', 'right'].filter((name, c) => {field}.padLights[c] === 1).map((name) => `/static/pip/key-${{name}}.png`)"""
+    for line, name in (("1000", "left"), ("0100", "down"), ("0010", "up"), ("0001", "right")):
+        row = await page.eval(f"""(() => {{
+          const f = {field}, row = f.sortedRows.find((r) => f.rows.get(r) === {json.dumps(line)});
+          if (row !== undefined) {{ f.cursorBeat = row / 48; f.dirty = true; }}
+          return row;
+        }})()""")
+        expect(row is not None, f"a row with only {line} in this chart")
+        await asyncio.sleep(0.3)  # the time for the previous keys to go off
+        lit = await page.eval(lit_keys)
+        expect(f"/static/pip/key-{name}.png" in lit and lit == await page.eval(expected), f"note {line} on the marker: {name} lit, and what is shown is what is down {lit}")
+    await page.screenshot(out / "04c_pad_key_lit.png")
+
+    first = await page.eval(f"{field}.sortedRows[0]")
+    expect(first > 0, "the chart doesn't start on its very first row")
+    await page.eval(f"(() => {{ {field}.cursorBeat = 0; {field}.dirty = true; }})()")
+    await page.wait(f"{field}.padLights.every((level) => level === 0)", 3, "all keys off before the first note")
+    expect(await page.eval(lit_keys) == [], "no key shown lit before the first note")
+    await page.eval(f"(() => {{ {field}.cursorBeat = {cursor}; {field}.dirty = true; }})()")
+
+
 async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     """Open an existing simfile: results, editor with feet and techniques, editing, saving."""
     source = song.with_suffix(".ssc")
@@ -238,7 +416,7 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
       });
       const root = folder('/Pack', [folder('/Pack/Dropped', [file('dropped.ssc', text), file('banner.png', 'x'), file('._dropped.ssc', 'x')])]);
       const event = new Event('drop', { bubbles: true, cancelable: true });
-      Object.defineProperty(event, 'dataTransfer', { value: { items: [{ webkitGetAsEntry: () => root }], files: [] } });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], items: [{ webkitGetAsEntry: () => root }], files: [] } });
       document.dispatchEvent(event);
       return true;
     })()""")
@@ -349,6 +527,9 @@ async def run(args: argparse.Namespace) -> int:
             await asyncio.sleep(0.5)
             await page.screenshot(out / "04_editor.png")
             await check_menu(page, "Prévisualisation & édition", back=True)
+            await check_pip(page, out)
+            await check_pad_feet(page)
+            await check_pad_lights(page, out)
             # A browser doesn't give the path of what it uploads: the editor says so.
             expect(await page.eval("!document.getElementById('source-note').hidden && document.getElementById('btn-reveal').hidden"), "uploaded file: location unknown, and said so")
             expect(await page.eval("document.getElementById('source-file').textContent") == song.name, "uploaded file named all the same")
@@ -378,7 +559,14 @@ async def run(args: argparse.Namespace) -> int:
             await page.mouse("mouseReleased", x, y)
             await asyncio.sleep(0.3)
             after = await page.eval("JSON.stringify([...window.__autostepper.field.rows.entries()])")
-            print("  click changed the chart:", before != after)
+            print("  click leaves the chart untouched:", before == after)
+
+            # The number key places the note instead (cursor moved onto the same beat).
+            await page.eval("(() => { const f = window.__autostepper.field; f.cursorBeat += 2.0; f.dirty = true; })()")
+            await page.key("2", "Digit2")
+            await asyncio.sleep(0.3)
+            after = await page.eval("JSON.stringify([...window.__autostepper.field.rows.entries()])")
+            print("  number key changed the chart:", before != after)
 
             # Undo and redo
             await page.key("z", "KeyZ", modifiers=2)
@@ -420,9 +608,20 @@ async def run(args: argparse.Namespace) -> int:
 
             # Playback
             await page.click("#btn-play")
+            await page.wait("window.__autostepper.field.padLights.some((level) => level > 0.5)", 5, "a key lights up in play")
             await asyncio.sleep(2.5)
             playing = await page.eval("({ playing: window.__autostepper.field.playing, second: window.__autostepper.field.currentSecond() })")
             print("  playing:", playing)
+            # Sampled in the page, at every frame: this is about the keys changing with the notes.
+            seen = await page.eval("""new Promise((done) => {
+              const f = window.__autostepper.field, seen = [0, 0, 0, 0], start = performance.now();
+              const look = () => {
+                f.padLights.forEach((level, c) => { if (level > 0.5) seen[c] = 1; });
+                if (performance.now() - start < 3000) requestAnimationFrame(look); else done(seen.reduce((a, b) => a + b));
+              };
+              look();
+            })""")
+            expect(seen >= 3, f"at least 3 keys of the pad lit up in 3 s of play ({seen})")
             await page.screenshot(out / "05_playing.png")
             await page.click("#btn-play")
             await asyncio.sleep(0.3)

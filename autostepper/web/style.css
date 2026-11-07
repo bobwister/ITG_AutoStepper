@@ -49,22 +49,8 @@ h3 small { font-size: 10px; letter-spacing: 0.04em; text-transform: none; color:
 [hidden] { display: none !important; }
 .hidden { display: none !important; }
 
-/* Background: neon floor receding into the distance. */
-.scene { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(1200px 600px at 50% -10%, #122648 0%, transparent 70%), var(--bg); }
-.scene-grid {
-  position: absolute; left: -50%; right: -50%; bottom: -8%; height: 60%;
-  background-image:
-    linear-gradient(rgba(0, 200, 222, 0.28) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 200, 222, 0.28) 1px, transparent 1px);
-  background-size: 64px 64px;
-  transform: perspective(420px) rotateX(62deg);
-  transform-origin: center top;
-  mask-image: linear-gradient(to bottom, transparent 0%, black 60%);
-  animation: floor 3.6s linear infinite;
-}
-.scene-glow { position: absolute; left: 0; right: 0; top: 38%; height: 200px; background: radial-gradient(closest-side, rgba(255, 47, 160, 0.13), transparent); }
-@keyframes floor { to { background-position: 0 64px, 0 0; } }
-@media (prefers-reduced-motion: reduce) { .scene-grid { animation: none; } }
+/* Background. Wider than the window and shifted so that, in the editor, the tip of the chevron shows left of the arrows. */
+.scene { position: fixed; inset: 0; z-index: -1; background: var(--bg) url("background.png") -15vw 0 / max(115vw, 149vh) auto no-repeat; }
 
 /* Top bar */
 .topbar {
@@ -109,6 +95,7 @@ main { flex: 1; min-height: 0; position: relative; }
 #view-generate.lib-collapsed { grid-template-columns: 290px minmax(0, 1fr); }
 #view-generate.lib-collapsed .library { display: none; }
 .queue { display: flex; flex-direction: column; gap: 9px; min-height: 0; }
+.queue.drop-target { outline: 2px dashed var(--cyan-bright); outline-offset: -4px; box-shadow: inset 0 0 26px rgba(0, 200, 222, 0.3); }
 .dropzone {
   display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; padding: 16px 12px; cursor: pointer;
   border: 1.5px dashed var(--line-bright); color: var(--muted); transition: border-color 0.15s, background 0.15s, color 0.15s;
@@ -265,9 +252,32 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .edit-left { grid-area: left; overflow-y: auto; padding: 10px; }
 .edit-right { grid-area: right; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 5px; }
 .edit-right h3 { margin-bottom: 2px; margin-top: 10px; }
-.edit-center { grid-area: center; position: relative; min-width: 0; min-height: 0; border: 1px solid var(--line); background: #03060d; }
-#playfield { width: 100%; height: 100%; display: block; outline: none; }
+.edit-center { grid-area: center; display: flex; min-width: 0; min-height: 0; border: 1px solid var(--line); background: rgba(3, 6, 13, 0.5); container-type: size; }
+.field-zone { position: relative; flex: 1; min-width: 0; }
+/* Out of the flow: its pixel size must not push on the layout it is measured from. */
+#playfield { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
 #playfield:focus-visible { box-shadow: inset 0 0 0 1px var(--cyan); }
+
+/* Picture in picture, right of the arrows, which come first. The last term of its width leaves them their
+   lanes (about 47% of the height) and the readout and tags beside them (playfield.js). Too small, it goes. */
+.pip { position: relative; flex: none; align-self: flex-start; margin: 8px 8px 8px 0; width: min(37cqw, 62cqh, 460px, 100cqw - 47cqh - 326px); aspect-ratio: 400 / 591; }
+@container (max-width: 760px) or (aspect-ratio < 1.3) { .pip { display: none; } }
+.pip-stage { position: absolute; inset: 55px 17px 22px 15px; overflow: hidden; background: #050a18; }
+.pip-stage > * { position: absolute; pointer-events: none; user-select: none; }
+.pip-room { inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: bottom; }
+/* Positions in % of the room: the pad covers the one painted in the room, the robot stands on it. */
+.pip-pad { left: -0.5%; width: 101%; top: 56%; aspect-ratio: 425 / 236; }
+.pip-pad img { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* A key at rest looks as if under a black mask; lit (--lit, from 0 to 1), it shows the art as it is. */
+.pip-key { --lit: 0; filter: brightness(calc(0.35 + 0.65 * var(--lit))); }
+.pip-shadow { left: 32%; width: 36%; top: 72%; height: 7%;background: radial-gradient(closest-side, rgba(3, 6, 13, 0.75), transparent); }
+.pip-robot { left: 50%; height: 64%; top: 13%; transform: translateX(-50%); }
+/* Frame from the asset sheet, on top of the stage so that its rounded corners trim it. */
+.pip::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-style: solid; border-width: 58px 24px 27px; border-image: url("pip/frame.png") 72 30 34; }
+.pip-head { position: absolute; z-index: 2; left: 20px; right: 20px; top: 12px; height: 40px; display: flex; align-items: center; gap: 9px; }
+.pip-title { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pip-close { margin-left: auto; flex: none; width: 26px; height: 26px; padding: 0; line-height: 1; cursor: pointer; background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 6px; }
+.pip-close:hover { border-color: var(--cyan); color: var(--cyan-bright); box-shadow: 0 0 8px rgba(0, 200, 222, 0.5); }
 .timeline { grid-area: time; width: 100%; height: 72px; display: block; cursor: pointer; background: rgba(3, 7, 16, 0.85); border: 1px solid var(--line); }
 .rated { font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--cyan-bright); }
 .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
@@ -285,6 +295,8 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .timing-box .wide { grid-column: 1 / -1; }
 
 .transport { display: flex; flex-direction: column; gap: 4px; }
+.goto-measure { display: flex; align-items: flex-end; gap: 4px; }
+.goto-measure .field.tiny { flex: 1; width: auto; }
 .row-buttons { display: flex; gap: 3px; }
 .row-buttons.wrap { flex-wrap: wrap; }
 .row-buttons .btn { flex: 1; clip-path: none; }

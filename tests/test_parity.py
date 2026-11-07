@@ -1,4 +1,6 @@
 """Foot assignment and technique counts on small, hand-checked patterns."""
+import random
+
 from autostepper import metrics, parity, simfile
 
 
@@ -382,10 +384,10 @@ def test_a_long_silence_interrupts_the_chain():
     assert feet_of(chart_from("L U L D U U U . . . . R R R R L")) == "G D G D G D G D D D D G".split()
 
 
-def test_long_run_alone_on_up_or_down_is_left_to_the_engine():
-    chart = chart_from("U L D U U U U R")
+def test_long_run_alone_between_rests_is_left_to_the_engine():
+    chart = chart_from(". . . . . . . . . . . . U U U U")
     _, rows, _ = parity.analyze(chart, TIMING_170)
-    assert not any(row.jack_chain for row in rows)
+    assert not any(row.jack_chain or row.alternates for row in rows)
     assert feet_of(chart, TIMING_170) == feet_of(chart, TIMING_170, engine=True)
 
 
@@ -596,22 +598,48 @@ BRACKET_WHERE = {parity.LEFT_HEEL: 1, parity.LEFT_TOE: 0}
 def test_notes_after_a_bracket_are_flagged_but_not_after_a_two_feet_jump():
     rows = _bracket_then_notes(BRACKET_WHERE, 3)
     assert parity._mark_bracket_runs(rows)
-    assert [row.bracket_run for row in rows] == [False, True, True, True]
+    assert [row.alternates for row in rows] == [False, True, True, True]
     rows = _bracket_then_notes({parity.LEFT_HEEL: 0, parity.RIGHT_HEEL: 1}, 3)
     assert not parity._mark_bracket_runs(rows)
 
 
-def test_notes_after_a_bracket_stop_being_flagged_when_too_slow_or_too_many():
+def test_notes_after_a_bracket_stop_being_flagged_when_too_slow():
     assert not parity._mark_bracket_runs(_bracket_then_notes(BRACKET_WHERE, 3, gap=parity.FOOTSWITCH_CUTOFF))
-    assert not parity._mark_bracket_runs(_bracket_then_notes(BRACKET_WHERE, parity.MAX_RUN + 1))
 
 
-def test_a_sequence_of_jacks_wins_over_the_notes_after_a_bracket():
-    # The burst on Right makes jacks of the Up notes that touch it, even right after a bracket.
-    chart = chart_from("UR U U U R R R")
+def test_notes_after_a_bracket_are_flagged_whatever_their_number():
+    rows = _bracket_then_notes(BRACKET_WHERE, parity.MAX_RUN + 4)
+    assert parity._mark_bracket_runs(rows)
+    assert all(row.alternates for row in rows[1:])
+
+
+def test_a_bracket_opens_a_series_of_footswitches_before_a_burst():
+    # The first Up can't be a jack of the bracket, and the feet land right for the burst on Right.
+    chart = chart_from("L UR U U U R R R")
     _, rows, annotations = parity.analyze(chart, TIMING_140)
-    assert not any(row.bracket_run for row in rows)
-    assert len({foot for foot in feet_of(chart)[1:4]}) == 1
+    assert not any(row.jack_chain for row in rows)
+    assert feet_of(chart) == "G D G D G D D D".split()
+
+
+# Measures 131-132 of Into Dark, a chart tagged BxF+, in 16ths: a bracket, runs of Down and Up, then Right.
+TIMING_174 = simfile.Timing(offset=0.0, bpms=[(0.0, 174.0)])
+BRACKET_SERIES = tuple((192 + 12 * n, line) for n, line in enumerate(
+    ("1000 0101 0100 0100 0100 0010 0010 0010 0010 0100 0100 0100 0100 "
+     "0010 0010 0010 0010 0100 0100 0100 0100 0010 0010 0001").split()))
+BRACKET_SERIES_FEET = "G D G D G D G D G D G D G D G D G D G D G D G D".split()
+
+
+def test_a_series_opened_by_a_bracket_is_all_footswitches():
+    chart = chart_of(BRACKET_SERIES)
+    counts, rows, annotations = parity.analyze(chart, TIMING_174)
+    assert feet_of(chart, TIMING_174) == BRACKET_SERIES_FEET
+    assert not any(row.jack_chain for row in rows)
+    assert not any("JA" in tech for tech in annotations)
+
+
+def test_a_series_opened_by_a_bracket_mirrored():
+    chart = chart_of(mirrored_lines(BRACKET_SERIES))
+    assert feet_of(chart, TIMING_174) == swapped(BRACKET_SERIES_FEET)
 
 
 # Measure 18 of The Girl Who Glitched, a chart tagged KS, and the note before it.
@@ -677,3 +705,451 @@ def test_kick_switch_needs_a_hold_on_the_row_before_and_a_short_gap():
     assert not parity._is_kickswitch(1, taken, held, 60.0 / 150.0)
     assert not parity._is_kickswitch(1, kept, held, 0.2)
     assert not parity._is_kickswitch(1, taken, tapped, 0.2)
+
+
+# Measures 5 and 6 of Blueprint Overdrive (Hard), as read by a player: the right foot is on the
+# hold, so the left foot brackets the jump, then the same jump again, and the right foot takes Up.
+TIMING_180 = simfile.Timing(offset=0.0, bpms=[(0.0, 180.0)])
+HELD_JUMP = ((192, "0002"), (384, "1103"), (420, "1100"), (444, "0020"), (480, "1030"), (504, "0010"), (528, "0100"),
+             (552, "0001"))
+HELD_JUMP_FEET = "D G G D G D G D".split()
+
+
+def test_jump_opposite_a_held_arrow_is_a_bracket_of_the_free_foot():
+    chart = chart_of(HELD_JUMP)
+    _, _, annotations = parity.analyze(chart, TIMING_180)
+    assert feet_of(chart, TIMING_180) == HELD_JUMP_FEET
+    assert annotations[1] == annotations[2] == ["BR"]
+
+
+def test_jump_opposite_a_held_arrow_is_read_the_same_when_mirrored():
+    assert feet_of(chart_of(mirrored_lines(HELD_JUMP)), TIMING_180) == swapped(HELD_JUMP_FEET)
+
+
+def test_jump_opposite_a_held_arrow_stays_a_bracket_however_long_the_hold():
+    # The cost of a slow bracket grows with the gap, but this foot had nothing else to do.
+    for beats in (2, 4, 8, 16):
+        for jump in ("1103", "1013"):
+            lines = ((192, "0002"), (192 + 48 * beats, jump), (192 + 48 * beats + 48, "0001"))
+            assert feet_of(chart_of(lines), TIMING_180) == ["D", "G", "D"], (beats, jump)
+
+
+def test_jump_opposite_a_hold_that_goes_on_is_a_bracket_too():
+    lines = ((192, "0002"), (288, "1100"), (336, "0003"))
+    assert feet_of(chart_of(lines), TIMING_180) == ["D", "G"]
+
+
+def test_engine_mode_keeps_its_cost_for_the_slow_bracket_opposite_a_held_arrow():
+    # With a slow bracket to pay on the jump, the engine pays less by starting the hold crossed.
+    chart = chart_of(((192, "0002"), (288, "1103"), (336, "0001")))
+    assert feet_of(chart, TIMING_180, engine=True) == ["G", "G", "D"]
+
+
+# Measure 103 of System, in 16ths at 170 BPM. The left foot has just hit Up, and the notes after the
+# jump alternate from the right foot's release: a bracket would throw them into crossovers.
+HELD_JUMP_IN_A_STREAM = ((180, "0002"), (192, "0010"), (216, "1103"), (240, "0010"), (252, "0100"), (264, "1000"),
+                         (276, "0002"), (288, "1000"), (312, "0013"), (336, "0100"), (348, "0001"), (360, "1000"))
+
+
+def test_jump_opposite_a_held_arrow_gives_way_in_a_stream_that_would_cross_the_feet():
+    chart = chart_of(HELD_JUMP_IN_A_STREAM)
+    counts, _, _ = parity.analyze(chart, TIMING_170)
+    assert feet_of(chart, TIMING_170)[:8] == "D G GD G D G D G".split()
+    assert counts["crossovers"] == 0
+
+
+TIMING_60 = simfile.Timing(offset=0.0, bpms=[(0.0, 60.0)])  # a beat, or 48 rows, lasts one second
+
+
+def test_side_arrow_after_a_long_silence_takes_the_foot_of_its_side():
+    # Measures 54 to 57 of Dire Dire Docks (Beginner), tagged No Tech: the engine crosses twice.
+    chart = chart_from("D L R", 96)
+    counts, _, _ = parity.analyze(chart, TIMING_60)
+    assert feet_of(chart, TIMING_60) == ["D", "G", "D"]
+    assert counts["crossovers"] == 0
+
+
+def test_long_silence_starts_at_exactly_its_limit():
+    # Just under the limit, the walk goes on and crosses the feet to keep alternating.
+    assert feet_of(chart_from("R D L", 47), TIMING_60) == ["D", "G", "D"]
+    assert feet_of(chart_from("R D L", 48), TIMING_60) == ["D", "D", "G"]
+
+
+def test_engine_mode_ignores_long_silences():
+    chart = chart_from("R D L", 96)
+    _, rows, _ = parity.analyze(chart, TIMING_60, engine=True)
+    assert feet_of(chart, TIMING_60, engine=True) == ["D", "G", "D"]
+    assert not any(row.new_start for row in rows)
+
+
+def test_up_or_down_after_a_long_silence_takes_its_foot_from_the_notes_after_it():
+    for before in "LR":
+        for arrows, expected in (("D L", ["D", "G"]), ("D R", ["G", "D"]), ("U L", ["D", "G"]), ("U R", ["G", "D"])):
+            chart = chart_from(f"{before} . . . . . . . {arrows}")
+            assert feet_of(chart, TIMING_60)[1:] == expected, (before, arrows)
+
+
+def test_lone_notes_between_long_silences_keep_alternating():
+    # Nothing but the next note can choose the foot of a lone Up or Down.
+    assert feet_of(chart_from("R U D L", 96), TIMING_60) == "D G D G".split()
+    assert feet_of(chart_from("L U D R", 96), TIMING_60) == "G D G D".split()
+
+
+def test_notes_after_a_long_silence_read_like_a_new_chart():
+    rng = random.Random(7)
+    singles, jumps = "L D U R".split(), "LD LU DR UR LR".split()
+    for _ in range(300):
+        first = " ".join(rng.choice(singles + jumps) for _ in range(rng.randint(1, 8)))
+        second = [rng.choice(singles)] + [rng.choice(singles * 3 + jumps) for _ in range(rng.randint(0, 10))]
+        second = " ".join(second)
+        whole = chart_from(f"{first} {'. ' * 12}{second}")  # 13 16ths at 140 BPM: 1.39 s
+        alone = chart_from(second)
+        _, rows, annotations = parity.analyze(whole, TIMING_140)
+        size = len(second.split())
+        assert feet_of(whole)[-size:] == feet_of(alone), (first, second)
+        assert annotations[-size:] == parity.analyze(alone, TIMING_140)[2], (first, second)
+
+
+def test_silence_is_measured_from_the_last_note_or_hold_tail():
+    # A hold keeps a foot busy: only what comes after its tail is a rest.
+    def rests(*lines):
+        rows = parity.build_rows(chart_of(lines), TIMING_60)
+        parity.assign_feet(rows)
+        return [(round(row.rest, 3), row.new_start) for row in rows[1:]]
+
+    assert rests((192, "0002"), (288, "0003"), (300, "1000")) == [(0.25, False)]
+    assert rests((192, "0002"), (240, "0003"), (384, "1000")) == [(3.0, True)]
+    assert rests((192, "0002"), (384, "1000"), (432, "0003")) == [(0.0, False)]
+    assert rests((192, "0001"), (288, "1000")) == [(2.0, True)]
+
+
+def test_only_a_single_note_starts_over_after_a_long_silence():
+    rows = parity.build_rows(chart_from("L . . . . . . . UR", 12), TIMING_60)
+    parity.assign_feet(rows)
+    assert rows[0].new_start
+    assert rows[1].rest == 2.0
+    assert not rows[1].new_start
+
+
+TEMPOS = [simfile.Timing(offset=0.0, bpms=[(0.0, bpm)]) for bpm in (120.0, 130.0, 140.0, 150.0, 170.0)]
+
+
+def test_long_run_between_opposite_sides_alternates_at_any_tempo():
+    for timing in TEMPOS:
+        assert feet_of(chart_from("L D D D D R"), timing) == "G D G D G D".split()
+        assert feet_of(chart_from("R U U U U U U L"), timing) == "D G D G D G D G".split()
+
+
+def test_long_run_between_arrows_of_one_side_is_a_jack_at_any_tempo():
+    # Only a jack lands right: alternating would end on the foot of the arrow after the run.
+    for timing in TEMPOS:
+        assert feet_of(chart_from("L D D D D L"), timing) == "G D D D D G".split()
+        assert feet_of(chart_from("R U U U U R"), timing) == "D G G G G D".split()
+
+
+def test_long_run_of_an_odd_length_between_arrows_of_one_side_alternates():
+    for timing in TEMPOS:
+        assert feet_of(chart_from("L D D D D D L"), timing) == "G D G D G D G".split()
+
+
+def test_long_run_takes_its_ends_from_the_nearest_side_arrow():
+    for timing in TEMPOS:
+        # Up alternates from Left, so the right foot comes before the run and after it.
+        assert feet_of(chart_from("L U D D D D R"), timing) == "G D G G G G D".split()
+        # Short runs alternate too: Up Up Down end on the right foot, like the Right after the run.
+        assert feet_of(chart_from("L U U D U U U U R"), timing) == "G D G D G G G G D".split()
+
+
+def test_long_run_does_not_take_its_ends_through_another_long_run():
+    _, rows, _ = parity.analyze(chart_from("L U U U U D U U U U R"), TIMING_140)
+    assert not any(row.jack_chain for row in rows[6:10])
+
+
+def test_long_run_of_an_odd_length_between_opposite_sides_is_left_to_the_costs():
+    # Nothing lands right, so nothing is forced.
+    _, rows, _ = parity.analyze(chart_from("L D D D D D R"), TIMING_140)
+    assert not any(row.alternates or row.jack_chain for row in rows)
+
+
+def test_jump_next_to_a_long_run_is_only_a_bracket_if_it_holds_its_arrow():
+    _, rows, _ = parity.analyze(chart_from("LU D D D D R"), TIMING_140)
+    assert not rows[0].bracket_wanted
+    _, rows, _ = parity.analyze(chart_from("LD D D D D R"), TIMING_140)
+    assert rows[0].bracket_wanted
+
+
+def test_long_run_with_an_open_end_alternates_in_a_stream():
+    for timing in TEMPOS:
+        assert feet_of(chart_from("L D D D D"), timing) == "G D G D G".split()
+        assert feet_of(chart_from("D D D D R"), timing) == "D G D G D".split()
+
+
+def test_long_run_with_an_open_end_far_from_the_stream_is_left_to_the_engine():
+    _, rows, _ = parity.analyze(chart_from("L . . . D D D D"), TIMING_140)
+    assert not any(row.alternates or row.jack_chain for row in rows)
+
+
+def test_sequence_with_no_burst_is_not_one_of_jacks_when_they_land_wrong():
+    # Measure 68 of Preserved Valkyria: in jacks, the Right after the run would need the same foot.
+    arrows = "L D D D D D D D D R R L"
+    for timing in TEMPOS:
+        assert feet_of(chart_from(arrows), timing) == "G D G D G D G D G D D G".split()
+
+
+# Measure 36 of Moo Moo Meadows, with mines on the repeats, on a chart tagged FS with no JA.
+MINES_IN_A_RUN = ((288, "0100"), (312, "0001"), (336, "0100"), (342, "00M0"), (348, "0100"), (360, "0100"), (372, "0100"),
+                  (384, "0010"), (390, "000M"), (396, "0010"), (408, "1000"), (420, "0100"), (426, "00M0"), (432, "0100"),
+                  (444, "0001"))
+
+
+def test_mines_on_the_repeats_of_a_sequence_ask_for_footswitches():
+    counts, rows, _ = parity.analyze(chart_of(MINES_IN_A_RUN), TIMING_128)
+    assert not any(row.jack_chain for row in rows)
+    assert counts["jacks"] == 0
+
+
+# Measures 66 and 69 to 71 of Throw Handz (Expert 11), tagged FS+ BRFS, as read by a player.
+THROW_HANDZ_66 = ((192, "2100"), (240, "3100"), (252, "0100"), (264, "0100"), (276, "0100"), (288, "0100"), (300, "0100"),
+                  (312, "0100"), (324, "0100"), (336, "0101"), (348, "0100"), (360, "0100"), (372, "0100"))
+THROW_HANDZ_69 = ((288, "4000"), (300, "0040"), (336, "0030"), (352, "3000"), (360, "0011"), (372, "1100"), (384, "0102"),
+                  (432, "0103"), (444, "0100"), (456, "0100"), (468, "0100"), (480, "0100"), (492, "0100"), (504, "0100"),
+                  (516, "0100"), (528, "1100"), (540, "0100"), (552, "0100"), (564, "0100"), (576, "0100"), (588, "0100"),
+                  (600, "0100"), (612, "0100"), (624, "1100"), (636, "0100"), (648, "0100"), (660, "0100"), (672, "1000"))
+
+
+def test_long_run_opened_by_a_jump_on_its_arrow_makes_that_jump_a_bracket():
+    chart = chart_of(THROW_HANDZ_66)
+    counts, _, annotations = parity.analyze(chart, TIMING)
+    assert feet_of(chart, TIMING) == "G D G D G D G D G D G D G".split()
+    assert annotations[0] == ["BR"]
+    assert annotations[9] == ["BR", "FS"]
+    assert counts["jacks"] == 0
+
+
+def test_jump_right_before_its_opposite_bracket_is_a_bracket():
+    chart = chart_of(THROW_HANDZ_69)
+    counts, _, annotations = parity.analyze(chart, TIMING)
+    assert feet_of(chart, TIMING) == "G D D G D G D G D G D G D G D G D G D G D G D G D G".split()
+    assert annotations[2] == annotations[3] == ["BR"]
+    assert annotations[4] == annotations[13] == annotations[21] == ["BR", "FS"]
+    assert counts["jacks"] == 0
+
+
+def test_jump_before_its_opposite_bracket_stays_a_jump_when_it_has_the_time():
+    # Too far for a footswitch, so nothing ties them together.
+    chart = chart_of(((96, "1000"), (192, "0011"), (240, "1100"), (264, "1000")))
+    _, rows, _ = parity.analyze(chart, TIMING)
+    assert feet_of(chart, TIMING)[1] == "GD"
+    assert not rows[1].bracket_wanted
+
+
+def test_a_round_tempo_reads_the_same_wherever_its_notes_fall():
+    # At 150 BPM a 16th lasts a hair under or over 0.1 s, where a jack starts to cost a fortune.
+    readings = {tuple(feet_of(chart_from("L D U U D D U U R D D D L", start=start), TIMING))
+                for start in range(0, 192 * 8, 12)}
+    assert len(readings) == 1
+
+
+def test_a_gap_on_a_threshold_stays_on_the_same_side_of_it_wherever_the_notes_fall():
+    # 16ths at 100 BPM last exactly FAST_GAP, so they are never a run, whatever the float noise.
+    timing = simfile.Timing(offset=0.0, bpms=[(0.0, 100.0)])
+    for start in range(0, 192 * 8, 12):
+        rows = parity.build_rows(chart_from("L D D D D R", start=start), timing)
+        assert parity._run_end(rows, 1) == 2, start
+
+
+def test_a_rest_on_the_limit_stays_a_long_silence_wherever_the_notes_fall():
+    for bpm in (60.0, 75.0, 90.0, 120.0, 150.0, 180.0, 240.0):
+        timing = simfile.Timing(offset=0.0, bpms=[(0.0, bpm)])
+        for start in range(0, 192 * 8, 12):
+            rows = parity.build_rows(chart_from("L D", int(0.8 * bpm), start), timing)
+            assert rows[1].rest == 1.0, (bpm, start)
+
+
+# Measures a player confirmed, with notes that alternate after a bracket however many they are.
+RESURRECTION_41 = ((204, "1000"), (216, "0001"), (228, "0010"), (240, "0100"), (252, "1000"), (264, "0001"), (276, "0100"),
+                   (288, "0012"), (336, "1103"), (348, "0100"), (360, "0100"), (372, "0100"))
+RESURRECTION_45 = ((204, "0001"), (216, "0010"), (228, "0100"), (240, "1000"), (252, "0001"), (264, "1000"), (276, "0010"),
+                   (288, "2100"), (336, "3101"), (348, "0100"), (360, "0100"), (372, "0100"))
+INTO_DARK_139 = ((192, "0100"), (228, "1000"), (240, "0011"), (252, "0010"), (264, "0010"), (276, "0010"), (288, "0100"),
+                 (300, "0100"), (312, "0100"), (324, "0100"), (336, "0010"), (348, "0010"), (360, "0010"), (372, "0010"))
+
+
+def test_notes_after_a_bracket_alternate_in_the_measures_a_player_confirmed():
+    assert feet_of(chart_of(RESURRECTION_41), TIMING_145) == "G D G D G D G D G D G D".split()
+    assert feet_of(chart_of(RESURRECTION_45), TIMING_145) == "D G D G D G D G D G D G".split()
+    assert feet_of(chart_of(INTO_DARK_139), simfile.Timing(offset=0.0, bpms=[(0.0, 174.0)])) == "D G D G D G D G D G D G D G".split()
+
+
+# Measures 17 to 19 of Smash (Tech-Bit Adventures 3, Challenge), as read by a player. The slow Up Up
+# stays on the right foot, so the Downs start on the left foot, alternate, and land on [GB] in BR+FS.
+SMASH_18 = ((192, "0001"), (240, "0100"), (264, "0010"), (336, "0010"), (384, "0100"), (392, "M000"), (400, "0100"),
+            (416, "0100"), (432, "0100"), (448, "0100"), (464, "0100"), (480, "1100"), (496, "0100"), (512, "0100"),
+            (528, "0100"), (544, "0100"), (560, "0100"), (576, "1000"))
+
+
+def test_a_slow_repeat_stays_on_its_foot_when_the_walk_reaches_a_long_run():
+    chart = chart_of(SMASH_18)
+    counts, _, annotations = parity.analyze(chart, TIMING)
+    assert feet_of(chart, TIMING) == "D G D D G D G D G D G D G D G D G".split()
+    assert annotations[10] == ["BR", "FS"]
+    assert counts["jacks"] == 0
+
+
+def test_a_slow_repeat_settles_the_foot_before_a_long_run_without_any_mine_too():
+    lines = [line for line in SMASH_18 if "M" not in line[1]]
+    assert feet_of(chart_of(lines), TIMING)[:11] == "D G D D G D G D G D G".split()
+
+
+def test_a_mine_on_a_repeat_of_a_long_run_asks_for_footswitches():
+    # Alone, this run between two arrows of one side would be a jack.
+    lines = ((192, "1000"), (204, "0100"), (210, "M000"), (216, "0100"), (228, "0100"), (240, "0100"), (252, "1000"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_140)
+    assert all(row.alternates for row in rows[1:5])
+    assert not any(row.jack_chain for row in rows)
+
+
+# Measures 69 and 70 of Resurrection (Challenge), as read by a player: each jump opens the same figure
+# in mirror, a bracket, the other foot on Down, a crossover onto the side arrow and a sideswitch.
+RESURRECTION_69 = ((192, "0004"), (288, "1013"), (300, "0100"), (312, "0001"), (324, "0001"), (360, "0010"), (384, "1000"),
+                   (396, "0010"), (408, "1000"), (420, "1000"), (432, "0100"), (456, "1000"), (480, "0011"), (492, "0100"),
+                   (504, "1000"), (516, "1000"), (528, "0001"))
+RESURRECTION_69_FEET = "D G D G D G D G D G D G D G D G D".split()
+
+
+def test_jump_with_a_note_right_after_it_is_a_bracket():
+    chart = chart_of(RESURRECTION_69)
+    _, _, annotations = parity.analyze(chart, TIMING_145)
+    assert feet_of(chart, TIMING_145) == RESURRECTION_69_FEET
+    assert annotations[1] == annotations[12] == ["BR"]
+    assert annotations[3] == annotations[14] == ["XO"]
+    assert annotations[4] == annotations[15] == ["SS"]
+
+
+def test_jump_with_a_note_right_after_it_is_read_the_same_when_mirrored():
+    assert feet_of(chart_of(mirrored_lines(RESURRECTION_69)), TIMING_145) == swapped(RESURRECTION_69_FEET)
+
+
+def test_jump_with_a_note_right_after_it_stays_a_jump_when_its_foot_has_just_played():
+    # A bracket would be a double step of the left foot, which just hit Up.
+    chart = chart_from("L D U LD U R")
+    _, rows, _ = parity.analyze(chart, TIMING_140)
+    assert not rows[3].bracket_wanted
+    assert feet_of(chart)[3] == "GD"
+
+
+def test_jump_with_a_note_on_its_own_arrow_after_it_is_left_alone():
+    _, rows, _ = parity.analyze(chart_from("R L UR U R"), TIMING_140)
+    assert not rows[2].bracket_wanted
+
+
+def test_jump_with_a_note_too_late_after_it_is_left_alone():
+    _, rows, _ = parity.analyze(chart_from("R L UR . D"), TIMING_140)
+    assert not rows[2].bracket_wanted
+
+
+# Measure 61 of Ska Cha Cha (Challenge), in 8ths at 152 BPM, on a chart with no bracket tag, as read by a player.
+TIMING_152 = simfile.Timing(offset=0.0, bpms=[(0.0, 152.0)])
+SKA_CHA_CHA_61 = ((192, "0001"), (216, "0001"), (240, "0002"), (264, "0003"), (288, "0101"), (312, "1010"), (336, "2100"),
+                  (372, "3000"), (384, "0002"))
+
+
+def test_opposite_jumps_in_8ths_are_brackets_and_the_next_one_on_the_same_side_too():
+    chart = chart_of(SKA_CHA_CHA_61)
+    _, _, annotations = parity.analyze(chart, TIMING_152)
+    assert feet_of(chart, TIMING_152) == "D D D D G G D".split()
+    assert annotations[3] == annotations[4] == annotations[5] == ["BR"]
+
+
+def test_opposite_jumps_read_the_same_when_mirrored():
+    assert feet_of(chart_of(mirrored_lines(SKA_CHA_CHA_61)), TIMING_152) == swapped("D D D D G G D".split())
+
+
+def test_jump_far_from_a_bracket_on_the_same_side_is_left_alone():
+    lines = ((192, "1010"), (216, "0101"), (240, "1010"), (288, "1100"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_180)
+    assert not rows[3].bracket_wanted
+
+
+def test_a_line_of_four_mines_starts_over():
+    # Measure 27 of Gourmet Race: without the line, the walk would cross the feet onto Left.
+    lines = ((192, "0001"), (216, "0100"), (228, "MMMM"), (240, "1000"))
+    assert feet_of(chart_of(lines), TIMING_140) == "D G G".split()
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_140)
+    assert rows[2].after_mines and rows[2].new_start
+
+
+def test_a_line_of_fewer_mines_does_not_start_over():
+    for mines in ("MMM0", "M00M", "0MM0"):
+        lines = ((192, "0001"), (216, "0100"), (228, mines), (240, "1000"))
+        _, rows, _ = parity.analyze(chart_of(lines), TIMING_140)
+        assert not rows[2].new_start, mines
+    lines = ((192, "0001"), (216, "0100"), (228, "M00M"), (240, "1000"))
+    assert feet_of(chart_of(lines), TIMING_140) == "D G D".split()
+
+
+def test_four_mines_spread_over_two_lines_do_not_start_over():
+    lines = ((192, "0001"), (216, "0100"), (224, "MM00"), (232, "00MM"), (240, "1000"))
+    assert feet_of(chart_of(lines), TIMING_140) == "D G D".split()
+
+
+def test_a_jump_after_a_line_of_mines_starts_over_too():
+    # The jump would be the opposite bracket of the one before it, but nothing goes through the mines.
+    lines = ((192, "0101"), (204, "1010"), (216, "MMMM"), (228, "0101"), (264, "1000"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_180)
+    assert rows[2].new_start
+
+
+def test_a_sequence_of_jacks_stops_at_a_line_of_mines():
+    lines = ((192, "0001"), (204, "0001"), (216, "0001"), (222, "MMMM"), (228, "0100"), (240, "0100"), (252, "0100"), (264, "1000"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_140)
+    assert not any(row.jack_chain for row in rows[3:])
+
+
+def test_a_long_run_does_not_take_its_start_through_a_line_of_mines():
+    # Without the mines, Left on both sides would make this run a jack.
+    lines = ((180, "1000"), (186, "MMMM"), (192, "0100"), (204, "0100"), (216, "0100"), (228, "0100"), (240, "1000"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_140)
+    assert not any(row.jack_chain for row in rows)
+    assert all(row.alternates for row in rows[1:5])
+
+
+def test_engine_mode_ignores_a_line_of_mines():
+    lines = ((192, "0001"), (216, "0100"), (228, "MMMM"), (240, "1000"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_140, engine=True)
+    assert not any(row.new_start for row in rows)
+
+
+# The start of measure 26 of Gourmet Race, with Right alone after the brackets. The engine would send
+# the left foot onto it after [BD], though not after [HD].
+TIMING_160 = simfile.Timing(offset=0.0, bpms=[(0.0, 160.0)])
+NOTE_AFTER_BRACKETS = ((192, "0101"), (216, "1010"), (240, "0101"), (264, "1010"), (288, "0101"), (384, "0001"))
+
+
+def test_a_note_on_an_arrow_of_the_bracket_before_it_stays_on_its_foot():
+    chart = chart_of(NOTE_AFTER_BRACKETS)
+    counts, rows, _ = parity.analyze(chart, TIMING_160)
+    assert rows[5].stays_on_bracket
+    assert feet_of(chart, TIMING_160)[4:] == ["D", "D"]
+    assert counts["crossovers"] == 0
+    assert feet_of(chart_of(mirrored_lines(NOTE_AFTER_BRACKETS)), TIMING_160)[4:] == ["G", "G"]
+
+
+def test_a_note_on_up_after_a_bracket_does_not_stay_on_its_foot():
+    # As at measure 9 of greater than one (EUROCUP 2026 - HIGH), too slow for the rule on notes after a bracket.
+    chart = chart_of(((192, "1100"), (216, "0011"), (264, "0010"), (288, "0010"), (312, "1100")))
+    _, rows, annotations = parity.analyze(chart, TIMING_180)
+    assert parity._is_bracket(rows[1])
+    assert not rows[2].stays_on_bracket
+    assert annotations[3] == ["FS"]
+
+
+def test_a_plain_jump_on_the_arrow_of_the_note_before_it_stays_a_jump():
+    assert feet_of(chart_from("R DR")) == ["D", "GD"]
+
+
+def test_a_jump_on_the_arrow_of_the_note_before_it_is_no_double_step_when_it_must_be_a_bracket():
+    # Three notes on Right, then [BD] with the same foot: the feet must not switch to avoid it.
+    assert feet_of(chart_of(SKA_CHA_CHA_61), TIMING_152)[:3] == ["D", "D", "D"]
+    counts, _, _ = parity.analyze(chart_of(SKA_CHA_CHA_61), TIMING_152)
+    assert counts["sideswitches"] == 0

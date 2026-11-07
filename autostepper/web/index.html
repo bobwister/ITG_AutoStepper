@@ -8,7 +8,7 @@
 <link rel="icon" href="/static/autostepper.ico" sizes="any">
 </head>
 <body>
-<div class="scene" aria-hidden="true"><div class="scene-grid"></div><div class="scene-glow"></div></div>
+<div class="scene" aria-hidden="true"></div>
 
 <header class="topbar">
   <div class="brand">
@@ -165,8 +165,28 @@
     </aside>
 
     <div class="edit-center">
-      <canvas id="playfield" tabindex="0" aria-label="Prévisualisation et édition de la chart"></canvas>
-      <div class="toast" id="field-toast" hidden></div>
+      <div class="field-zone">
+        <canvas id="playfield" tabindex="0" aria-label="Prévisualisation et édition de la chart"></canvas>
+        <div class="toast" id="field-toast" hidden></div>
+      </div>
+      <aside class="pip" id="pip" aria-label="Robot danseur">
+        <div class="pip-stage">
+          <img class="pip-room" src="/static/pip/room.png" alt="">
+          <div class="pip-pad">
+            <img src="/static/pip/pad.png" alt="">
+            <img class="pip-key" data-col="0" src="/static/pip/key-left.png" alt="">
+            <img class="pip-key" data-col="1" src="/static/pip/key-down.png" alt="">
+            <img class="pip-key" data-col="2" src="/static/pip/key-up.png" alt="">
+            <img class="pip-key" data-col="3" src="/static/pip/key-right.png" alt="">
+          </div>
+          <div class="pip-shadow"></div>
+          <img class="pip-robot" src="/static/pip/robot.png" alt="Robot debout sur un pad de danse">
+        </div>
+        <div class="pip-head">
+          <span class="pip-title">Robot danseur</span>
+          <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
+        </div>
+      </aside>
     </div>
 
     <aside class="edit-right panel">
@@ -178,6 +198,10 @@
           <button class="btn ghost small" id="btn-back" title="Reculer d'une mesure (PgUp)">−1</button>
           <button class="btn ghost small" id="btn-forward" title="Avancer d'une mesure (PgDn)">+1</button>
         </div>
+        <form class="goto-measure" id="goto-measure">
+          <label class="field tiny"><span>Aller à la mesure</span><input id="measure-input" type="number" min="1" step="1" inputmode="numeric" placeholder="n°"></label>
+          <button class="btn ghost small" type="submit" title="Sauter à cette mesure (Entrée)">Aller</button>
+        </form>
       </div>
       <label class="control"><span>Vitesse <b id="rate-value">100 %</b></span><input id="rate" type="range" min="50" max="100" step="5" value="100"></label>
       <label class="control"><span>Défilement <b id="xmod-value">×3</b></span><input id="xmod" type="range" min="1" max="8" step="0.25" value="3"></label>
@@ -186,12 +210,13 @@
       <label class="check"><input type="checkbox" id="show-feet" checked> Pieds (G / D)</label>
       <label class="check"><input type="checkbox" id="show-tech" checked> Techniques (XO, FS…)</label>
       <label class="check" title="Attaques détectées à gauche des flèches : mélodie, basse, caisse claire, kick, charley"><input type="checkbox" id="show-voices" checked> Voix de la musique</label>
+      <label class="check" title="Afficher le robot à droite des flèches, si la fenêtre est assez large"><input type="checkbox" id="show-pip" checked> Robot danseur</label>
 
       <h3>Édition</h3>
       <div class="tools" id="tools" role="radiogroup">
-        <button class="tool active" data-tool="tap" title="Clic : note. Glisser : hold.">Note / Hold</button>
+        <button class="tool active" data-tool="tap" title="Touches 1 2 3 4 : note. Glisser : hold.">Note / Hold</button>
         <button class="tool" data-tool="roll" title="Glisser : roll.">Roll</button>
-        <button class="tool" data-tool="mine" title="Clic : mine.">Mine</button>
+        <button class="tool" data-tool="mine" title="Maj + 1 2 3 4 : mine.">Mine</button>
       </div>
       <label class="control"><span>Grille <b id="snap-value">16th</b></span>
         <select id="snap">
