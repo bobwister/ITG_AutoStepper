@@ -36,6 +36,36 @@ def _app_browser() -> str | None:
     return next((c for c in candidates if c and Path(c).exists()), None)
 
 
+def _set_window_icon(title: str = "ITG AutoStepper", timeout: float = 15.0) -> None:
+    """Give the app window the AutoStepper icon (title bar and taskbar), Windows only.
+
+    Edge and Chrome take the icon of an app window from the page, which is slow to arrive
+    and shows the browser's own in the taskbar until then: it is set on the window itself.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    ico = Path(__file__).parent / "web" / "autostepper.ico"
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        window = user32.FindWindowW("Chrome_WidgetWin_1", title)
+        if window:
+            for kind, size in ((0, 16), (1, 32)):  # ICON_SMALL, ICON_BIG
+                handle = user32.LoadImageW(None, str(ico), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+                if handle:
+                    user32.SendMessageW(window, 0x0080, kind, handle)  # WM_SETICON
+            return
+        time.sleep(0.2)
+
+
 def _wait_until_ready(url: str, timeout: float = 20.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -77,6 +107,8 @@ def main() -> None:
             profile = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "AutoStepper" / "ui_profile"
             profile.mkdir(parents=True, exist_ok=True)
             opened_at = time.time()
+            if os.name == "nt":
+                threading.Thread(target=_set_window_icon, daemon=True).start()
             subprocess.run([browser, f"--app={url}", f"--user-data-dir={profile}",
                             "--window-size=1600,950", "--no-first-run", "--disable-features=Translate"], check=False)
             if time.time() - opened_at < 4.0:
