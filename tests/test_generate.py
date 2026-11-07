@@ -1,7 +1,9 @@
 """End to end: audio file to a playable chart."""
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from autostepper import generate, parity, simfile
 
@@ -118,6 +120,48 @@ def test_export_is_readable_by_our_parser(analysis, tmp_path):
         assert loaded.rows == original.rows
     assert again.timing.bpms == analysis.timing.bpms
     assert again.music == AUDIO.name
+
+
+def test_a_high_level_keeps_the_relief(analysis):
+    """Asking for more than the song calls for must not turn it into a wall of 16ths."""
+    chart, _ = generate.generate_chart(analysis, generate.ChartRequest(slot="Challenge", meter=13, seed=3))
+    counts = {}
+    for row, line in chart.rows.items():
+        if any(c in "124" for c in line):
+            counts[row // simfile.ROWS_PER_MEASURE] = counts.get(row // simfile.ROWS_PER_MEASURE, 0) + 1
+    calm = analysis.calm
+    played = np.array([count for measure, count in counts.items() if measure >= calm.size or not calm[measure]])
+    # This song's human chart is a 10: 13 is demanding, and most measures would fill without the cap.
+    assert (played >= 15).mean() <= 0.65, "nearly all measures are full"
+    assert played.std() >= 2.0, "measures all hold about the same number of notes"
+    # The calm parts of the song stay far below the rest.
+    quiet = [count for measure, count in counts.items() if measure < calm.size and calm[measure]]
+    assert np.mean(quiet) < 0.5 * played.mean()
+
+
+def test_quiet_passages_keep_a_rhythm_of_their_own(analysis):
+    """Calm doesn't mean flat: the end of this song alternates between more and fewer notes."""
+    chart, _ = generate.generate_chart(analysis, generate.ChartRequest(slot="Challenge", meter=11, seed=3))
+    counts = np.zeros(analysis.calm.size, dtype=int)
+    for row, line in chart.rows.items():
+        if any(c in "124" for c in line) and row // simfile.ROWS_PER_MEASURE < counts.size:
+            counts[row // simfile.ROWS_PER_MEASURE] += 1
+    outro = counts[58:67]
+    assert outro.sum() >= 12 and outro.max() > outro.min()
+
+
+@pytest.mark.parametrize("name,signal", [
+    ("short", np.full(22050, 0.1, dtype=np.float32)),
+    ("silent", np.zeros(44100 * 6, dtype=np.float32)),
+    ("tone", (0.3 * np.sin(2 * np.pi * 440 * np.arange(44100 * 5) / 44100)).astype(np.float32)),
+])
+def test_unusual_files_do_not_break_generation(tmp_path, name, signal):
+    path = tmp_path / f"{name}.wav"
+    sf.write(str(path), signal, 44100)
+    analysis = generate.analyze_song(path)
+    chart, _ = generate.generate_chart(analysis, generate.ChartRequest(slot="Challenge", meter=12))
+    assert_valid_rows(chart.rows)
+    assert generate.voice_summary(analysis)["calm"]
 
 
 def test_sanitize_repairs_holds():

@@ -276,7 +276,7 @@ def format_radar(values: dict[str, float]) -> str:
 # Theme tech counts: SL-ChartParser.lua GetTechniques
 # ---------------------------------------------------------------------------
 def theme_techniques(chart: Chart) -> dict[str, int]:
-    """Port of Simply Love's ``GetTechniques``: the XO/FS/SS/JK/BR on the wheel.
+    """Port of Simply Love's ``GetTechniques``: the XO/FS/SS/JA/BR on the wheel.
 
     A simpler heuristic than the engine's: it assumes alternating feet and
     decides per chunk of stream whether the walk was flipped.

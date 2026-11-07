@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import numpy as np
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from autostepper import audio, features, simfile  # noqa: E402
+from autostepper import audio, features, layers, score, simfile  # noqa: E402
 
 SONGS_ROOT = Path(r"C:\Jeux\ITGmania\Songs")
 PACKS = ("ITL Online 2026", "ITL Online 2026 Unlocks", "Maxx Simz #2", "Maxx Simz #3")
@@ -67,6 +71,26 @@ def _labels(chart: simfile.Chart, rows: np.ndarray, timing: simfile.Timing) -> d
             "hold_beats": hold_beats, "off_grid": np.array(off_grid)}
 
 
+def _measure_labels(chart: simfile.Chart, measures: int) -> dict[str, np.ndarray]:
+    """What the human wrote in each measure."""
+    notes = np.zeros(measures, dtype=np.int16)
+    triplets = np.zeros(measures, dtype=np.int16)
+    fine = np.zeros(measures, dtype=np.int16)
+    for row, line in chart.rows.items():
+        if not any(ch in "124" for ch in line):
+            continue
+        measure = row // simfile.ROWS_PER_MEASURE
+        if measure >= measures:
+            continue
+        notes[measure] += 1
+        offset = row % simfile.ROWS_PER_BEAT
+        if offset in (16, 32):
+            triplets[measure] += 1
+        elif offset not in (0, 12, 24, 36):
+            fine[measure] += 1
+    return {"mnotes": notes, "mtriplets": triplets, "mfine": fine}
+
+
 def process(path: Path) -> str:
     target = CACHE / (hashlib.sha1(str(path).encode("utf-8")).hexdigest()[:16] + ".npz")
     if target.exists():
@@ -76,15 +100,18 @@ def process(path: Path) -> str:
         charts = [c for c in song.charts if c.steps_type == "dance-single" and c.rows]
         if not charts:
             return "no singles"
-        music = path.parent / song.music
-        if not music.exists():
-            found = list(path.parent.glob("*.ogg")) + list(path.parent.glob("*.mp3"))
-            if not found:
-                return "no audio"
-            music = found[0]
+        music = simfile.find_music(song)
+        if music is None:
+            return "no audio"
         y, sr = audio.load_audio(music)
         spectral = audio.compute_spectral(y, sr)
         extractor = features.FeatureExtractor(spectral)
+        lay = layers.analyze(y, sr)
+        rms = spectral.rms
+        audible = np.where(rms > np.percentile(rms, 95) * 10 ** (-42.0 / 20.0))[0]
+        dt = spectral.hop / spectral.sr
+        first_sound = float(audible[0] * dt) if audible.size else 0.0
+        last_sound = float(audible[-1] * dt) if audible.size else spectral.duration
         payload: dict[str, np.ndarray] = {
             "path": np.array(str(path)),
             "duration": np.array(spectral.duration),
@@ -94,28 +121,41 @@ def process(path: Path) -> str:
             timing = song.chart_timing(chart)
             if timing.has_gimmicks():
                 continue  # warps and negative BPMs break the link between audio and grid
-            last_row = chart.last_row()
-            rows = features.slot_rows(last_row + simfile.ROWS_PER_MEASURE)
-            x = extractor.extract(rows, timing, meter=float(chart.meter))
+            last_row = chart.last_row() + simfile.ROWS_PER_MEASURE
+            song_score = score.build_score(lay, timing, last_row)
+            context = features.ScoreContext(song_score)
+            rows = features.candidate_rows(song_score, last_row)
+            x = extractor.extract(rows, timing, context, meter=float(chart.meter))
             labels = _labels(chart, rows, timing)
+            measures = int(np.ceil(song_score.rows.size / (score.GRID_SIZE * 4)))
+            flux = features.measure_flux(extractor, timing, measures)
+            mx = features.measure_features(context, timing, float(chart.meter), spectral.duration,
+                                           first_sound, last_sound, flux=flux)
             payload[f"x_{k}"] = x
             payload[f"rows_{k}"] = rows
             payload[f"meter_{k}"] = np.array(chart.meter)
             payload[f"difficulty_{k}"] = np.array(chart.difficulty)
+            payload[f"mx_{k}"] = mx
             for name, value in labels.items():
+                payload[f"{name}_{k}"] = value
+            for name, value in _measure_labels(chart, measures).items():
                 payload[f"{name}_{k}"] = value
         CACHE.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(target, **payload)
         return "ok"
     except Exception as error:  # one bad song must not stop the whole dataset
-        return f"error {path.parent.name}: {error!r}"
+        import traceback
+        return f"error {path.parent.name}: {error!r} {traceback.format_exc()[-500:]}"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, default=10)
+    parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
     files = song_files()
+    if args.limit:
+        files = files[:args.limit]
     print(f"{len(files)} songs")
     tally: dict[str, int] = {}
     with ProcessPoolExecutor(max_workers=args.workers) as pool:

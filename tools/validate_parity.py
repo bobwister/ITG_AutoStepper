@@ -71,7 +71,7 @@ def compare_file(cache_file: Path) -> list[tuple]:
             continue
         expected = dict(zip(TECH_KEYS, (float(v) for v in values[:10])))
         timing = song.chart_timing(chart)
-        counts, _, _ = parity.analyze(chart, timing)
+        counts, _, _ = parity.analyze(chart, timing, engine=True)
         stats = metrics.chart_stats(chart, timing)
         peak = float(block.get("PEAKNPS", "0").split("|")[0] or 0)
         results.append(("ok", cache_file.name, chart.meter, counts, expected, stats.peak_nps, peak))

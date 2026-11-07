@@ -55,13 +55,49 @@ Le moteur (`StepParityGenerator`) cherche le chemin de moindre coût à travers 
 | **XO** crossover | Le pied droit passe à gauche du pied gauche, ou l'inverse, juste après un pas de l'autre pied. *Complet* si ce pied venait de l'autre côté (D-B-G commencé du pied droit), sinon *demi* (H-B-G). |
 | **FS** footswitch | La même flèche Haut ou Bas change de pied en moins de 0,30 s. |
 | **SS** sideswitch | Pareil sur Gauche ou Droite. |
-| **JK** jack | Même pied, même flèche, en moins de 0,176 s. |
+| **JA** jack | Même pied, même flèche, en moins de 0,176 s. |
 | **DS** double step | Même pied sur deux flèches différentes en moins de 0,235 s. Le comptage ignore les holds : le pied libre sous un hold en produit donc. |
 | **BR** bracket | Deux flèches frappées par un seul pied, talon et pointe. Seules les flèches adjacentes le permettent. |
 
 Coûts du moteur : double step 850, footswitch jusqu'à 325 sur rythme lent, sideswitch 130, spin 1000, pied tordu 100 000, distance 6 × distance / temps écoulé. Ces valeurs montrent pourquoi une chart bien écrite alterne ses pieds : le double step y est très cher.
 
-**Le thème calcule autrement.** Les XO, FS, SS, JK et BR de l'écran de sélection de Simply Love viennent de `GetTechniques` dans `SL-ChartParser.lua`, une heuristique plus simple qui suppose l'alternance. Les valeurs diffèrent nettement sur le corpus ITL : XO 22,9 au thème contre 10,8 au moteur, JK 19,3 contre 5,1. L'outil affiche les deux, le thème entre parenthèses.
+**Erreurs du moteur, corrigées à l'affichage.** `parity.analyze` les corrige par défaut. `engine=True` rend les chiffres exacts du jeu, qui restent ceux de `tools/validate_parity.py`, du modèle de notation et de `style.json`.
+
+- *Bracket du mauvais côté.* Gauche + Bas et Haut + Gauche se jouent toujours du pied gauche, Haut + Droite et Bas + Droite du pied droit. Le moteur autorise l'inverse pour quelques points, et s'en sert pour rattraper une alternance perdue : 873 brackets impossibles dans 310 des 2 311 charts taguées de la bibliothèque. Ce placement est maintenant interdit.
+- *Saut opposé à un bracket.* Après un bracket, le saut sur les deux autres flèches se joue toujours en bracket de l'autre pied : après Gauche + Haut du pied gauche, Bas + Droite se joue du pied droit. Cette lecture vient d'un joueur, à la mesure 37 d'`Up Up Up` et à la mesure 49 de `Spiral Tones`. Le moteur s'en écarte pour trois raisons. Il facture un sideswitch quand le pied droit repasse de la pointe au talon sur Droite, alors que c'est le même pied. Il compte 10 000 points de mine sous le pied qui quitte le bracket, alors que ce pied peut se lever. Et son coût de bracket lent, qui augmente au-delà de 0,15 s, préfère souvent un saut. Les deux premiers frais ne sont plus comptés, et une lecture qui enfreint la règle coûte 100 000 points, ce qui l'exclut. Un premier saut joué à deux pieds reste libre, et la règle vaut aussi quand le pied du premier bracket garde un hold. Sur les 2 382 charts taguées, ces suites passent de 5 642 brackets, 1 539 sauts et 211 croisements à 8 053 brackets, sans saut ni croisement. Entre un coût de 1 000 et de 100 000, 3 lignes changent.
+- *Bracket et footswitch.* Un saut adjacent de l'autre côté qui partage une flèche avec le bracket (`[GH] [HD]`, `[BD] [GB]`) se joue aussi en bracket de l'autre pied, et la flèche commune change de pied : à la mesure 36 de `Triforce`, le joueur lit `[GB] [HD] [GH] [BD] [GB] [HD]` en six brackets, dont deux BR+FS. Ce pattern suit les tags, mesuré sur les notes seules : il apparaît dans 2,5 % des charts `No Tech`, 11 % des charts sans tag de bracket, 24 % des `BR`, 45 % des `BR+`, 57 % des `BXF` et 60 % des `BRFS`. La règle s'arrête à 0,30 s, le seuil du footswitch : au-delà, un BR+FS n'existe pas, et l'imposer poussait la lecture à croiser les pieds pour l'éviter.
+- *Notes après un bracket.* Les notes sur Haut ou Bas qui répètent une flèche d'un bracket alternent, jusqu'à trois notes et sous 0,30 s, car l'autre pied est libre : `[GB] B B B` à la mesure 49 de `Spiral Tones`, à 0,207 s, se joue `G D G D`. Les tags ne tranchent pas cette forme : elle est rare, et on la trouve aussi sur des charts `JA`, après un saut à deux pieds. La règle ne vise donc que ce qui suit une ligne lue en bracket, d'où une seconde passe, et elle cède devant une séquence de jacks. Elle change 167 lignes dans 30 charts.
+
+  Ensemble, ces trois règles et l'exception des têtes de hold décrite plus bas changent 0,37 % des lignes, dans 951 charts. Les brackets passent de 3,03 à 3,28 pour 100 lignes et les FS de 3,67 à 3,75. Les charts `No Tech` ne gagnent que 16 brackets et 2 FS, les jacks des charts `JA` restent à 1,78, et les sauts adjacents lus croisés baissent de 911 à 618.
+- *Footswitch lu comme un jack.* Le moteur ne pénalise un jack que sous 0,1 s, soit les 16es au-dessus de 150 BPM. Au-delà, le jack est gratuit alors que le footswitch paie son déplacement. Sur `DABADABADABADABA` (`FS+`, 140 BPM, 0,107 s entre les notes), le jeu compte 37 FS et 135 JA, le thème 152 et 13. Deux ou trois notes de suite sur Haut ou Bas, à moins de 0,15 s dans un stream, coûtent maintenant 15 / temps écoulé par jack, ce qui donne ici 205 FS et 0 JA : la chart alterne sans rupture jusqu'à la mesure 75.
+
+Un run se compte sur les notes simples : `[HD] H H H` est un triple, dont la première note répète le Haut du bracket. Restent des jacks : les répétitions qui croiseraient les pieds en footswitch (`G B H H D`), les runs isolés entre deux silences, ceux voisins d'un hold, et ceux de quatre notes ou plus. Une exception vient d'un joueur, à la mesure 12 d'`Up Up Up` : quand le run finit sur une tête de hold et qu'une flèche de côté tombe sous ce hold, cette flèche revient au pied de son côté, et un jack de ce pied sur la tête croiserait les pieds. `B B(hold) G` s'y joue `G D G` et non `G G D`. Les 5 cas de ce genre, sur 448 dans les charts taguées, étaient tous sur des charts `FS` ou `FS+`. Sur Gauche et Droite, le moteur décide seul, hors des séquences de jacks décrites plus bas. Un saut sur flèches adjacentes en plein stream préfère aussi le bracket, car le pied qui vient de frapper n'a pas le temps de s'y replacer.
+
+Effet sur les 2 311 charts taguées : la part de FS parmi FS + JA passe de 0,87 à 0,92 sur les charts `FS+`, les charts `No Tech` bougent à peine (0,17 à 0,18), les jacks des charts `JA` passent de 1,66 à 1,56 pour 100 lignes, et les double steps restent à 1,16. Les crossovers baissent de 2,5 % (22 914 à 22 346). Sur les 1 208 triples lus en footswitch, 4 seulement sont suivis d'un crossover : la règle ne reporte pas le problème sur la suite. Sur l'ensemble du corpus, les moyennes bougent de 0,01 au plus quand le coût du jack varie de 15 à 30 ou celui du crossover de 80 à 300. Le seuil compte davantage : à 0,176 s, la part de FS des charts `No Tech` passe de 0,17 à 0,25.
+
+La règle des triples vient de la lecture d'un joueur sur `DABADABADABADABA`, et le corpus ne la démontre pas : jack ou footswitch, le pied qui suit un triple est le même, donc la parité ne tranche pas, et ces triples alternent parce que la règle le leur impose.
+
+**Les séquences de jacks font exception**, et cette lecture vient aussi d'un joueur. Trois notes ou plus sur Gauche ou Droite se jouent du même pied, à toute vitesse. Les séries qui touchent une telle rafale se lisent alors en jacks, de proche en proche, et une série de quatre notes ou plus les entraîne de la même façon. `B B B G G G` à la mesure 38 de `Voice 2 Voice` se joue `D D D G G G`, et `B B B B H H H H D D D D` à la mesure 29 de `Tropical Boost` se joue `D D D D G G G G D D D D`. Une note seule arrête la séquence, mais pas un silence de moins de 0,4 s : aux mesures 54 et 55 de `Revolution` (`Stamina RPG 8`), `H H H` se joue `G G G` à cause des `D D D D` qui suivent une croche plus loin. Seule sur Haut ou Bas, une série de quatre notes reste au moteur.
+
+Une rafale abordée par le mauvais pied fait elle-même exception. Quand la marche arrive sur Droite avec le pied gauche, ou sur Gauche avec le pied droit, ce pied ne peut pas s'y installer : la rafale alterne en sideswitches et n'entraîne rien autour d'elle. `H H H B D H G G G H D` à la mesure 65 de `Everlasting Eternity` se joue `D G D G D G D G D G D` : la marche amène le pied droit en crossover sur Gauche, les trois Gauche se jouent `D G D`, et le pied gauche décroise sur le Haut suivant. Cette sortie ne compte pas comme un second crossover. La lecture se fait donc en deux passes : la première lit la marche sans les séquences de jacks, la seconde les applique.
+
+Les tags des auteurs vont dans ce sens, mesurés sur les notes seules, sans passer par la lecture corrigée. Un triple entre dans une telle séquence dans 13 cas sur 25 sur les charts `JA+` et 3 sur 31 sur les charts `JA` sans `FS`, contre 0 sur 439 sur les `FS+`, 1 sur 689 sur les `FS` sans `JA` et 0 sur 449 sur les charts sans aucun des deux tags. Ces comptes ne changent plus entre 0,4 et 2 s de silence. Deux triples qui se touchent sans rafale (`B B B H H H`) ne tranchent rien : on en trouve sur les `FS+` comme sur les `JA+`, ils restent donc en alternance.
+
+Les rafales abordées par le mauvais pied suivent aussi les tags : sur les 199 rafales des charts taguées, 21 le sont, toutes sur des charts `SS`, qui comptent 45 rafales, contre 0 sur les 84 des `JA+` et les 36 des `FS+`. Le moteur n'en fait alterner que 13 jusqu'au bout, et laisse les autres en jack croisé ou en un seul sideswitch.
+
+**Le spin fantôme.** Un pied délogé par un switch n'a plus de position, et le moteur le place dans le coin (0, 0). Cela peut simuler un spin à 1 000 points, par exemple à la sortie d'une rafale sur Droite et pas sur Gauche. La lecture corrigée ne paie plus ce coût, ce qui change la lecture de 92 des 2 311 charts taguées. Une chart et son miroir devraient se lire pareil, pieds inversés : les lignes qui diffèrent passent de 5 089 à 4 046, sur 1,7 million. `engine=True` garde ce coût, car le jeu le compte.
+
+**Les paires sur Gauche ou Droite.** Le moteur pénalise tout jack sous 0,1 s, jusqu'à 7 200 points à 0,096 s. Il lit donc en sideswitch presque toutes les paires rapides, même abordées par le bon pied : 91 sur 94, contre 72 sur 13 719 au-dessus de 0,1 s. Ce sideswitch met le mauvais pied sur la flèche et casse la suite. À la mesure 86 de `Double Helix`, `B D G D D H [BD]` se joue `G D G D D G [DD]` : en sideswitch, le pied gauche finirait sur Droite et le pied droit sur Haut, sans pied libre pour le bracket Bas + Droite. Un jack du pied de son côté n'est donc plus pénalisé, à aucune vitesse, et seules 3 paires rapides sur 193 restent en sideswitch. La lecture de 62 des 2 311 charts taguées change, avec 236 SS et 184 XO de moins, et 215 JA de plus. Abordées par le mauvais pied, les paires restent des sideswitches : 2 372 des 2 472 sont sur des charts `SS`. Le bon pied ne fait pas pour autant un jack, et un joueur lit deux cas en sideswitch. Une mine entre les deux notes en impose un : chaque `D D` de `D D H D D B D D H`, à la mesure 54 de `All Hail`, a une mine sur Gauche, et l'extrait se lit en jacks sans elles. Le moteur pénalise un jack sur une ligne avec mine, et les auteurs s'en servent bien ainsi : 35 % des paires latérales contiennent une mine sur les charts `SS`, et 49 % sur les `SS+`, contre 0,7 % sur les autres, alors que les mines occupent 3,2 % et 2,3 % de leurs lignes. La suite de la marche peut aussi imposer le sideswitch, sans mine : c'est le `G G` de la mesure 9 de `Neon Angel (VIP)`.
+
+**Le premier pied.** Le premier pied ne coûte rien au moteur : il peut démarrer croisé pour s'éviter un sideswitch plus loin. `Neon Angel (VIP)` commençait ainsi du pied droit sur Gauche, ce qui transformait son premier `D D` en jack. Une chart démarre maintenant du pied de son côté sur Gauche ou Droite. Sur les 1 963 charts taguées qui commencent ainsi, 8 démarraient croisées, et 0 maintenant. `engine=True` garde la lecture du jeu.
+
+**Le kick switch, absent du moteur.** Une note tombe sur une flèche que l'autre pied tenait encore à la ligne précédente : le hold a bloqué ce pied, et celui qui arrive doit prendre sa place. Exemple à la mesure 18 de `The Girl Who Glitched` : pied gauche sur un hold Bas, pied droit sur Droite, puis pied droit sur Bas. Le moteur n'y compte qu'un double step : la flèche n'a pas de note à la ligne précédente, donc ce n'est pas un footswitch. `parity.analyze` ajoute l'étiquette KS à côté du DS éventuel ; 31 % des KS des charts taguées `KS` n'ont pas de DS, surtout parce que l'écart dépasse 0,235 s.
+
+Cette lecture vient d'un joueur, qui valide aussi la mesure 25 de `Chemical Plant Zone`, et les auteurs de charts la confirment. Sous 0,39 s entre les deux lignes, 100 des 111 charts taguées `KS` en contiennent au moins un (90 %), contre 54 des 2 271 autres charts taguées (2,4 %), avec 2,40 KS contre 0,01 pour 100 lignes. Le taux plafonne à 90 % dès 0,38 s, alors que les autres charts montent à 3,0 % à 0,50 s. Le seuil reste juste sous 0,4 s, une noire à 150 BPM, pour que l'arrondi ne décide pas de ce cas.
+
+Les 11 charts taguées restantes n'ont aucun changement de pied après un hold : le moteur y garde le même pied sur la flèche (`Up Up Up`, `Purrr`). Cette lecture peut être juste : le joueur confirme qu'il n'y a pas de KS aux mesures 10 et 37 d'`Up Up Up`. Le KS n'entre ni dans le modèle de notation ni dans `style.json`, et le générateur ne cherche pas à en écrire.
+
+**Le thème calcule autrement.** Les XO, FS, SS, JA et BR de l'écran de sélection de Simply Love viennent de `GetTechniques` dans `SL-ChartParser.lua`, une heuristique plus simple qui suppose l'alternance. Les valeurs diffèrent nettement sur le corpus ITL : XO 22,9 au thème contre 10,8 au moteur, JA 19,3 contre 5,1. L'outil affiche les deux, le thème entre parenthèses.
 
 **L'autogen du jeu n'analyse pas l'audio.** `LoadTransformedSlidingWindow` et `LoadOverlapped` ne font que convertir une chart existante vers un autre nombre de colonnes. Il n'y a donc rien à y reprendre pour lire la musique, et toute la partie musicale de ce projet est nouvelle.
 
@@ -73,7 +109,7 @@ Coûts du moteur : double step 850, footswitch jusqu'à 325 sur rythme lent, sid
 - *Staircase* : G-B-H-D en escalier.
 - *Gallop* : jacks courts au rythme de galop.
 
-Les descriptions de charts ITL utilisent aussi des étiquettes, parfois suivies de `+` ou `-` : FS, DS, XO, BR, BU (burst), JA (jacks), SS, KS, RH, JU, SJ, `BXF`, `No Tech`. Leur sens exact n'est pas documenté dans le moteur ni dans le thème.
+Les descriptions de charts ITL utilisent aussi des étiquettes, parfois suivies de `+` ou `-` : FS, DS, XO, BR, BU (burst), JA (jacks), SS, KS, RH, JU, SJ, `BXF`, `No Tech`. Leur sens exact n'est pas documenté dans le moteur ni dans le thème ; pour KS, voir plus haut.
 
 ## 4. Tendances du corpus
 
@@ -110,7 +146,37 @@ Ce que ces données ont changé dans la génération :
 - **Les holds raccourcissent avec le niveau.** La médiane passe d'environ 1 temps à 0,5-0,75 temps, avec beaucoup de holds aux niveaux moyens.
 - **Les enchaînements les plus fréquents** sont les rotations à quatre flèches (`LDUR`, `RDUL`, `LUDR`, `RUDL`), puis les motifs gauche-droite suivis de bas-haut (`LRDU`, `RLUD`) et les triangles (`DRLD`). Les sens miroir comptent ensemble, car le corpus est symétrisé.
 
-## 5. Sources
+## 5. Ce que les voix disent des charts humaines
+
+Après séparation des voix (`layers.py`), chaque attaque est calée sur la grille. Une position est « jouée » si une voix y attaque avec une force d'au moins 0,25 sur 1. Mesures sur tout le corpus, charley exclu sauf mention contraire, attaques sur 12 positions par temps :
+
+| Niveau | Notes | Sur une attaque | Sur le charley seul | Sans aucune attaque | Sans attaque, dans les mesures de 16 notes ou plus | Corrélation notes / attaques |
+|---|---:|---:|---:|---:|---:|---:|
+| 1-4 | 9 444 | 92,6 % | 1,7 % | 5,7 % | | 0,31 |
+| 5-8 | 44 216 | 91,1 % | 3,1 % | 5,8 % | | 0,36 |
+| 9-10 | 83 979 | 86,9 % | 3,7 % | 9,4 % | 13,8 % | 0,40 |
+| 11-12 | 123 933 | 86,5 % | 3,2 % | 10,3 % | 14,1 % | 0,48 |
+| 13-14 | 78 454 | 84,4 % | 3,2 % | 12,5 % | 17,0 % | 0,53 |
+| 15+ | 41 827 | 79,6 % | 3,6 % | 16,8 % | 19,9 % | 0,53 |
+
+À partir du niveau 11, le nombre de positions de 16e attaquées suit bien la densité d'une mesure (corrélation 0,51 à l'intérieur d'une chart) :
+
+| Positions de 16e attaquées (force ≥ 0,35) | 4 | 6 | 8 | 10 | 12 | 14 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Notes écrites en moyenne | 5,2 | 7,9 | 9,5 | 10,7 | 11,7 | 12,7 | 14,2 |
+| Mesures à 15 notes ou plus | 5 % | 12 % | 18 % | 19 % | 26 % | 33 % | 65 % |
+
+Ce que ces données ont changé :
+
+- **Une mesure tient ce qu'elle joue.** Les humains écrivent en moyenne 1 à 2 notes de plus que les attaques quand la mesure joue peu, et moins qu'elles quand elle joue beaucoup. Ils remplissent peu : même dans leurs mesures de 16 notes ou plus, 80 à 86 % des notes tombent sur quelque chose. Le budget de notes d'une mesure est donc plafonné par ses attaques, avec une marge qui augmente seulement si le niveau le demande. C'est ce qui évite le mur de 16es.
+- **Le charley n'est pas une raison de streamer.** Peu de notes humaines reposent sur lui seul (environ 3 %). Un charley en 16es est la texture du morceau, pas un rythme à marcher.
+- **Coller à un humain précis n'est pas la bonne cible.** Deux charts humaines d'une même chanson, à deux niveaux différents, ne corrèlent qu'à 0,49 sur le nombre de notes par mesure (375 paires). Sur des chansons qu'il n'a pas vues, le modèle de densité retenu atteint 0,53, et aucun jeu de descripteurs testé n'a dépassé 0,55. Le critère utile est le lien entre les notes et la musique.
+- **Un modèle resserre les écarts.** Il prédit une moyenne, donc des densités trop proches d'une mesure à l'autre. Le générateur élargit ces écarts de 50 % autour de la densité habituelle du morceau, ce qui ramène la variation entre mesures au niveau humain (0,29 contre 0,31).
+- **Les « 24es » humaines ne sont pas toujours des 24es.** Dans *PURE SILVER*, 225 notes sont sur les positions 14 et 38 d'un temps : ce sont des 16es swinguées, à 2 positions de la grille, et non des 24es.
+
+Limites de ces chiffres : les voix sont détectées, pas connues, et la force d'attaque dépend du mix. Les seuils sont calés sur ce corpus d'ITL et de Maxx Simz.
+
+## 6. Sources
 
 Sources principales :
 
@@ -123,5 +189,7 @@ Communauté et recherche :
 - [Stepmania Terminology](https://louise500.wordpress.com/2012/03/18/stepmania-terminology-4-2/)
 - [Techniques, Rhythmic Footsteps](https://rhythmickeystrokes.wordpress.com/tag/techniques/)
 - [Dance Dance Convolution](https://arxiv.org/pdf/1703.06891), pour la séparation entre placement et choix des flèches
+- D. Fitzgerald, *Harmonic/Percussive Separation using Median Filtering*, DAFx 2010, pour la séparation du spectrogramme
+- J. Salamon et E. Gómez, *Melody Extraction from Polyphonic Music Signals using Pitch Contour Characteristics*, IEEE TASLP 2012, pour la salience par sommation d'harmoniques
 
 Les discussions communautaires ont peu pesé : plusieurs glossaires ont refusé l'accès automatisé, et les usages actuels ont surtout été déduits des charts elles-mêmes.

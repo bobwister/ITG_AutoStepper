@@ -13,9 +13,9 @@ Ou double-cliquez sur `AutoStepper.bat`. L'application s'ouvre dans sa propre fe
 
 ## Utilisation
 
-1. **Déposez un ou plusieurs fichiers** `.ogg` (ou `.mp3`, `.wav`). L'analyse détecte BPM, offset, silences et sections.
-2. **Réglez les difficultés.** Pour chacune : niveau fixe ou `AUTO`, et sliders Stream, Speed et Tech, chacun fixe ou `AUTO`. Sous chaque slider, une estimation indique ce que le réglage donnera sur cette chanson.
-3. **Cliquez sur Génération.** Chaque chart affiche son niveau estimé, sa densité, son breakdown de stream et ses compteurs XO, FS, SS, JK, BR, DS. Le bouton « Autre version » en propose une variante.
+1. **Déposez un ou plusieurs fichiers** `.ogg` (ou `.mp3`, `.wav`). L'analyse détecte BPM, offset, silences et sections, et sépare les voix de la musique : mélodie, basse, caisse claire, kick et charley s'affichent mesure par mesure sous la forme d'onde, les creux assombris.
+2. **Réglez les difficultés.** Pour chacune : niveau fixe ou `AUTO`, et sliders Stream, Speed, Tech et Voix (ce que les pieds suivent, des percussions à la mélodie), chacun fixe ou `AUTO`. Sous chaque slider, une estimation indique ce que le réglage donnera sur cette chanson.
+3. **Cliquez sur Génération.** Chaque chart affiche son niveau estimé, sa densité, son breakdown de stream, ses compteurs XO, FS, SS, JA, BR, DS, KS et la part de ses pas sur les percussions, la mélodie et la basse. Le bouton « Autre version » en propose une variante.
 4. **Prévisualisez et éditez** si besoin, puis cliquez sur **Enregistrer les .ssc**. Le bouton « Songs ITGMania » choisit directement le pack `AutoStepper` du jeu.
 
 ### Analyser une chart existante
@@ -26,6 +26,17 @@ La chanson rejoint la liste de gauche, en magenta. Chaque chart dance-single y a
 
 - **Sans audio**, tout reste disponible sauf la musique : la lecture défile avec les claps seuls.
 - **Le fichier d'origine n'est jamais modifié** tant que vous n'enregistrez pas. Le bouton **Enregistrer les .ssc** n'écrit que les chansons modifiées, dans le dossier de sortie. Les balises, les charts des autres modes de jeu (doubles…) et les charts non modifiées sont conservées telles quelles. Si un `.ssc` existe déjà à cet endroit, sa première version est gardée à côté en `.ssc.old`. Les images (bannière, fond) ne sont pas copiées.
+
+### Bibliothèque de chansons
+
+Le panneau **Bibliothèque**, à gauche (bouton du même nom dans l'en-tête pour l'afficher ou le masquer), liste le contenu d'un dossier `Songs` de référence : packs et chansons. Choisissez-le avec **Choisir le dossier SONGS…**, avec **Songs ITGMania**, ou en saisissant son chemin. Il est retenu et relu à chaque démarrage ; le bouton ⟳ le relit à la demande.
+
+- **Parcourir** : les packs se déplient d'un clic. Chaque chanson affiche son artiste et le niveau de ses charts dance-single.
+- **Rechercher** : la recherche porte sur le titre, le sous-titre, l'artiste, leurs translittérations, le pack et le nom du dossier, sans tenir compte des accents ni de la casse. Plusieurs mots se cumulent.
+- **Trier et filtrer** : par pack, titre, artiste, niveau le plus haut ou le plus bas, ou date de modification ; un filtre isole un pack.
+- **Ouvrir** : le bouton **Ouvrir** (ou un double-clic) amène la chanson dans la **Zone de travail**, au milieu, où elle se comporte comme une chart existante. Une chanson déjà ouverte est simplement sélectionnée. Elle reste marquée « Ouverte » dans la bibliothèque.
+
+La bibliothèque ne lit que l'en-tête des fichiers et ne modifie rien dans le dossier de référence : une chanson ouverte est copiée comme n'importe quel fichier, et seul **Enregistrer les .ssc** écrit, dans le dossier de sortie. La zone de travail ne contient que ce que vous y amenez ou y déposez.
 
 ### Éditeur
 
@@ -40,7 +51,9 @@ La chanson rejoint la liste de gauche, en magenta. Chaque chart dance-single y a
 | Annuler / rétablir | `Ctrl+Z` / `Ctrl+Y` |
 | Vitesse de défilement | `Ctrl` + molette |
 
-Les pieds déduits par l'algorithme du moteur (G/D) et les techniques détectées s'affichent sur les notes et se recalculent à chaque modification.
+Le haut de l'éditeur indique le fichier d'origine et son dossier, avec un bouton pour l'afficher dans l'Explorateur, et le bouton **Retour** ramène à la sélection des chansons. Le chemin est connu pour tout fichier choisi avec **Analyser une chart existante** ou en cliquant sur la zone de dépôt. Il reste inconnu pour un fichier glissé dans la fenêtre : un navigateur ne le donne pas.
+
+Les pieds déduits par l'algorithme du moteur, corrigé sur deux points (voir [l'analyse](docs/ANALYSE.md#3-techniques--ce-que-le-moteur-compte-vraiment)), et les techniques détectées s'affichent sur les notes et se recalculent à chaque modification. À gauche des flèches, cinq colonnes montrent les attaques de chaque voix : mélodie, basse, caisse claire, kick, charley. On voit ainsi si une note tombe sur quelque chose et ce que l'outil a entendu. La case « Voix de la musique » les masque.
 
 La synchro se corrige dans le panneau de gauche. Changer l'offset garde les notes ; changer le BPM (boutons `÷2` et `×2` compris) retire les charts et demande de relancer la génération. Sur une chart existante, offset et BPM gardent les notes sur leurs lignes. Une chart qui a sa propre synchro dans le fichier ne se règle pas ici.
 
@@ -49,17 +62,38 @@ La synchro se corrige dans le panneau de gauche. Changer l'offset garde les note
 | Étape | Module | Principe |
 |---|---|---|
 | Analyse audio | `audio.py` | Flux spectral multi-bande à 5,8 ms. BPM par périodogramme des onsets, phase par peigne replié sur le temps, temps fort par kick/snare, nouveauté et début de chanson. |
-| Lecture de la grille | `features.py` | 46 descripteurs pour chaque position de 16e et de 12e : énergie par bande, mesures voisines, activité par subdivision, tenue. |
-| Placement | `generate.py` | Un modèle appris dit où les stepartists posent leurs pas selon le niveau. S'y ajoutent les limites du niveau, le plan de stream, et les mêmes rythmes sur les passages qui se répètent. |
-| Niveau | `rating.py` | Boucle fermée : on place, on note, on ajuste la densité jusqu'au niveau demandé. |
+| Séparation des voix | `layers.py` | Séparation harmonique/percussive du spectrogramme par filtres médians. Kick, caisse claire et charley viennent de la partie percussive, basse et mélodie de la partie harmonique. La mélodie est suivie note par note : hauteur, début et durée. |
+| Partition | `score.py` | Chaque attaque de chaque voix est calée sur une grille de 12 positions par temps (noires à 32es). Une attaque n'allume qu'une position : une suite de 24es se lit en 24es, pas en 16es floues. |
+| Lecture de la grille | `features.py` | 86 descripteurs par position candidate et 87 par mesure : ce que joue chaque voix, sa présence, l'écart avec le reste de la chanson, la note de mélodie, la famille rythmique du passage. |
+| Placement | `generate.py` | La musique décide, dans cet ordre. Un modèle donne le nombre de notes de chaque mesure, plafonné par ce qu'elle joue. Chaque temps est lu comme droit, en triolets, en 24es ou en 32es. Un autre modèle classe les positions, et une mesure qui joue comme une précédente reprend son rythme. |
+| Niveau | `rating.py` | Boucle fermée : on place, on note, on ajuste la densité. La marge augmente pour toutes les mesures, mais les creux restent des creux : un niveau que la musique ne porte pas sort plus bas, et la carte le signale. |
 | Flèches | `stepper.py` | Recherche par faisceau qui suit les deux pieds : alternance, enchaînements appris par niveau, budgets de techniques, notes répétées et contour mélodique, passages répétés rejoués ou mis en miroir. |
-| Analyse moteur | `parity.py`, `metrics.py` | Portages de `StepParityGenerator` et `TechCounts` du moteur, et du parseur du thème Simply Love. |
+| Bibliothèque | `library.py` | Parcourt le dossier `Songs` : un dossier avec un `.ssc` (de préférence) ou un `.sm` est une chanson, le dossier au-dessus est son pack. Lit l'en-tête seulement, en tâche de fond. |
+| Analyse moteur | `parity.py`, `metrics.py` | Portages de `StepParityGenerator` et `TechCounts` du moteur, et du parseur du thème Simply Love. L'affichage corrige deux erreurs du moteur ; la notation et la validation gardent ses chiffres exacts. |
 
 L'analyse du format, des notions et du corpus est détaillée dans [docs/ANALYSE.md](docs/ANALYSE.md).
 
 ## Résultats mesurés
 
-Sur les 500 chansons d'ITL Online 2026 et Unlocks pour la synchro, et sur 40 chansons exclues de l'entraînement pour la génération (52 charts, même niveau que la chart humaine) :
+### La chart suit-elle la musique ?
+
+Sur 40 chansons exclues de l'entraînement (52 charts), avec le timing humain, face à la version précédente du générateur. Les trois premières colonnes demandent le même niveau que la chart humaine. Les deux dernières prennent les 14 charts humaines de niveau 12 ou plus et demandent deux niveaux de plus : c'est là que l'ancienne version noyait tout sous les 16es.
+
+| Mesure | Avant | Maintenant | Humain | Avant, 12+ demandé +2 | Maintenant, 12+ demandé +2 |
+|---|---:|---:|---:|---:|---:|
+| Notes par mesure corrélées aux attaques de la mesure | 0,43 | **0,64** | 0,39 | 0,35 | **0,81** |
+| Densité des creux face au reste | 0,63 | **0,45** | 0,61 | 0,73 | **0,35** |
+| Mesures dans un mur (4 mesures ou plus à 15 notes ou plus) | 6,4 % | **3,4 %** | 3,8 % | 62 % | **30 %** |
+| Longueur moyenne d'un stream, en mesures | 1,38 | **0,35** | 0,87 | 7,6 | **2,4** |
+| Relief : variation de la densité entre mesures (CV) | 0,27 | **0,29** | 0,31 | 0,16 | **0,30** |
+| Notes sur une attaque de percussion, basse ou mélodie | 85 % | **90 %** | 85 % | 77 % | **86 %** |
+| Notes où rien ne joue | 11 % | **6 %** | 11 % | 19 % | **11 %** |
+| Notes sur des 24es, 32es ou plus fines | 0,01 % | **0,35 %** | 1,68 % | 0,12 % | **3,2 %** |
+| Écart au niveau demandé | 0,21 | 0,22 | | 0,66 | 0,68 |
+
+La version précédente tourne avec ses modèles livrés, qui connaissaient ces chansons : la comparaison l'avantage. Les réglages de contraste et de mémoire rythmique ont été ajustés sur ces mêmes 40 chansons, donc ces gains sont un peu optimistes.
+
+### Le reste
 
 | Mesure | Résultat |
 |---|---|
@@ -67,23 +101,28 @@ Sur les 500 chansons d'ITL Online 2026 et Unlocks pour la synchro, et sur 40 cha
 | BPM exact (401 chansons à BPM constant) | 88,5 %, 10,7 % d'erreurs ×2 ou ÷2 |
 | Erreur de phase quand le BPM est juste | médiane +1,3 ms, 94 % sous 10 ms |
 | Temps fort correct | 70 % |
-| Placement par rapport à l'humain (F1, timing humain) | 0,79 (0,72 avec le timing détecté) |
-| Écart au niveau demandé, selon le modèle de notation | 0,19 niveau en moyenne, toutes les charts à ±1 |
+| Placement par rapport à l'humain (F1, timing humain) | 0,77 (0,70 avec le timing détecté), contre 0,79 et 0,72 avant |
+| Écart au niveau demandé, selon le modèle de notation | 0,22 niveau en moyenne (0,26 avec le timing détecté) |
 | Modèle de notation, validation croisée sur des notes humaines | erreur de 0,43 niveau, 92 % à ±1 |
 | Portage du moteur, sur 400 charts du cache du jeu | 88 % identiques sur tous les compteurs, écart moyen ≤ 0,12 |
 
-Le modèle de notation est aussi celui qui guide la génération : ces « 0,19 niveau » montrent que la boucle fermée converge, pas qu'un joueur noterait la chart ainsi.
+Le modèle de notation est aussi celui qui guide la génération : ces « 0,22 niveau » montrent que la boucle fermée converge, pas qu'un joueur noterait la chart ainsi.
 
-Temps typique : environ 3 s d'analyse, puis 0,5 à 4 s par chart.
+Coller à un humain précis n'est pas un objectif en soi : deux charts humaines d'une même chanson ne corrèlent qu'à 0,49 sur le nombre de notes par mesure (375 paires), et le générateur est à 0,49. Le léger recul du F1 vient de là : le générateur suit les attaques de plus près que les humains.
+
+Temps typique : environ 15 s d'analyse pour un morceau de 2 min 30, puis 0,5 à 2,5 s par chart.
 
 ## Limites connues
 
-- **Pas encore jugé à l'oreille ni aux pieds.** Les mesures comparent la génération aux charts humaines, mais je n'ai ni joué ces charts ni chargé les `.ssc` dans ITGMania. Le format reprend les mêmes balises que le fichier d'exemple.
+- **Pas encore jugé à l'oreille ni aux pieds.** Les mesures comparent la génération aux charts humaines et aux voix détectées, mais je n'ai ni écouté ces morceaux, ni joué ces charts, ni chargé les `.ssc` dans ITGMania. Le format reprend les mêmes balises que le fichier d'exemple.
+- **La séparation des voix reste une estimation.** Elle se fait sans modèle de séparation de sources : dans un mix dense, une voix peut déborder sur une autre, et le suivi de mélodie ne suit qu'une ligne, parfois la mauvaise. Les colonnes de voix de l'éditeur montrent ce que l'outil a entendu.
+- **Le rythme est plus varié que chez les humains** : 4,8 bits contre 4,2 pour le motif d'une mesure. Un humain reprend davantage les mêmes motifs, et cela peut se sentir.
+- **Trop de crossovers** : 1,5 pour 100 pas contre 0,7 chez l'humain, à niveau égal.
 - **Une chanson sur dix a un BPM doublé ou divisé par deux**, souvent les morceaux entre 86 et 122 BPM. La chart reste dans le bon tempo réel et les boutons `÷2` et `×2` corrigent l'affichage.
 - **Le temps fort se trompe dans 30 % des cas.** Les notes restent justes, mais les barres de mesure sont décalées.
 - **Les changements de tempo sont peu détectés** : 13 chansons sur 99 à timing variable, ce qui inclut les stops et les petites variations. Les notes y restent à 92,7 % sur la grille. Les stops ne sont pas générés.
-- **Le niveau a un plafond selon le BPM.** Sur un morceau à 140 BPM, la note plafonne vers 13 même si l'on demande 17 ; la carte de résultat le signale en orange.
-- **Les bursts en 24es et 32es sont rares** : ils ne se déclenchent que si l'audio les joue clairement.
+- **Le niveau a un plafond selon la musique et le BPM.** Un niveau que la musique ne porte pas sort plus bas plutôt que noyé sous les 16es : sur *Exquisite* (140 BPM), la note plafonne vers 12, même si l'on demande 16. La carte de résultat signale un écart de plus d'un niveau en orange, et monter Stream au-dessus de 50 % force la densité, au prix du relief.
+- **Les 24es et 32es restent sous-représentés** : 0,35 % des notes contre 1,68 % chez l'humain, à niveau égal. Une suite clairement jouée est bien écrite, mais les passages moins nets retombent sur une valeur plus simple. Les 16es swinguées, placées entre deux positions de la grille, sont jouées sur la position la plus proche.
 - **Seul `dance-single` est généré et analysé.** Les autres modes d'un fichier ouvert sont conservés à l'enregistrement, mais ni affichés ni notés.
 - **Sur une chart existante, l'aperçu ignore les effets visuels** (`#SPEEDS`, `#SCROLLS`, `#ATTACKS`) : le défilement reste régulier. Warps, stops et delays sont bien pris en compte.
 
@@ -94,7 +133,7 @@ Les modèles dans `autostepper/models/` dépendent de la version de scikit-learn
 ```
 python tools/build_style.py        # patterns et statistiques par niveau
 python tools/build_dataset.py      # descripteurs audio, cache dans data/cache
-python tools/train_models.py       # placement, sauts, holds, notation, niveau auto
+python tools/train_models.py       # densité, placement, sauts, holds, notation, niveau auto
 ```
 
 Évaluer :
@@ -102,7 +141,7 @@ python tools/train_models.py       # placement, sauts, holds, notation, niveau a
 ```
 python tools/validate_parity.py    # portage du moteur contre le cache du jeu
 python tools/eval_tempo.py         # BPM et offset
-python tools/train_models.py --holdout && python tools/eval_generator.py
+python tools/train_models.py --holdout && python tools/eval_generator.py && python tools/eval_musicality.py
 python -m pytest tests             # tests automatiques
 python tools/ui_check.py --out <dossier>   # parcours complet dans Edge, avec captures
 ```

@@ -51,7 +51,7 @@ def analyze_file(path: Path) -> list[dict]:
         stats = metrics.chart_stats(chart, timing)
         if stats.steps < 16:
             continue
-        counts, rows, _ = parity.analyze(chart, timing)
+        counts, rows, _ = parity.analyze(chart, timing, engine=True)
         quant = Counter()
         for row, line in chart.rows.items():
             if any(ch in "124" for ch in line):

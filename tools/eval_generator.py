@@ -112,7 +112,7 @@ def evaluate(args: tuple[str, bool]) -> list[dict]:
                 "song": path.parent.name,
                 "meter": human.meter,
                 "rated": report.rated,
-                "rated_human": rating.predict_meter(human, timing, human_tech),
+                "rated_human": rating.predict_meter(human, timing),
                 "f1": 2 * precision * recall / max(precision + recall, 1e-9),
                 "precision": precision,
                 "recall": recall,

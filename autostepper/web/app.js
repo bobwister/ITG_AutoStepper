@@ -55,7 +55,7 @@ const state = {
 function loadSettings() {
   const defaults = {};
   for (const s of SLOTS) {
-    defaults[s.slot] = { on: s.on, level: s.level, autoLevel: true, stream: 50, speed: 50, tech: 50, autoStream: true, autoSpeed: true, autoTech: true };
+    defaults[s.slot] = { on: s.on, level: s.level, autoLevel: true, stream: 50, speed: 50, tech: 50, focus: 50, autoStream: true, autoSpeed: true, autoTech: true, autoFocus: true };
   }
   try {
     const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
@@ -98,7 +98,7 @@ function buildDifficultyRows() {
           <button class="step plus" aria-label="Monter le niveau">+</button>
           <button class="pill auto-level" title="Le niveau est déduit de la densité de la musique">AUTO</button>
         </div>
-        ${["stream", "speed", "tech"].map((key) => `
+        ${["stream", "speed", "tech", "focus"].map((key) => `
           <div class="slider" data-key="${key}">
             <div class="slider-top"><span class="value"></span><button class="pill auto">AUTO</button></div>
             <input type="range" min="0" max="100" step="5" aria-label="${key} ${info.name}">
@@ -161,9 +161,16 @@ function renderDifficultyRows() {
 
 function sliderHint(key, estimate) {
   if (key === "stream") {
-    return estimate.stream_percent > 0 ? `≈ ${estimate.stream_percent} % en stream de ${estimate.stream_note}` : "Rythmique, sans stream";
+    const calm = estimate.calm_percent ? `, ${estimate.calm_percent} % de creux` : "";
+    return estimate.stream_percent > 0 ? `≈ ${estimate.stream_percent} % en stream${calm}` : `Rythmique, sans stream${calm}`;
   }
-  if (key === "speed") return `≈ ${estimate.target_nps} NPS, pic ${estimate.max_nps}${estimate.bursts ? " + bursts" : ""}`;
+  if (key === "speed") return `≈ ${estimate.target_nps} NPS, pic ${estimate.max_nps}${estimate.bursts ? ", 24èmes si jouées" : ""}`;
+  if (key === "focus") {
+    if (estimate.focus === null || estimate.focus === undefined) return "Selon le passage";
+    if (estimate.focus <= 0.3) return "Suit les percussions";
+    if (estimate.focus >= 0.7) return "Suit la mélodie";
+    return "Percussions et mélodie";
+  }
   return estimate.tech_per_100 > 0 ? `≈ ${estimate.tech_per_100} techniques / 100 pas` : "Aucune technique";
 }
 
@@ -185,6 +192,7 @@ function difficultyOf(slot) {
     stream: s.autoStream ? null : s.stream / 100,
     speed: s.autoSpeed ? null : s.speed / 100,
     tech: s.autoTech ? null : s.tech / 100,
+    focus: s.autoFocus ? null : s.focus / 100,
   };
 }
 
@@ -295,6 +303,8 @@ async function refreshState(force = false) {
     state.itgSongs = result.itgmania_songs;
     if (document.activeElement !== $("output-dir")) $("output-dir").value = result.config.output_dir || "";
     $("btn-itg").hidden = !result.itgmania_songs;
+    $("lib-itg").hidden = !result.itgmania_songs;
+    syncLibrary(result.library);
     if (!state.selectedId && state.songs.length) { state.selectedId = state.songs[0].id; refreshEstimates(); }
     renderQueue();
     updateGenerateButton();
@@ -305,7 +315,7 @@ async function refreshState(force = false) {
       await refreshDetail();
     }
   } catch (error) { console.warn(error); }
-  const busy = state.songs.some((s) => ["analyzing", "generating", "pending"].includes(s.status));
+  const busy = state.songs.some((s) => ["analyzing", "generating", "pending"].includes(s.status)) || lib.info.status === "scanning";
   pollTimer = setTimeout(refreshState, busy ? 350 : 1800);
 }
 
@@ -321,7 +331,6 @@ async function refreshDetail() {
   } catch { state.detail = null; }
   renderSongCard();
   renderResults();
-  updateEditorAvailability();
   if (state.editSongId === state.selectedId) syncEditorWithDetail();
 }
 
@@ -359,7 +368,8 @@ function renderSongCard() {
     }
     const kinds = [...new Set(analysis.sections.map((s) => s.kind))];
     $("song-legend").innerHTML = kinds.map((k) => `<span><i style="background:${SECTION_COLORS[k]}"></i>${SECTION_NAMES[k] || k}</span>`).join("")
-      + (analysis.silences.length ? `<span><i style="background:#000;outline:1px solid #51667f"></i>Silence</span>` : "");
+      + (analysis.silences.length ? `<span><i style="background:#000;outline:1px solid #51667f"></i>Silence</span>` : "")
+      + (analysis.voices ? VOICE_LANES.map(([, name, color]) => `<span class="voice"><i style="background:${color}"></i>${name}</span>`).join("") : "");
   } else {
     $("song-facts").innerHTML = "";
     $("song-legend").innerHTML = `<span>${detail.label}…</span>`;
@@ -398,20 +408,105 @@ function drawWaveform(ctx, waveform, x0, y0, width, height, color) {
   }
 }
 
+const VOICE_LANES = [["melody", "Mélodie", "#62ecff"], ["bass", "Basse", "#58e08f"], ["snare", "Caisse claire", "#ffb65c"], ["kick", "Kick", "#ff6b81"], ["hat", "Charley", "#9d8cff"]];
+const LANE_HEIGHT = 11;
+
+const MEASURE_LABELS = 12;
+const NICE_STEPS = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 80, 100, 128, 160, 200, 250, 256, 320, 400, 500];
+
+/** About MEASURE_LABELS measure numbers whatever the length: the step adapts to the song. */
+function drawMeasureNumbers(ctx, timing, duration, width, y) {
+  const total = Math.ceil(timing.secToBeat(duration) / 4);
+  if (!(total > 1)) return;
+  const wanted = total / MEASURE_LABELS;
+  const step = NICE_STEPS.find((s) => s >= wanted) || Math.ceil(wanted);
+  ctx.save();
+  ctx.font = "10px system-ui, sans-serif";
+  ctx.textBaseline = "top";
+  for (let measure = step; measure < total; measure += step) {
+    const x = timing.beatToSec(measure * 4) / duration * width;
+    if (x < 14 || x > width - 14) continue;
+    const label = String(measure + 1);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.fillRect(Math.round(x), y, 1, 12);
+    ctx.fillStyle = "rgba(220, 232, 245, 0.85)";
+    ctx.textAlign = "center";
+    ctx.shadowColor = "rgba(3, 7, 16, 0.9)";
+    ctx.shadowBlur = 3;
+    ctx.fillText(label, x, y + 1);
+  }
+  ctx.restore();
+}
+
 function drawSongWave(analysis, duration) {
-  const { ctx, width, height } = fitCanvas($("song-wave"), 86);
+  const voices = analysis.voices;
+  const laneSpace = voices ? VOICE_LANES.length * LANE_HEIGHT + 2 : 0;
+  const canvas = $("song-wave");
+  canvas.style.height = `${86 + laneSpace}px`;
+  const { ctx, width, height } = fitCanvas(canvas, 86 + laneSpace);
+  const waveHeight = height - laneSpace;
   const timing = new Timing(analysis.timing);
   for (const section of analysis.sections) {
     const a = timing.beatToSec(section.start_measure * 4) / duration * width;
     const b = timing.beatToSec(section.end_measure * 4) / duration * width;
     ctx.fillStyle = `${SECTION_COLORS[section.kind] || "#3f5f86"}40`;
-    ctx.fillRect(a, 0, b - a, height);
+    ctx.fillRect(a, 0, b - a, waveHeight);
     ctx.fillStyle = SECTION_COLORS[section.kind] || "#3f5f86";
     ctx.fillRect(a, 0, Math.max(1, b - a - 1), 4);
   }
-  drawWaveform(ctx, analysis.waveform, 0, 5, width, height - 5, "rgba(98, 236, 255, 0.75)");
+  drawWaveform(ctx, analysis.waveform, 0, 5, width, waveHeight - 5, "rgba(98, 236, 255, 0.75)");
+  if (voices) {
+    VOICE_LANES.forEach(([key, , color], lane) => {
+      const y = waveHeight + 2 + lane * LANE_HEIGHT;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+      ctx.fillRect(0, y, width, LANE_HEIGHT - 2);
+      ctx.fillStyle = color;
+      voices.lanes[key].forEach((power, measure) => {
+        if (power < 0.05) return;
+        const a = timing.beatToSec(measure * 4) / duration * width;
+        const b = timing.beatToSec((measure + 1) * 4) / duration * width;
+        ctx.globalAlpha = 0.15 + 0.85 * power;
+        ctx.fillRect(a, y, Math.max(1, b - a - 0.5), LANE_HEIGHT - 2);
+      });
+      ctx.globalAlpha = 1;
+    });
+    // The calm measures, across all voices.
+    ctx.fillStyle = "rgba(4, 8, 18, 0.5)";
+    voices.calm.forEach((calm, measure) => {
+      if (!calm) return;
+      const a = timing.beatToSec(measure * 4) / duration * width;
+      const b = timing.beatToSec((measure + 1) * 4) / duration * width;
+      ctx.fillRect(a, waveHeight + 2, b - a, laneSpace - 2);
+    });
+  }
   ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
   for (const [start, end] of analysis.silences) ctx.fillRect(start / duration * width, 0, (end - start) / duration * width, height);
+  drawMeasureNumbers(ctx, timing, duration, width, 6);
+}
+
+/** Note density as a line over the waveform, which stays readable under it. */
+function drawDensityCurve(ctx, nps, timing, duration, width, height, color) {
+  const peak = Math.max(...nps, 0.1);
+  const points = nps.map((value, measure) => [
+    timing.beatToSec((measure + 0.5) * 4) / duration * width,
+    height - 2 - (value / peak) * (height - 10),
+  ]);
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  // Curving towards each point and on to the next midpoint can't overshoot the real values.
+  for (let i = 1; i < points.length - 1; i++) {
+    const [x, y] = points[i];
+    const [nextX, nextY] = points[i + 1];
+    ctx.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+  }
+  ctx.lineTo(...points[points.length - 1]);
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(3, 7, 16, 0.85)";
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
 }
 
 function drawDensity(canvas, nps, color, cssHeight) {
@@ -445,7 +540,7 @@ function drawDensity(canvas, nps, color, cssHeight) {
 }
 
 // ---------------------------------------------------------------- results
-const TECH_LABELS = [["crossovers", "XO"], ["footswitches", "FS"], ["sideswitches", "SS"], ["jacks", "JK"], ["brackets", "BR"], ["doublesteps", "DS"]];
+const TECH_LABELS = [["crossovers", "XO"], ["footswitches", "FS"], ["sideswitches", "SS"], ["jacks", "JA"], ["brackets", "BR"], ["doublesteps", "DS"], ["kickswitches", "KS"]];
 
 function renderResults() {
   const panel = $("results");
@@ -464,7 +559,7 @@ function renderResults() {
     const stats = report.stats;
     const gap = Math.abs(report.rated - chart.meter) > 1;
     let ratedTitle = "Niveau estimé par le modèle entraîné sur les charts de référence";
-    if (gap) ratedTitle = opened ? "Écart notable entre le niveau annoncé par le fichier et l'estimation du modèle" : "Écart notable : cette chanson ne permet sans doute pas ce niveau à ce BPM";
+    if (gap) ratedTitle = opened ? "Écart notable entre le niveau annoncé par le fichier et l'estimation du modèle" : "Écart notable : la musique de ce passage ne porte pas ce niveau. Monter Stream au-dessus de 50 % le force, au prix du relief.";
     const card = document.createElement("div");
     card.className = "result-card";
     card.style.setProperty("--c", info.color);
@@ -488,6 +583,11 @@ function renderResults() {
       </div>
       <div class="result-tech">${TECH_LABELS.map(([key, label]) => `<div title="${key}"><b>${report.tech[key]}</b>${label}</div>`).join("")}</div>
       <div class="result-breakdown" title="${stats.breakdown}">${stats.breakdown}</div>
+      ${report.voice_share ? `<div class="result-voices" title="Part des pas qui tombent sur une attaque de chaque voix. Un pas peut en suivre plusieurs.">
+        <span style="--v:#ffb65c"><b>${report.voice_share.drums} %</b>percussions</span>
+        <span style="--v:#62ecff"><b>${report.voice_share.melody} %</b>mélodie</span>
+        <span style="--v:#58e08f"><b>${report.voice_share.bass} %</b>basse</span>
+      </div>` : ""}
       <div class="result-actions">
         <button class="btn accent small wide open">Prévisualiser / éditer</button>
         ${opened ? "" : `<button class="btn ghost small again" title="Nouvelle version de cette difficulté, avec une autre graine">Autre version</button>`}
@@ -612,23 +712,18 @@ let saveTimer = null;
 function setView(name) {
   $("view-generate").classList.toggle("hidden", name !== "generate");
   $("view-edit").classList.toggle("hidden", name !== "edit");
-  for (const tab of document.querySelectorAll(".tab")) tab.classList.toggle("active", tab.dataset.view === name);
+  $("menu-title").textContent = name === "edit" ? "Prévisualisation & édition" : "Sélection des chansons";
+  $("btn-return").hidden = name !== "edit";
   field.active = name === "edit";
   if (name !== "edit" && field.playing) field.pause();
   if (name === "edit") { field._resize(); drawTimeline(); }
   if (name === "generate") setTimeout(() => { renderSongCard(); renderResults(); }, 0);
 }
 
-function updateEditorAvailability() {
-  const song = state.songs.find((s) => s.id === state.selectedId);
-  $("tab-edit").disabled = !(song && song.charts.length) && !state.editSongId;
-}
-
 function leaveEditor() {
   state.editSongId = null;
   state.editSlot = null;
   setView("generate");
-  updateEditorAvailability();
 }
 
 async function openEditor(songId, slot) {
@@ -643,6 +738,17 @@ async function openEditor(songId, slot) {
   }
   setView("edit");
   loadChartIntoEditor(slot);
+  renderSourceBar();
+}
+
+function renderSourceBar() {
+  const path = state.detail.source_path;
+  const cut = path.lastIndexOf("\\") + 1;
+  $("source-folder").textContent = path.slice(0, cut);
+  $("source-file").textContent = path ? path.slice(cut) : state.detail.name;
+  $("source-path").title = path;
+  $("source-note").hidden = Boolean(path);
+  $("btn-reveal").hidden = !path;
 }
 
 // A chart of an opened simfile can have a timing of its own.
@@ -675,7 +781,7 @@ function loadChartIntoEditor(slot) {
   state.loadedSignature = JSON.stringify(data.rows.slice(0, 40)) + data.rows.length;
   field.load({
     rows: data.rows, timing: chartTiming(data), report: data.report,
-    color: info.hex, duration: detail.duration,
+    color: info.hex, duration: detail.duration, voices: detail.analysis ? detail.analysis.voices : null,
   });
   $("edit-meter").value = data.meter;
   $("edit-description").value = data.description || "";
@@ -726,7 +832,7 @@ function renderEditorStats(report, data) {
     ["sauts", stats.jumps], ["mains", stats.hands], ["holds", stats.holds],
     ["rolls", stats.rolls], ["mines", stats.mines], ["stream", Math.round(stats.stream_measures)],
   ].map(([label, value]) => `<div><b>${value}</b>${label}</div>`).join("");
-  const colors = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JK: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff" };
+  const colors = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff", KS: "#c08cff" };
   const theme = report.theme_tech || {};
   $("tech-grid").innerHTML = TECH_LABELS.map(([key, label]) => {
     const themed = key in theme ? `<small>(${theme[key]})</small>` : "";
@@ -744,8 +850,11 @@ function scheduleSave() {
   saveTimer = setTimeout(saveEditedChart, 350);
 }
 
+/** Saves pending edits now. The promise says when they are saved, if there were any. */
 function flushSave() {
-  if (saveTimer) { clearTimeout(saveTimer); saveEditedChart(); }
+  if (!saveTimer) return null;
+  clearTimeout(saveTimer);
+  return saveEditedChart();
 }
 
 async function saveEditedChart() {
@@ -802,19 +911,14 @@ function drawTimeline(second) {
     ctx.fillStyle = SECTION_COLORS[section.kind] || "#3f5f86";
     ctx.fillRect(a, 0, Math.max(1, b - a - 1), 4);
   }
-  drawWaveform(ctx, analysis.waveform, 0, 6, width, height - 6, "rgba(98, 236, 255, 0.28)");
+  // Neutral, for the density line to stand out in the colour of any difficulty.
+  drawWaveform(ctx, analysis.waveform, 0, 6, width, height - 6, "rgba(150, 170, 195, 0.4)");
   const nps = state.editNps;
   if (nps && nps.length) {
-    const peak = Math.max(...nps, 0.1);
     const hex = state.editSlot ? slotInfo(state.editSlot).hex : "#00c8de";
-    ctx.fillStyle = `${hex === "#f7f7f7" ? "#c7d4e4" : hex}aa`;
-    nps.forEach((value, i) => {
-      const a = timing.beatToSec(i * 4) / duration * width;
-      const b = timing.beatToSec((i + 1) * 4) / duration * width;
-      const h = (value / peak) * (height - 8);
-      ctx.fillRect(a, height - h, Math.max(1, b - a - 0.5), h);
-    });
+    drawDensityCurve(ctx, nps, timing, duration, width, height, hex === "#f7f7f7" ? "#c7d4e4" : hex);
   }
+  drawMeasureNumbers(ctx, timing, duration, width, 6);
   const now = second === undefined ? field.currentSecond() : second;
   const x = (now / duration) * width;
   ctx.fillStyle = "#ffffff";
@@ -872,6 +976,7 @@ function bindEditor() {
   $("clap").addEventListener("change", (e) => { field.claps = e.target.checked; });
   $("show-feet").addEventListener("change", (e) => { field.showFeet = e.target.checked; field.dirty = true; });
   $("show-tech").addEventListener("change", (e) => { field.showTech = e.target.checked; field.dirty = true; });
+  $("show-voices").addEventListener("change", (e) => { field.showVoices = e.target.checked; field.dirty = true; });
   $("snap").addEventListener("change", (e) => {
     field.setSnap(Number(e.target.value));
     e.target.blur(); // keep Left/Right free for cycling the grid
@@ -931,30 +1036,276 @@ function updateRangeLabel(id, text) {
   $(`${id}-value`).textContent = text;
 }
 
+// ---------------------------------------------------------------- library
+// The reference Songs folder, listed in a sidebar. Filtering and sorting happen here:
+// the whole list is a few hundred kilobytes, and typing in the search box stays instant.
+const LIB_KEY = "autostepper.library.v1";
+const LIB_ROW = 46; // packs and songs share one height, which keeps the scrolling window simple
+const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const samePath = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+const lib = {
+  songs: [], version: -1, info: { status: "idle", root: "", count: 0, scanned: 0, error: "", version: 0 },
+  query: "", sort: "pack", pack: "", expanded: new Set(), rows: [], shown: 0,
+  visible: true, workKey: "", fetching: false,
+};
+
+(function loadLibraryPrefs() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(LIB_KEY) || "{}");
+    if (typeof stored.visible === "boolean") lib.visible = stored.visible;
+    if (["pack", "title", "artist", "high", "low", "recent"].includes(stored.sort)) lib.sort = stored.sort;
+  } catch { /* storage may be unavailable: defaults are fine */ }
+})();
+
+function saveLibraryPrefs() {
+  try { localStorage.setItem(LIB_KEY, JSON.stringify({ visible: lib.visible, sort: lib.sort })); } catch { /* per-viewer convenience only */ }
+}
+
+const workPaths = () => state.songs.filter((s) => s.source_path).map((s) => s.source_path);
+const openEntryOf = (song) => state.songs.find((s) => s.source_path && samePath(s.source_path, song.simfile));
+
+async function fetchLibrary() {
+  if (lib.fetching) return;
+  lib.fetching = true;
+  try {
+    const result = await api("/api/library");
+    lib.songs = result.songs.map((song) => {
+      const meters = song.charts.map((c) => c.meter);
+      return {
+        ...song,
+        key: fold(`${song.title} ${song.subtitle} ${song.artist} ${song.alt} ${song.pack} ${song.folder}`),
+        high: meters.length ? Math.max(...meters) : -1,
+        low: meters.length ? Math.min(...meters) : 999,
+      };
+    });
+    lib.version = result.version;
+    const packs = new Set(lib.songs.map((song) => song.pack));
+    if (packs.size === 1) lib.expanded = new Set(packs); // nothing to browse among: show the songs
+    if (lib.pack && !packs.has(lib.pack)) lib.pack = "";
+    fillPackFilter(packs);
+    buildLibraryRows();
+  } catch (error) { console.warn(error); }
+  lib.fetching = false;
+}
+
+function fillPackFilter(packs) {
+  const select = $("lib-pack");
+  const counts = new Map();
+  for (const song of lib.songs) counts.set(song.pack, (counts.get(song.pack) || 0) + 1);
+  select.innerHTML = "";
+  select.append(new Option(`Tous les packs (${packs.size})`, ""));
+  for (const pack of [...packs].sort(collator.compare)) select.append(new Option(`${pack} (${counts.get(pack)})`, pack));
+  select.value = lib.pack;
+}
+
+const bySort = {
+  title: (a, b) => collator.compare(a.title, b.title),
+  artist: (a, b) => collator.compare(a.artist || "￿", b.artist || "￿") || collator.compare(a.title, b.title),
+  high: (a, b) => b.high - a.high || collator.compare(a.title, b.title),
+  low: (a, b) => a.low - b.low || collator.compare(a.title, b.title),
+  recent: (a, b) => b.modified - a.modified,
+  pack: (a, b) => collator.compare(a.pack, b.pack) || collator.compare(a.title, b.title),
+};
+
+function buildLibraryRows() {
+  const tokens = fold(lib.query).split(/\s+/).filter(Boolean);
+  const found = lib.songs
+    .filter((song) => (!lib.pack || song.pack === lib.pack) && tokens.every((token) => song.key.includes(token)))
+    .sort(bySort[lib.sort] || bySort.pack);
+  lib.shown = found.length;
+  lib.rows = [];
+  if (lib.sort === "pack") {
+    // Packs fold away to give an overview, except while looking for something.
+    const open = tokens.length > 0 || Boolean(lib.pack);
+    const groups = new Map();
+    for (const song of found) groups.set(song.pack, [...(groups.get(song.pack) || []), song]);
+    for (const [pack, songs] of groups) {
+      const expanded = open || lib.expanded.has(pack);
+      lib.rows.push({ kind: "pack", pack, count: songs.length, expanded, locked: open });
+      if (expanded) for (const song of songs) lib.rows.push({ kind: "song", song, showPack: false });
+    }
+  } else {
+    for (const song of found) lib.rows.push({ kind: "song", song, showPack: true });
+  }
+  const scroll = $("lib-scroll");
+  $("lib-spacer").style.height = `${lib.rows.length * LIB_ROW}px`;
+  scroll.scrollTop = Math.min(scroll.scrollTop, Math.max(0, lib.rows.length * LIB_ROW - scroll.clientHeight));
+  renderLibraryWindow();
+  renderLibraryStatus();
+}
+
+function libraryRow(row) {
+  const item = document.createElement("li");
+  if (row.kind === "pack") {
+    item.className = "lib-pack";
+    item.innerHTML = `<span class="caret"></span><span class="name"></span><span class="n"></span>`;
+    item.querySelector(".caret").textContent = row.locked ? "" : row.expanded ? "▾" : "▸";
+    item.querySelector(".name").textContent = row.pack;
+    item.querySelector(".name").title = row.pack;
+    item.querySelector(".n").textContent = row.count;
+    if (!row.locked) {
+      item.addEventListener("click", () => {
+        if (lib.expanded.has(row.pack)) lib.expanded.delete(row.pack); else lib.expanded.add(row.pack);
+        buildLibraryRows();
+      });
+    }
+    return item;
+  }
+  const song = row.song;
+  const entry = openEntryOf(song);
+  const playable = song.charts.length > 0;
+  item.className = `lib-row${entry ? " open" : ""}${playable ? "" : " unplayable"}`;
+  item.innerHTML = `<div class="t"><span class="title"></span><small></small></div><div class="s"><span class="artist"></span><span class="pack"></span><span class="chips"></span></div><button class="go"></button>`;
+  item.querySelector(".title").textContent = song.title;
+  item.querySelector("small").textContent = song.subtitle;
+  item.querySelector(".artist").textContent = song.artist;
+  item.querySelector(".pack").textContent = row.showPack ? song.pack : "";
+  item.querySelector(".chips").innerHTML = song.charts
+    .map((c) => `<span class="chip" style="--c:${slotInfo(c.difficulty).color}">${c.meter}</span>`).join("");
+  item.title = `${song.simfile}${playable ? "" : "\nAucune chart dance-single"}`;
+  const go = item.querySelector(".go");
+  go.textContent = entry ? "Ouverte" : "Ouvrir";
+  go.title = entry ? "Déjà dans la zone de travail : la sélectionner" : "Ouvrir dans la zone de travail";
+  go.addEventListener("click", (e) => { e.stopPropagation(); openFromLibrary(song); });
+  item.addEventListener("dblclick", () => openFromLibrary(song));
+  return item;
+}
+
+function renderLibraryWindow() {
+  const scroll = $("lib-scroll");
+  const first = Math.max(0, Math.floor(scroll.scrollTop / LIB_ROW) - 4);
+  const last = Math.min(lib.rows.length, Math.ceil((scroll.scrollTop + scroll.clientHeight) / LIB_ROW) + 4);
+  const list = $("lib-window");
+  list.style.top = `${first * LIB_ROW}px`;
+  list.replaceChildren(...lib.rows.slice(first, last).map(libraryRow));
+  lib.workKey = workPaths().join("|");
+}
+
+function renderLibraryStatus() {
+  const { status, error, scanned, count, root } = lib.info;
+  $("lib-empty").hidden = Boolean(root);
+  $("lib-body").hidden = !root;
+  for (const id of ["lib-rescan", "lib-change"]) $(id).hidden = !root;
+  $("lib-root").textContent = root;
+  $("lib-root").title = root;
+  const note = $("lib-status");
+  note.classList.toggle("bad", status === "error");
+  $("lib-count").textContent = status === "ready" ? `${count} chanson${count > 1 ? "s" : ""}` : "";
+  const message = $("lib-none");
+  message.hidden = true;
+  if (status === "scanning") note.textContent = `Lecture du dossier… ${scanned} chanson${scanned > 1 ? "s" : ""}`;
+  else if (status === "error") note.textContent = error;
+  else if (status === "ready") {
+    const packs = new Set(lib.songs.map((song) => song.pack)).size;
+    note.textContent = lib.shown === count ? `${count} chansons dans ${packs} pack${packs > 1 ? "s" : ""}` : `${lib.shown} sur ${count} chansons`;
+    message.hidden = lib.rows.length > 0;
+    message.textContent = count
+      ? "Aucune chanson ne correspond à cette recherche."
+      : "Aucune chanson trouvée. Le dossier doit contenir des packs, qui contiennent des dossiers de chanson avec un .ssc ou un .sm.";
+  } else note.textContent = "";
+}
+
+/** Called after each state refresh: follows the scan, and what the work zone holds. */
+function syncLibrary(info) {
+  const before = lib.info;
+  lib.info = info;
+  if (info.status === "ready" && info.version !== lib.version) fetchLibrary();
+  else if (info.status === "idle" && lib.songs.length) {
+    lib.songs = [];
+    lib.version = -1;
+    fillPackFilter(new Set());
+    buildLibraryRows();
+  } else if (workPaths().join("|") !== lib.workKey) renderLibraryWindow();
+  if (info.status !== before.status || info.root !== before.root || info.scanned !== before.scanned) renderLibraryStatus();
+}
+
+async function openFromLibrary(song) {
+  try {
+    const result = await postJson("/api/library/open", { id: song.id });
+    if (result.existing) toast(`${song.title} est déjà dans la zone de travail`);
+    showOpened(result);
+    await refreshState(true);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+async function chooseLibraryRoot(route, body) {
+  try {
+    await (body ? postJson(route, body) : api(route, { method: "POST" }));
+    await refreshState(true);
+  } catch (error) { toast(error.message, "error"); }
+}
+
+function setLibraryVisible(visible) {
+  lib.visible = visible;
+  $("view-generate").classList.toggle("lib-collapsed", !visible);
+  $("btn-library").setAttribute("aria-pressed", String(visible));
+  saveLibraryPrefs();
+  if (visible) renderLibraryWindow();
+}
+
+function bindLibrary() {
+  $("btn-library").addEventListener("click", () => setLibraryVisible(!lib.visible));
+  setLibraryVisible(lib.visible);
+  $("lib-sort").value = lib.sort;
+  let browsing = false;
+  const browse = async () => {
+    if (browsing) return; // one dialog at a time
+    browsing = true;
+    await chooseLibraryRoot("/api/library/browse");
+    browsing = false;
+  };
+  $("lib-choose").addEventListener("click", browse);
+  $("lib-change").addEventListener("click", browse);
+  $("lib-rescan").addEventListener("click", () => chooseLibraryRoot("/api/library/rescan"));
+  $("lib-itg").addEventListener("click", () => chooseLibraryRoot("/api/library/root", { path: state.itgSongs }));
+  $("lib-path").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.value.trim()) chooseLibraryRoot("/api/library/root", { path: e.target.value.trim() });
+  });
+  let typing = null;
+  $("lib-search").addEventListener("input", (e) => {
+    clearTimeout(typing);
+    typing = setTimeout(() => { lib.query = e.target.value; $("lib-scroll").scrollTop = 0; buildLibraryRows(); }, 90);
+  });
+  $("lib-sort").addEventListener("change", (e) => { lib.sort = e.target.value; saveLibraryPrefs(); $("lib-scroll").scrollTop = 0; buildLibraryRows(); });
+  $("lib-pack").addEventListener("change", (e) => { lib.pack = e.target.value; $("lib-scroll").scrollTop = 0; buildLibraryRows(); });
+  let frame = 0;
+  $("lib-scroll").addEventListener("scroll", () => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderLibraryWindow(); });
+  });
+  new ResizeObserver(() => { if (lib.visible) renderLibraryWindow(); }).observe($("lib-scroll"));
+}
+
 // ---------------------------------------------------------------- top-level actions
 function bindActions() {
-  for (const tab of document.querySelectorAll(".tab")) {
-    tab.addEventListener("click", async () => {
-      if (tab.disabled) return;
-      if (tab.dataset.view === "edit" && !state.editSongId) {
-        const song = state.songs.find((s) => s.id === state.selectedId);
-        if (song && song.charts.length) {
-          await openEditor(song.id, sortCharts(song.charts)[sortCharts(song.charts).length - 1].slot);
-          return;
-        }
-      }
-      setView(tab.dataset.view);
-    });
-  }
-  $("btn-open-chart").addEventListener("click", async () => {
-    const button = $("btn-open-chart");
-    button.disabled = true;
+  $("btn-return").addEventListener("click", () => {
+    const saving = flushSave();
+    setView("generate");
+    // The song's cards show what the last edit changed.
+    if (saving) saving.then(renderResults);
+  });
+  $("btn-reveal").addEventListener("click", async () => {
     try {
-      showOpened(await api("/api/charts/browse", { method: "POST" }));
+      const result = await api(`/api/songs/${state.editSongId}/reveal`, { method: "POST" });
+      if (!result.exists) toast(`Ce fichier n'est plus à cet endroit. Ouverture de ${result.opened}`, "error");
+    } catch (error) { toast(error.message, "error"); }
+  });
+  let browsing = false;
+  const browse = async (route) => {
+    if (browsing) return; // one file dialog at a time
+    browsing = true;
+    $("btn-open-chart").disabled = true;
+    try {
+      showOpened(await api(route, { method: "POST" }));
       await refreshState(true);
     } catch (error) { toast(error.message, "error"); }
-    button.disabled = false;
-  });
+    $("btn-open-chart").disabled = false;
+    browsing = false;
+  };
+  $("btn-open-chart").addEventListener("click", () => browse("/api/charts/browse"));
+  // This dialog gives the files' real location, which the browser's own won't.
+  $("dropzone").addEventListener("click", (e) => { e.preventDefault(); browse("/api/songs/browse"); });
   $("btn-generate").addEventListener("click", async () => {
     const ready = readySongs().map((s) => s.id);
     try {
@@ -982,8 +1333,10 @@ function bindActions() {
     toast(`Les chansons iront dans le pack « AutoStepper » d'ITGMania`);
   });
   $("btn-open-folder").addEventListener("click", async () => {
-    try { await postJson("/api/open_folder", { output_dir: $("output-dir").value.trim() }); }
-    catch (error) { toast(`${error.message} (rien n'a encore été enregistré ici)`, "error"); }
+    try {
+      const result = await postJson("/api/open_folder", { output_dir: $("output-dir").value.trim() });
+      if (!result.exists) toast(`Ce dossier n'existe pas encore : il sera créé au premier enregistrement. Ouverture de ${result.opened}`);
+    } catch (error) { toast(error.message, "error"); }
   });
   $("output-dir").addEventListener("change", (e) => postJson("/api/config", { output_dir: e.target.value.trim() }));
   const metadata = async () => {
@@ -1000,6 +1353,7 @@ renderDifficultyRows();
 bindDropzone();
 bindEditor();
 bindActions();
+bindLibrary();
 refreshEstimates();
 refreshState(true);
-window.__autostepper = { state, get field() { return field; }, openEditor, setView };
+window.__autostepper = { state, lib, get field() { return field; }, openEditor, setView };

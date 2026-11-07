@@ -68,7 +68,8 @@ def rating_features(chart: Chart, timing: Timing, tech: Optional[dict] = None) -
         peak_load = max(peak_load, load)
 
     if tech is None:
-        tech, _, _ = parity.analyze(chart, timing)
+        # The model is trained on the engine's numbers, not on the corrected reading.
+        tech, _, _ = parity.analyze(chart, timing, engine=True)
 
     bpm = timing.display_bpm()[1]
     measures = max(int(np.sum(per_measure > 0)), 1)

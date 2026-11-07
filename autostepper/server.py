@@ -6,6 +6,7 @@ and the interface polls ``/api/state`` for progress. Nothing is sent anywhere.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import json
 import os
 import queue
@@ -21,6 +22,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -28,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 
-from . import generate, metrics, parity, rating, simfile
+from . import desktop, generate, library as songs_library, metrics, parity, rating, simfile
 from .simfile import Chart, ROWS_PER_MEASURE, Timing
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -38,17 +40,32 @@ ACCEPTED_AUDIO = simfile.AUDIO_SUFFIXES
 ITGMANIA_SONGS = Path(r"C:\Jeux\ITGmania\Songs")
 
 # Runs in its own process: Tk only behaves on the main thread of a program.
-_CHART_PICKER = """
+_FILE_PICKER = """
+import json
 import sys
 import tkinter
 from tkinter import filedialog
 
+title, patterns, start = json.loads(sys.argv[1])
 root = tkinter.Tk()
 root.withdraw()
 root.attributes("-topmost", True)
-print(filedialog.askopenfilename(
-    parent=root, title="Ouvrir une chart à analyser", initialdir=sys.argv[1] or None,
-    filetypes=[("Simfiles", "*.ssc *.sm"), ("Tous les fichiers", "*.*")]) or "")
+print(json.dumps(filedialog.askopenfilenames(
+    parent=root, title=title, initialdir=start or None,
+    filetypes=[(patterns[0], patterns[1]), ("Tous les fichiers", "*.*")])))
+"""
+
+_FOLDER_PICKER = """
+import json
+import sys
+import tkinter
+from tkinter import filedialog
+
+title, start = json.loads(sys.argv[1])
+root = tkinter.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+print(json.dumps(filedialog.askdirectory(parent=root, title=title, initialdir=start or None, mustexist=True)))
 """
 
 
@@ -71,6 +88,8 @@ class SongEntry:
     artist: str = ""
     credit: str = "AutoStepper"
     exported_to: str = ""
+    # Where the file was loaded from. Unknown for a drop: a browser doesn't give the path.
+    source_path: Optional[Path] = None
     # Set when this entry is an existing simfile opened for analysis.
     song: Optional[simfile.Song] = None
     has_audio: bool = True
@@ -128,8 +147,19 @@ class Session:
 
 
 session = Session()
+library = songs_library.Library()
 atexit.register(session.cleanup)
-app = FastAPI(title="ITG AutoStepper")
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_: FastAPI):
+    # The reference folder is read again at each start: it changes outside the application.
+    if session.config.get("songs_dir"):
+        library.scan(session.config["songs_dir"])
+    yield
+
+
+app = FastAPI(title="ITG AutoStepper", lifespan=_lifespan)
 # Local tool: refuse requests that don't address this machine by name.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
@@ -143,6 +173,7 @@ class DifficultyPayload(BaseModel):
     stream: Optional[float] = None
     speed: Optional[float] = None
     tech: Optional[float] = None
+    focus: Optional[float] = None
     seed: Optional[int] = None
 
 
@@ -180,6 +211,14 @@ class ConfigPayload(BaseModel):
     output_dir: str
 
 
+class LibraryRootPayload(BaseModel):
+    path: str
+
+
+class LibraryOpenPayload(BaseModel):
+    id: str
+
+
 class EstimatePayload(BaseModel):
     song_id: Optional[str] = None
     difficulties: list[DifficultyPayload]
@@ -207,6 +246,7 @@ def _summary(entry: SongEntry) -> dict:
         "duration": analysis.duration if analysis else None,
         "charts": [{"slot": slot, "meter": chart.meter} for slot, chart in entry.charts.items()],
         "exported_to": entry.exported_to,
+        "source_path": str(entry.source_path) if entry.source_path else "",
         "source": "simfile" if entry.song else "audio",
         "has_audio": entry.has_audio, "edited": entry.edited, "exportable": entry.exportable,
     }
@@ -216,7 +256,7 @@ def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, 
     counts, rows, annotations = parity.analyze(chart, timing)
     stats = metrics.chart_stats(chart, timing)
     if rated is None:
-        rated = rating.predict_meter(chart, timing, counts)
+        rated = rating.predict_meter(chart, timing)
     feet = {}
     tech_rows = {}
     for row, notes in zip(rows, annotations):
@@ -225,6 +265,7 @@ def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, 
             tech_rows[row.row] = notes
     return {
         "rated": round(rated, 2),
+        "voice_share": generate.voice_share(analysis, chart),
         "stats": {
             "notes": stats.notes, "steps": stats.steps, "jumps": stats.jumps, "hands": stats.hands,
             "holds": stats.holds, "rolls": stats.rolls, "mines": stats.mines,
@@ -236,7 +277,7 @@ def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, 
         "per_measure": stats.per_measure,
         "tech": {key: counts[key] for key in
                  ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
-                  "jacks", "brackets", "doublesteps")},
+                  "kickswitches", "jacks", "brackets", "doublesteps")},
         "theme_tech": metrics.theme_techniques(chart),
         "feet": feet,
         "tech_rows": tech_rows,
@@ -307,7 +348,8 @@ def _generation_task(entry: SongEntry, difficulties: list[DifficultyPayload], se
 
                 request = generate.ChartRequest(
                     slot=wanted.slot, meter=wanted.meter, stream=wanted.stream, speed=wanted.speed,
-                    tech=wanted.tech, seed=(wanted.seed if wanted.seed is not None else seed) + index * 101,
+                    tech=wanted.tech, focus=wanted.focus,
+                    seed=(wanted.seed if wanted.seed is not None else seed) + index * 101,
                     credit=entry.credit,
                 )
                 chart, report_data = generate.generate_chart(entry.analysis, request, report)
@@ -326,6 +368,10 @@ def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Pat
     def run() -> None:
         entry.status, entry.label, entry.progress = "analyzing", "Lecture de la chart", 0.0
         try:
+            if not song.charts:
+                if song.path is not None and song.path.is_file() and song.path.stat().st_size == 0:
+                    raise ValueError(f"{song.path.name} est un fichier vide (0 octet) : il n'y a aucune chart à lire")
+                raise ValueError("Ce fichier ne contient aucune chart")
             entry.analysis = generate.simfile_analysis(song, audio_path)
             # The analysis of the feet only knows the four panels of dance-single.
             singles = [chart for chart in song.charts if chart.steps_type == "dance-single"]
@@ -353,16 +399,17 @@ def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Pat
     return run
 
 
-def _open_simfile(path: Path) -> SongEntry:
+def _open_simfile(path: Path, source: Optional[Path] = None) -> SongEntry:
     """Queue a simfile for analysis.
 
     Its audio is copied to the session folder like any upload, so that originals are
     only ever read, and removing the song from the queue can't touch them.
+    ``source`` is its real location, when known: uploads pass through a temporary folder.
     """
     song_id = uuid.uuid4().hex[:12]
     folder = session.upload_dir / song_id
     folder.mkdir(parents=True)
-    entry = SongEntry(id=song_id, name=path.name, path=folder / path.name, credit="")
+    entry = SongEntry(id=song_id, name=path.name, path=folder / path.name, credit="", source_path=source)
     session.songs[song_id] = entry
     session.order.append(song_id)
     try:
@@ -381,6 +428,33 @@ def _open_simfile(path: Path) -> SongEntry:
     entry.credit = song.tags.get("CREDIT", "")
     session.tasks.put(_simfile_task(entry, song, entry.path if entry.has_audio else None))
     return entry
+
+
+def _queue_audio(song_id: str, path: Path, source: Optional[Path] = None) -> SongEntry:
+    entry = SongEntry(id=song_id, name=path.name, path=path, source_path=source)
+    session.songs[song_id] = entry
+    session.order.append(song_id)
+    session.tasks.put(_analysis_task(entry))
+    return entry
+
+
+def _open_audio(source: Path) -> SongEntry:
+    """Queue an audio file from disk, copied like an upload: originals are only ever read."""
+    song_id = uuid.uuid4().hex[:12]
+    folder = session.upload_dir / song_id
+    folder.mkdir(parents=True)
+    try:
+        shutil.copy2(source, folder / source.name)
+    except OSError as error:
+        raise HTTPException(status_code=400, detail=f"{source.name} : {error}") from error
+    return _queue_audio(song_id, folder / source.name, source)
+
+
+def _preferred_simfiles(paths: list[Path]) -> list[Path]:
+    """Folders often hold the same song twice: like the game, prefer the .ssc."""
+    newer = {path.stem.lower() for path in paths if path.suffix.lower() == ".ssc"}
+    return [path for path in paths if path.suffix.lower() == ".ssc"
+            or (path.suffix.lower() == ".sm" and path.stem.lower() not in newer)]
 
 
 def _opened(entries: list[SongEntry]) -> dict:
@@ -443,7 +517,8 @@ def index() -> HTMLResponse:
 @app.get("/api/state")
 def state() -> dict:
     return {"songs": [_summary(session.songs[i]) for i in session.order], "config": session.config,
-            "itgmania_songs": str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else ""}
+            "itgmania_songs": str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else "",
+            "library": library.summary()}
 
 
 @app.post("/api/songs")
@@ -459,10 +534,7 @@ async def upload(files: list[UploadFile] = File(...)) -> dict:
         folder.mkdir(parents=True)
         path = folder / filename
         await _save_upload(upload_file, path)
-        entry = SongEntry(id=song_id, name=filename, path=path)
-        session.songs[song_id] = entry
-        session.order.append(song_id)
-        session.tasks.put(_analysis_task(entry))
+        _queue_audio(song_id, path)
         created.append(song_id)
     return {"created": created, "refused": refused}
 
@@ -488,10 +560,7 @@ async def upload_charts(files: list[UploadFile] = File(...)) -> dict:
                 continue
             saved.append(batch / filename)
             await _save_upload(upload_file, saved[-1])
-        # Folders often hold the same song twice: like the game, prefer the .ssc.
-        newer = {path.stem.lower() for path in saved if path.suffix.lower() == ".ssc"}
-        simfiles = [path for path in saved if path.suffix.lower() == ".ssc"
-                    or (path.suffix.lower() == ".sm" and path.stem.lower() not in newer)]
+        simfiles = _preferred_simfiles(saved)
         if not simfiles:
             raise HTTPException(status_code=400, detail="Aucun fichier .ssc ou .sm reçu")
         return _opened([_open_simfile(path) for path in simfiles]) | {"refused": refused}
@@ -499,29 +568,126 @@ async def upload_charts(files: list[UploadFile] = File(...)) -> dict:
         shutil.rmtree(batch, ignore_errors=True)
 
 
-@app.post("/api/charts/browse")
-def browse_chart() -> dict:
-    """Ask for a simfile with the system's file dialog.
+def _pick_files(title: str, patterns: tuple[str, str], start: str) -> list[Path]:
+    """Ask for files with the system's file dialog.
 
-    Unlike a browser, it gives the file's real location, so its audio comes with it.
+    Unlike a browser, it gives their real location, so a simfile's audio comes with it.
     """
-    start = session.config.get("chart_dir") or (str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else "")
+    output = _run_picker(_FILE_PICKER, [title, patterns, start], "déposez le dossier de la chanson")
+    return [Path(name) for name in json.loads(output)]  # a dialog that was cancelled can give ""
+
+
+def _run_picker(script: str, arguments: list, fallback: str) -> str:
     try:
         result = subprocess.run(
-            [sys.executable, "-c", _CHART_PICKER, start], capture_output=True, encoding="utf-8", check=True,
+            [sys.executable, "-c", script, json.dumps(arguments)],
+            capture_output=True, encoding="utf-8", check=True,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.CalledProcessError) as error:
         traceback.print_exc()
-        raise HTTPException(status_code=501, detail="Sélecteur de fichiers indisponible : déposez le dossier de la chanson") from error
-    chosen = result.stdout.strip()
+        raise HTTPException(status_code=501, detail=f"Sélecteur indisponible : {fallback}") from error
+    return result.stdout
+
+
+def _pick_folder(title: str, start: str) -> Optional[Path]:
+    """Ask for a folder with the system's dialog; ``None`` if it was cancelled."""
+    chosen = json.loads(_run_picker(_FOLDER_PICKER, [title, start], "saisissez le chemin du dossier"))
+    return Path(chosen) if chosen else None
+
+
+@app.post("/api/charts/browse")
+def browse_chart() -> dict:
+    """The button that opens existing simfiles."""
+    start = session.config.get("chart_dir") or (str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else "")
+    chosen = _pick_files("Ouvrir une chart à analyser", ("Simfiles", "*.ssc *.sm"), start)
+    for path in chosen:
+        if path.suffix.lower() not in simfile.SIMFILE_SUFFIXES:
+            raise HTTPException(status_code=400, detail=f"{path.name} n'est pas un fichier .ssc ou .sm")
     if not chosen:
         return _opened([])
-    path = Path(chosen)
-    if path.suffix.lower() not in simfile.SIMFILE_SUFFIXES:
-        raise HTTPException(status_code=400, detail=f"{path.name} n'est pas un fichier .ssc ou .sm")
-    session.config["chart_dir"] = str(path.parent.parent)  # next time, open on the same pack
+    session.config["chart_dir"] = str(chosen[0].parent.parent)  # next time, open on the same pack
     session.save_config()
-    return _opened([_open_simfile(path)])
+    return _opened([_open_simfile(path, source=path) for path in _preferred_simfiles(chosen)])
+
+
+@app.post("/api/songs/browse")
+def browse_songs() -> dict:
+    """The click on the drop zone: the same files as a drop, but with their location."""
+    suffixes = sorted(ACCEPTED_AUDIO | simfile.SIMFILE_SUFFIXES)
+    patterns = ("Chansons et charts", " ".join(f"*{suffix}" for suffix in suffixes))
+    chosen = _pick_files("Ouvrir des chansons", patterns, session.config.get("song_dir") or session.config.get("chart_dir") or "")
+    if not chosen:
+        return _opened([])
+    session.config["song_dir"] = str(chosen[0].parent)
+    session.save_config()
+    # As with an upload, a simfile's audio is found with it.
+    simfiles = _preferred_simfiles(chosen)
+    if simfiles:
+        return _opened([_open_simfile(path, source=path) for path in simfiles])
+    for path in chosen:
+        if path.suffix.lower() not in ACCEPTED_AUDIO:
+            raise HTTPException(status_code=400, detail=f"{path.name} n'est ni un fichier audio, ni un .ssc, ni un .sm")
+    return _opened([_open_audio(path) for path in chosen])
+
+
+# ---------------------------------------------------------------------------
+# Library: the reference Songs folder
+# ---------------------------------------------------------------------------
+def _use_library(path: Path) -> dict:
+    if not path.is_dir():
+        raise HTTPException(status_code=400, detail=f"Dossier introuvable : {path}")
+    session.config["songs_dir"] = str(path)
+    session.save_config()
+    library.scan(path)
+    return library.summary()
+
+
+@app.get("/api/library")
+def library_listing() -> dict:
+    return library.listing()
+
+
+@app.post("/api/library/root")
+def library_set_root(payload: LibraryRootPayload) -> dict:
+    """Choose the reference folder (an empty path forgets it) and read it in the background."""
+    wanted = payload.path.strip().strip('"')
+    if not wanted:
+        session.config.pop("songs_dir", None)
+        session.save_config()
+        library.scan("")
+        return library.summary()
+    return _use_library(Path(wanted))
+
+
+@app.post("/api/library/browse")
+def library_browse() -> dict:
+    start = session.config.get("songs_dir") or (str(ITGMANIA_SONGS) if ITGMANIA_SONGS.exists() else "")
+    chosen = _pick_folder("Choisir le dossier SONGS de référence", start)
+    return _use_library(chosen) if chosen else library.summary()
+
+
+@app.post("/api/library/rescan")
+def library_rescan() -> dict:
+    if not session.config.get("songs_dir"):
+        raise HTTPException(status_code=400, detail="Aucun dossier SONGS choisi")
+    return _use_library(Path(session.config["songs_dir"]))
+
+
+@app.post("/api/library/open")
+def library_open(payload: LibraryOpenPayload) -> dict:
+    """Bring a song of the library into the work zone, once: asking again selects it."""
+    item = library.get(payload.id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Chanson inconnue de la bibliothèque : relancez la lecture du dossier")
+    path = Path(item["simfile"])
+    for entry in session.songs.values():
+        if entry.source_path is not None and os.path.normcase(str(entry.source_path)) == os.path.normcase(str(path)):
+            return {**_opened([]), "created": [entry.id], "existing": True}
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"{path.name} n'est plus à cet endroit : relancez la lecture du dossier")
+    if not item["charts"]:
+        raise HTTPException(status_code=400, detail=f"{item['title']} n'a aucune chart dance-single")
+    return _opened([_open_simfile(path, source=path)]) | {"existing": False}
 
 
 @app.delete("/api/songs/{song_id}")
@@ -552,6 +718,7 @@ def song_detail(song_id: str) -> dict:
             "waveform": [round(float(v), 3) for v in analysis.waveform],
             "flux": [round(float(v), 3) for v in analysis.flux_curve],
             "repeat_of": [int(v) for v in analysis.repeat_of],
+            "voices": generate.voice_summary(analysis),
         }
         result["credit"] = entry.credit
         result["chart_data"] = {slot: _chart_dict(entry, slot) for slot in entry.charts}
@@ -737,28 +904,67 @@ def estimate(payload: EstimatePayload) -> dict:
                                         speed=wanted.speed, tech=wanted.tech)
         limits = generate.compute_limits(meter, request, bpm)
         tech = generate.tech_targets(meter, wanted.tech)
+        stream_percent = round(limits.stream_share * 100)
+        calm_percent = None
+        if analysis is not None and analysis.measure_x is not None:
+            # With a song loaded, this is what the music itself allows.
+            plan = generate.plan_measures(analysis, meter, request, 1.0, limits)
+            played = plan.budget > 0
+            if played.any():
+                stream_percent = round(100.0 * float(plan.stream[played].mean()))
+                calm = np.resize(analysis.calm, played.size)
+                calm_percent = round(100.0 * float(calm[played].mean()))
         results[wanted.slot] = {
             "meter": meter,
             "target_nps": round(limits.target_nps, 1),
             "max_nps": round(limits.max_nps, 1),
-            "stream_percent": round(limits.stream_share * 100),
+            "stream_percent": stream_percent,
+            "calm_percent": calm_percent,
             "stream_note": {1: "noires", 2: "croches", 4: "doubles"}.get(limits.unit, ""),
             "tech_per_100": round(tech.crossovers + tech.footswitches + tech.sideswitches
                                   + tech.jacks + tech.brackets + tech.doublesteps, 1),
-            "bursts": (wanted.speed is not None and wanted.speed >= 0.6) or (wanted.speed is None and meter >= 13),
+            "bursts": meter >= 8 and (wanted.speed is None or wanted.speed > 0.2),
+            "focus": wanted.focus,
         }
     return {"natural_meter": round(natural, 1), "bpm": bpm, "results": results}
 
 
+def _nearest_folder(path: Path) -> Path:
+    """The folder itself, or the closest parent that exists."""
+    for candidate in (path, *path.parents):
+        if candidate.is_dir():
+            return candidate
+    raise HTTPException(status_code=404, detail=f"Dossier introuvable : {path}")
+
+
+def _show(path: Path) -> None:
+    try:
+        desktop.show(path)
+    except OSError as error:
+        raise HTTPException(status_code=500, detail=f"Impossible d'ouvrir l'Explorateur : {error}") from error
+
+
 @app.post("/api/open_folder")
 def open_folder(payload: ConfigPayload) -> dict:
-    """Show a folder in the file explorer."""
-    folder = Path(payload.output_dir)
-    folder = folder if folder.is_dir() else folder.parent
-    if not folder.is_dir():
-        raise HTTPException(status_code=404, detail="Dossier introuvable")
-    os.startfile(str(folder))  # noqa: S606 - local, user-chosen path, Windows only
-    return {"ok": True}
+    """Show the output folder, or where it will go if nothing was saved there yet."""
+    wanted = Path(payload.output_dir or session.config["output_dir"])
+    folder = _nearest_folder(wanted)
+    _show(folder)
+    return {"opened": str(folder), "exists": folder == wanted}
+
+
+@app.post("/api/songs/{song_id}/reveal")
+def reveal_source(song_id: str) -> dict:
+    """Show the file a song was loaded from, or what's left of its folder if it moved."""
+    source = session.get(song_id).source_path
+    if source is None:
+        raise HTTPException(status_code=404, detail="Emplacement inconnu : ce fichier a été déposé dans la fenêtre")
+    if source.is_file():
+        _show(source)
+        return {"opened": str(source), "exists": True}
+    folder = _nearest_folder(source.parent)
+    _show(folder)
+    return {"opened": str(folder), "exists": False}
 
 
 @app.post("/api/config")

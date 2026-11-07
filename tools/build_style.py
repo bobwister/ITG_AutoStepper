@@ -61,7 +61,7 @@ def analyze(path: Path) -> list[dict]:
         timing = song.chart_timing(chart)
         if timing.has_gimmicks():
             continue
-        counts, rows, annotations = parity.analyze(chart, timing)
+        counts, rows, annotations = parity.analyze(chart, timing, engine=True)
         if not rows:
             continue
         stats = metrics.chart_stats(chart, timing)

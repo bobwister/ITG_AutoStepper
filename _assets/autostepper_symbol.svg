@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 220" role="img" aria-labelledby="title desc">
+<title id="title">ITG AutoStepper</title>
+<desc id="desc">Emblème géométrique en forme de A et de flèche ascendante, en dégradés cyan, bleu et magenta.</desc>
+
+<defs>
+  <linearGradient id="blue" x1="0" y1="1" x2="1" y2="0">
+    <stop offset="0" stop-color="#0878F9"/>
+    <stop offset=".52" stop-color="#08BDF4"/>
+    <stop offset="1" stop-color="#63F4FF"/>
+  </linearGradient>
+  <linearGradient id="pink" x1="0" y1="1" x2="1" y2="0">
+    <stop offset="0" stop-color="#A52BDD"/>
+    <stop offset="1" stop-color="#FF4EAD"/>
+  </linearGradient>
+  <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".85"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="glow" x="-35%" y="-35%" width="170%" height="170%">
+    <feGaussianBlur stdDeviation="5" result="blur"/>
+    <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.02  0 0 0 0 0.55  0 0 0 0 1  0 0 0 .55 0" result="cyanGlow"/>
+    <feMerge><feMergeNode in="cyanGlow"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</defs>
+<g filter="url(#glow)" stroke-linejoin="round">
+  <path d="M18 166 L104 22 L190 166 L151 166 L104 88 L57 166 Z"
+        fill="url(#blue)" stroke="#061B39" stroke-width="7"/>
+  <path d="M104 166 L190 166 L151 205 L104 166 Z"
+        fill="url(#pink)" stroke="#061B39" stroke-width="7"/>
+  <path d="M104 124 L151 77 L151 119 L104 166 Z"
+        fill="url(#blue)" stroke="#061B39" stroke-width="6"/>
+  <path d="M104 32 L184 166" fill="none" stroke="url(#shine)" stroke-width="5" opacity=".55"/>
+</g>
+
+</svg>

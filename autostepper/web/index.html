@@ -5,35 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ITG AutoStepper</title>
 <link rel="stylesheet" href="/static/style.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 29 16h-8v13h-10V16H3z' fill='%2300c8de'/%3E%3C/svg%3E">
+<link rel="icon" href="/static/autostepper.ico" sizes="any">
 </head>
 <body>
 <div class="scene" aria-hidden="true"><div class="scene-grid"></div><div class="scene-glow"></div></div>
 
 <header class="topbar">
   <div class="brand">
-    <svg class="brand-arrows" viewBox="0 0 96 24" aria-hidden="true">
-      <g><path d="M0 12 10 2v6h10v8H10v6z" fill="var(--d-beginner)"/></g>
-      <g transform="translate(25)"><path d="M10 24 0 14h6V4h8v10h6z" fill="var(--d-medium)"/></g>
-      <g transform="translate(50)"><path d="M10 0 20 10h-6v10H6V10H0z" fill="var(--d-hard)"/></g>
-      <g transform="translate(74)"><path d="M22 12 12 22v-6H2V8h10V2z" fill="var(--d-challenge)"/></g>
-    </svg>
-    <div>
-      <div class="brand-name">AUTO<span>STEPPER</span></div>
-      <div class="brand-sub">Génération et analyse de stepcharts ITGMania</div>
-    </div>
+    <img class="brand-logo" src="/static/logo.png" alt="ITG AutoStepper">
   </div>
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-view="generate" role="tab">Chansons</button>
-    <button class="tab" data-view="edit" role="tab" id="tab-edit" disabled>Prévisualiser &amp; éditer</button>
-  </nav>
+  <div class="menu-head">
+    <button class="btn back" id="btn-return" title="Retourner à la sélection des chansons" hidden>← Retour</button>
+    <button class="btn ghost" id="btn-library" title="Afficher ou masquer la bibliothèque de chansons" aria-pressed="true">Bibliothèque</button>
+    <h1 class="menu-title" id="menu-title">Sélection des chansons</h1>
+  </div>
   <div class="export-bar">
     <label class="field grow">
       <span>Dossier de sortie</span>
       <input id="output-dir" type="text" spellcheck="false">
     </label>
     <button class="btn ghost" id="btn-itg" title="Utiliser le dossier Songs d'ITGMania">Songs ITGMania</button>
-    <button class="btn ghost" id="btn-open-folder" title="Ouvrir le dossier">Ouvrir</button>
+    <button class="btn ghost" id="btn-open-folder" title="Ouvrir le dossier de sortie dans l'Explorateur">Ouvrir</button>
     <button class="btn accent" id="btn-export" disabled>Enregistrer les .ssc</button>
   </div>
 </header>
@@ -41,8 +33,40 @@
 <main>
   <!-- ===================== GENERATE VIEW ===================== -->
   <section class="view" id="view-generate">
+    <aside class="panel library" id="library" aria-label="Bibliothèque de chansons">
+      <div class="lib-head">
+        <h2>Bibliothèque</h2>
+        <span class="lib-count" id="lib-count"></span>
+        <button class="btn ghost small" id="lib-rescan" title="Relire le dossier SONGS" hidden>⟳</button>
+        <button class="btn ghost small" id="lib-change" title="Choisir un autre dossier SONGS" hidden>Dossier…</button>
+      </div>
+      <div class="lib-empty" id="lib-empty">
+        <p>Choisissez le dossier <b>SONGS</b> de référence : ses packs et ses chansons s'affichent ici, prêts à être ouverts dans la zone de travail.</p>
+        <button class="btn accent wide" id="lib-choose">Choisir le dossier SONGS…</button>
+        <button class="btn ghost wide" id="lib-itg" hidden>Utiliser Songs d'ITGMania</button>
+        <label class="field"><span>Ou saisir son chemin</span><input id="lib-path" type="text" spellcheck="false" placeholder="C:\Jeux\ITGmania\Songs"></label>
+      </div>
+      <div class="lib-body" id="lib-body" hidden>
+        <div class="lib-root" id="lib-root"></div>
+        <input class="lib-search" id="lib-search" type="search" placeholder="Rechercher un titre, un artiste, un pack…" spellcheck="false" aria-label="Rechercher dans la bibliothèque">
+        <div class="lib-filters">
+          <select id="lib-sort" aria-label="Tri">
+            <option value="pack">Tri : pack</option>
+            <option value="title">Tri : titre</option>
+            <option value="artist">Tri : artiste</option>
+            <option value="high">Tri : niveau le plus haut</option>
+            <option value="low">Tri : niveau le plus bas</option>
+            <option value="recent">Tri : plus récent</option>
+          </select>
+          <select id="lib-pack" aria-label="Pack"></select>
+        </div>
+        <div class="lib-scroll" id="lib-scroll"><div class="lib-spacer" id="lib-spacer"><ul class="lib-window" id="lib-window"></ul></div><div class="lib-none" id="lib-none" hidden></div></div>
+        <div class="lib-status" id="lib-status"></div>
+      </div>
+    </aside>
+
     <aside class="panel queue">
-      <h2>Chansons</h2>
+      <h2>Zone de travail</h2>
       <label class="dropzone" id="dropzone" for="file-input">
         <input id="file-input" type="file" multiple accept=".ogg,.mp3,.wav,.flac,.oga,.ssc,.sm" hidden>
         <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 6 38 20H29V34H19V20H10z" fill="currentColor"/><rect x="8" y="38" width="32" height="4" fill="currentColor"/></svg>
@@ -77,6 +101,7 @@
             <span title="Endurance : part de mesures en stream continu">Stream</span>
             <span title="Vitesse : pic de NPS, bursts, 24èmes">Speed</span>
             <span title="Crossovers, footswitches, sideswitches, brackets, jacks, double steps">Tech</span>
+            <span title="Ce que les pieds suivent : 0 % les percussions, 100 % la mélodie">Voix</span>
           </div>
         </div>
         <div class="diff-rows" id="diff-rows"></div>
@@ -109,6 +134,12 @@
         <label class="field"><span>Description</span><input id="edit-description" spellcheck="false"></label>
         <label class="field"><span>Crédit</span><input id="edit-credit" spellcheck="false"></label>
       </div>
+      <div class="source-bar">
+        <span class="source-label">Chargé depuis</span>
+        <span class="source-path" id="source-path"><span id="source-folder"></span><b id="source-file"></b></span>
+        <span class="source-note" id="source-note" hidden>Dossier inconnu : le navigateur ne donne pas le chemin d'un fichier déposé. Pour le voir ici, ouvrez le fichier en cliquant sur la zone de dépôt.</span>
+        <button class="btn small" id="btn-reveal" title="Afficher ce fichier dans l'Explorateur">Ouvrir l'emplacement du fichier</button>
+      </div>
     </div>
 
     <aside class="edit-left panel">
@@ -116,7 +147,7 @@
       <div class="stat-grid" id="stat-grid"></div>
       <h3>Techniques</h3>
       <div class="tech-grid" id="tech-grid"></div>
-      <p class="tech-note">Valeurs du moteur (analyse des pieds). Entre parenthèses, l'affichage du thème Simply Love.</p>
+      <p class="tech-note">Analyse des pieds du moteur, corrigée sur les brackets et les footswitches. Entre parenthèses, l'affichage du thème Simply Love.</p>
       <h3>Densité (NPS)</h3>
       <canvas id="density" class="density" height="88"></canvas>
       <div class="breakdown" id="breakdown"></div>
@@ -154,6 +185,7 @@
       <label class="check"><input type="checkbox" id="clap" checked> Claps sur les notes</label>
       <label class="check"><input type="checkbox" id="show-feet" checked> Pieds (G / D)</label>
       <label class="check"><input type="checkbox" id="show-tech" checked> Techniques (XO, FS…)</label>
+      <label class="check" title="Attaques détectées à gauche des flèches : mélodie, basse, caisse claire, kick, charley"><input type="checkbox" id="show-voices" checked> Voix de la musique</label>
 
       <h3>Édition</h3>
       <div class="tools" id="tools" role="radiogroup">
@@ -161,11 +193,11 @@
         <button class="tool" data-tool="roll" title="Glisser : roll.">Roll</button>
         <button class="tool" data-tool="mine" title="Clic : mine.">Mine</button>
       </div>
-      <label class="control"><span>Grille <b id="snap-value">16e</b></span>
+      <label class="control"><span>Grille <b id="snap-value">16th</b></span>
         <select id="snap">
-          <option value="48">4e (noire)</option><option value="24">8e (croche)</option><option value="16">12e (triolet)</option>
-          <option value="12" selected>16e (double)</option><option value="8">24e</option><option value="6">32e</option>
-          <option value="4">48e</option><option value="3">64e</option><option value="1">192e</option>
+          <option value="48">4th (noire)</option><option value="24">8th (croche)</option><option value="16">12th (triolet)</option>
+          <option value="12" selected>16th (double)</option><option value="8">24th</option><option value="6">32nd</option>
+          <option value="4">48th</option><option value="3">64th</option><option value="1">192nd</option>
         </select></label>
       <div class="row-buttons">
         <button class="btn ghost small" id="btn-undo" title="Annuler (Ctrl+Z)">↶ Annuler</button>
@@ -187,7 +219,7 @@
           <li>Maintenir <kbd>1 2 3 4</kbd> + <kbd>↑ ↓</kbd> / molette : hold</li>
           <li>Idem avec <kbd>Maj</kbd> enfoncé : roll</li>
           <li><kbd>Maj</kbd> + <kbd>1 2 3 4</kbd> : mine</li>
-          <li><kbd>←</kbd> <kbd>→</kbd> changer le rythme (4e, 8e, 12e, 16e, 24e…)</li>
+          <li><kbd>←</kbd> <kbd>→</kbd> changer le rythme (4th, 8th, 12th, 16th, 24th…)</li>
           <li><kbd>↑ ↓</kbd> ou molette : avancer d'un pas de grille</li>
           <li><kbd>PgUp PgDn</kbd> une mesure</li>
           <li><kbd>Ctrl</kbd> + molette : défilement</li>

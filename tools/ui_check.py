@@ -122,6 +122,12 @@ def expect(condition, label: str) -> None:
         raise AssertionError(label)
 
 
+async def check_menu(page: Page, title: str, back: bool) -> None:
+    """The header names the current menu, and offers the way back only where there is one."""
+    expect(await page.eval("document.getElementById('menu-title').textContent") == title, f"menu named {title}")
+    expect(await page.eval("document.getElementById('btn-return').hidden") != back, f"back button {'shown' if back else 'hidden'}")
+
+
 async def send_files(page: Page, *paths: Path) -> None:
     document = await page.send("DOM.getDocument")
     node = await page.send("DOM.querySelector", nodeId=document["root"]["nodeId"], selector="#file-input")
@@ -295,6 +301,7 @@ async def run(args: argparse.Namespace) -> int:
             await page.wait("document.readyState === 'complete' && !!window.__autostepper", 20, "app loaded")
             await asyncio.sleep(0.5)
             await page.screenshot(out / "01_empty.png")
+            await check_menu(page, "Sélection des chansons", back=False)
 
             # Upload through the same code path as a drop.
             song = (ROOT / args.song).resolve()
@@ -341,6 +348,20 @@ async def run(args: argparse.Namespace) -> int:
             await page.eval("window.__autostepper.field.moveBeats(96); true")
             await asyncio.sleep(0.5)
             await page.screenshot(out / "04_editor.png")
+            await check_menu(page, "Prévisualisation & édition", back=True)
+            # A browser doesn't give the path of what it uploads: the editor says so.
+            expect(await page.eval("!document.getElementById('source-note').hidden && document.getElementById('btn-reveal').hidden"), "uploaded file: location unknown, and said so")
+            expect(await page.eval("document.getElementById('source-file').textContent") == song.name, "uploaded file named all the same")
+
+            # Back to the songs, and into the same chart where it was left.
+            cursor = await page.eval("window.__autostepper.field.cursorBeat")
+            await page.click("#btn-return")
+            await asyncio.sleep(0.3)
+            await check_menu(page, "Sélection des chansons", back=False)
+            expect(await page.eval("!document.getElementById('view-generate').classList.contains('hidden') && !window.__autostepper.field.active"), "back on the song list")
+            await page.click(".result-card:last-child .open")
+            await page.wait("window.__autostepper.field.active", 10, "editor reopened")
+            expect(await page.eval("window.__autostepper.field.cursorBeat") == cursor, "editor reopened where it was left")
 
             # Real mouse: click on an empty cell to add a note.
             geometry = await page.eval("""

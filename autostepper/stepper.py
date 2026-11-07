@@ -238,8 +238,9 @@ class Stepper:
             else:
                 # Doublestep. Deliberate when fast, tolerated once the rhythm breathes.
                 if gap < 0.235:
-                    # Only as an accent that underlines the rhythm, never mid-stream.
-                    cost += self._tech_cost(hyp, "doublesteps") * 1.6 + 4.0
+                    # Only as an accent that underlines the rhythm, never mid-stream. A budget
+                    # left to spend is no reason for one: at this speed it always costs.
+                    cost += max(self._tech_cost(hyp, "doublesteps"), 0.0) * 1.6 + 4.0
                     cost += 30.0 if plan.in_stream else 3.0 * (1.0 - plan.accent)
                     tech.append("doublesteps")
                 elif gap < 0.45:

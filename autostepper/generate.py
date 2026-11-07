@@ -1,17 +1,19 @@
-"""From audio to a complete chart.
+﻿"""From audio to a complete chart.
 
-    analyze_song()   audio -> timing, musical structure and grid features
+    analyze_song()   audio -> timing, separated voices, score and grid features
     generate_chart() analysis + level and style settings -> chart + report
 
-Placement combines what the models learned from stepartists (how likely a human
-is to put a step on each slot of the grid for this level) with hard limits from
-the reference packs (densest measures, shortest gaps at each level), and the
-structure of the music (streams on driving sections, repeated passages charted
-the same way). A closed loop then adjusts density until the rating model agrees
-with the requested level.
+The music decides, in that order, how many steps each measure gets and where they
+fall. A model trained on stepartists reads what each voice plays in a measure and
+gives its note budget, so a breakdown stays a breakdown and a stream only appears
+where the music runs. Another model ranks the positions inside the measure, down to
+24ths and 32nds when a voice really plays them. Hard limits from the reference packs
+keep it playable, and a closed loop moves the overall density until the rating model
+agrees with the requested level, without ever filling the calm parts to get there.
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import math
 import pickle
@@ -23,14 +25,19 @@ from typing import Callable, Optional
 import numpy as np
 from scipy import ndimage
 
-from . import audio, features, metrics, parity, rating, simfile
+from . import audio, features, layers as layer_analysis, metrics, parity, rating, score as score_module, simfile
 from .simfile import ROWS_PER_BEAT, ROWS_PER_MEASURE, Chart, Song, Timing
 from .stepper import ARROWS, RowPlan, Stepper, TechTargets, arrows_to_line, load_style, mirror_arrows
 
 MODELS_DIR = Path(__file__).parent / "models"
 
 # The game's slots, with their name in the interface.
-SLOT_NAMES = {"Beginner": "Débutant", "Easy": "Facile", "Medium": "Medium", "Hard": "Hard", "Challenge": "Expert", "Edit": "Edit"}
+SLOT_NAMES = {"Beginner": "DÃ©butant", "Easy": "Facile", "Medium": "Medium", "Hard": "Hard", "Challenge": "Expert", "Edit": "Edit"}
+
+# How far the level may push the chart above what the music calls for.
+MAX_DENSITY = 1.6
+# How much the differences of density between measures are widened.
+RELIEF = 1.5
 
 _models: dict[str, object] = {}
 
@@ -77,6 +84,12 @@ class SongAnalysis:
     waveform: np.ndarray            # peaks for display
     flux_curve: np.ndarray          # onset curve for display
     extractor: features.FeatureExtractor = field(repr=False, default=None)
+    layers: Optional[layer_analysis.Layers] = field(repr=False, default=None)
+    score: Optional[score_module.Score] = field(repr=False, default=None)
+    context: Optional[features.ScoreContext] = field(repr=False, default=None)
+    measure_x: Optional[np.ndarray] = field(repr=False, default=None)     # per-measure features
+    calm: Optional[np.ndarray] = field(repr=False, default=None)          # measures where the music drops
+    predictions: dict = field(repr=False, default_factory=dict)           # model outputs per level
 
     @property
     def bpm(self) -> float:
@@ -103,8 +116,8 @@ def read_tags(path: Path) -> tuple[str, str]:
     return title, artist
 
 
-def _measure_structure(extractor: features.FeatureExtractor, timing: Timing, last_measure: int
-                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _measure_structure(extractor: features.FeatureExtractor, timing: Timing, last_measure: int,
+                       score: score_module.Score) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Per-measure fingerprints, repetition links and energy."""
     spectral = extractor.spectral
     # Sixteen slots per measure, 12 timbre bands.
@@ -115,10 +128,14 @@ def _measure_structure(extractor: features.FeatureExtractor, timing: Timing, las
     onset = extractor.flux[frames]
     timbre = timbre.reshape(last_measure, 16, -1)
     onset = onset.reshape(last_measure, 16)
+    positions = np.clip(score.index_of(rows), 0, score.rows.size - 1)
+    voices = np.stack([score.voice[name][positions].reshape(last_measure, 16)
+                       for name in ("kick", "snare", "bass", "melody")], axis=2)
     # Timbre shape plus exact rhythm: a repeated passage must match on both.
     fingerprint = np.concatenate([
         (timbre - timbre.mean(axis=(1, 2), keepdims=True)).reshape(last_measure, -1) * 0.5,
         (onset - onset.mean(axis=1, keepdims=True)) * 3.0,
+        voices.reshape(last_measure, -1) * 2.0,
     ], axis=1)
     norm = np.linalg.norm(fingerprint, axis=1, keepdims=True) + 1e-6
     normalized = fingerprint / norm
@@ -140,7 +157,22 @@ def _measure_structure(extractor: features.FeatureExtractor, timing: Timing, las
     return fingerprint, repeat_of, repeat_score, energy
 
 
-def _find_sections(fingerprint: np.ndarray, energy: np.ndarray) -> list[Section]:
+def _calm_measures(context: features.ScoreContext, measures: int) -> np.ndarray:
+    """Measures where the music clearly drops: the drums leave, or the whole mix falls.
+
+    Relative to the song's own loud parts, so a quiet song isn't all "calm". Isolated
+    dips of a single measure are kept when they are deep enough: those are the stops
+    a chart has to show.
+    """
+    delta_mix = np.resize(context.delta["mix"], measures)
+    delta_drums = np.resize(context.delta["drums"], measures)
+    calm = (delta_mix < -0.11) | (delta_drums < -0.16)
+    deep = (delta_mix < -0.22) | (delta_drums < -0.32)
+    settled = ndimage.binary_opening(calm, structure=np.ones(2, dtype=bool))
+    return settled | deep
+
+
+def _find_sections(fingerprint: np.ndarray, energy: np.ndarray, calm: np.ndarray) -> list[Section]:
     """Split the song on strong timbre changes, on 4-measure boundaries when possible."""
     count = fingerprint.shape[0]
     if count < 8:
@@ -165,7 +197,9 @@ def _find_sections(fingerprint: np.ndarray, energy: np.ndarray) -> list[Section]
     for i in range(len(boundaries) - 1):
         start, end = boundaries[i], boundaries[i + 1]
         value = float(energy[start:end].mean())
-        if value >= high:
+        if calm[start:end].mean() >= 0.6:
+            kind = "calm"
+        elif value >= high:
             kind = "drop"
         elif value <= low:
             kind = "calm"
@@ -227,8 +261,10 @@ def analyze_song(path: str | Path, progress: Optional[Callable[[float, str], Non
     report(0.02, "Lecture de l'audio")
     y, sr = audio.load_audio(path)
     report(0.10, "Spectrogramme")
-    spectral = audio.compute_spectral(y, sr, progress=lambda f: report(0.10 + 0.45 * f, "Spectrogramme"))
-    report(0.58, "Détection du BPM et de l'offset")
+    spectral = audio.compute_spectral(y, sr, progress=lambda f: report(0.10 + 0.33 * f, "Spectrogramme"))
+    report(0.45, "SÃ©paration des voix")
+    separated = layer_analysis.analyze(y, sr)
+    report(0.62, "DÃ©tection du BPM et de l'offset")
     if forced_timing is None:
         tempo = audio.estimate_tempo(spectral)
         timing = Timing(offset=tempo.offset, bpms=tempo.bpms)
@@ -236,13 +272,13 @@ def analyze_song(path: str | Path, progress: Optional[Callable[[float, str], Non
     else:
         timing = forced_timing
         confidence, candidates = 1.0, []
-    return _finish_analysis(path, spectral, y, timing, confidence, candidates, report)
+    return _finish_analysis(path, spectral, y, timing, confidence, candidates, report, separated)
 
 
 def reanalyze_with_timing(analysis: SongAnalysis, timing: Timing) -> SongAnalysis:
     """Rebuild everything grid-related after the user corrected BPM or offset."""
     return _finish_analysis(analysis.path, analysis.extractor.spectral, None, timing,
-                            1.0, analysis.tempo_candidates, lambda f, s: None, analysis.waveform)
+                            1.0, analysis.tempo_candidates, lambda f, s: None, analysis.layers, analysis.waveform)
 
 
 def simfile_analysis(song: Song, audio_path: Optional[Path]) -> SongAnalysis:
@@ -278,7 +314,8 @@ def _waveform_peaks(y: np.ndarray, points: int = 2400) -> np.ndarray:
 
 
 def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarray], timing: Timing,
-                     confidence: float, candidates, report, waveform: Optional[np.ndarray] = None) -> SongAnalysis:
+                     confidence: float, candidates, report, separated: layer_analysis.Layers,
+                     waveform: Optional[np.ndarray] = None) -> SongAnalysis:
     report(0.72, "Silences et structure")
     silences = audio.find_silences(spectral)
     rms = spectral.rms
@@ -290,13 +327,19 @@ def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarra
     extractor = features.FeatureExtractor(spectral)
     last_beat = timing.sec_to_beat(spectral.duration)
     last_row = int(last_beat * ROWS_PER_BEAT)
-    rows = features.slot_rows(last_row)
-    report(0.80, "Lecture de la grille rythmique")
-    base_x = extractor.extract(rows, timing, meter=0.0)
+    report(0.80, "Ã‰criture de la partition")
+    score = score_module.build_score(separated, timing, last_row)
+    context = features.ScoreContext(score)
+    rows = features.candidate_rows(score, last_row)
+    base_x = extractor.extract(rows, timing, context, meter=0.0)
 
     last_measure = max(1, last_row // ROWS_PER_MEASURE + 1)
-    fingerprint, repeat_of, repeat_score, energy = _measure_structure(extractor, timing, last_measure)
-    sections = _find_sections(fingerprint, energy)
+    fingerprint, repeat_of, repeat_score, energy = _measure_structure(extractor, timing, last_measure, score)
+    calm = _calm_measures(context, last_measure)
+    sections = _find_sections(fingerprint, energy, calm)
+    measure_x = features.measure_features(
+        context, timing, 0.0, spectral.duration, first_sound, last_sound,
+        flux=features.measure_flux(extractor, timing, last_measure))
 
     if waveform is None:
         waveform = _waveform_peaks(y)
@@ -305,7 +348,7 @@ def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarra
 
     title, artist = read_tags(path)
     natural = _natural_meter(base_x, spectral.duration)
-    report(0.95, "Analyse terminée")
+    report(0.95, "Analyse terminÃ©e")
     return SongAnalysis(
         path=path, title=title, artist=artist, duration=spectral.duration, timing=timing,
         tempo_confidence=confidence, tempo_candidates=candidates, silences=silences,
@@ -313,6 +356,7 @@ def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarra
         sample_start=_sample_start(sections, timing, spectral.duration),
         rows=rows, base_x=base_x, measure_energy=energy, repeat_of=repeat_of, repeat_score=repeat_score,
         sections=sections, natural_meter=natural, waveform=waveform, flux_curve=flux_curve, extractor=extractor,
+        layers=separated, score=score, context=context, measure_x=measure_x, calm=calm,
     )
 
 
@@ -364,6 +408,7 @@ class ChartRequest:
     stream: Optional[float] = None  # 0..1, None: automatic
     speed: Optional[float] = None   # 0..1, None: automatic
     tech: Optional[float] = None    # 0..1, None: automatic
+    focus: Optional[float] = None   # 0: follow the drums .. 1: follow the melody, None: automatic
     seed: int = 1
     description: str = ""
     credit: str = "AutoStepper"
@@ -438,88 +483,249 @@ def compute_limits(meter: int, request: ChartRequest, bpm: float) -> Limits:
     return Limits(max_nps=max_nps, min_gap=min_gap, target_nps=target_nps, stream_share=share, unit=unit)
 
 
-def _plan_streams(measure_gain: np.ndarray, measure_ok: np.ndarray, share: float) -> np.ndarray:
-    """Pick the measures played as continuous streams, in runs starting on phrases."""
-    count = measure_gain.size
-    plan = np.zeros(count, dtype=bool)
-    usable = int(measure_ok.sum())
-    wanted = int(round(share * usable))
-    if wanted < 2:
-        return plan
-
-    def solve(penalty: float) -> np.ndarray:
-        # Viterbi over {not stream, stream}. Switching is costly, except on phrase lines.
-        score = np.zeros((count + 1, 2))
-        back = np.zeros((count + 1, 2), dtype=np.int8)
-        score[0, 1] = -1e9
-        for m in range(count):
-            gain = measure_gain[m] - penalty if measure_ok[m] else -1e6
-            phrase = 0.35 if m % 4 == 0 else 0.8 if m % 2 == 0 else 1.6
-            stay_off, enter = score[m, 0], score[m, 1] - phrase
-            score[m + 1, 0] = max(stay_off, enter)
-            back[m + 1, 0] = 0 if stay_off >= enter else 1
-            stay_on, start = score[m, 1] + gain, score[m, 0] - phrase + gain
-            score[m + 1, 1] = max(stay_on, start)
-            back[m + 1, 1] = 1 if stay_on >= start else 0
-        state = 0 if score[count, 0] >= score[count, 1] else 1
-        chosen = np.zeros(count, dtype=bool)
-        for m in range(count, 0, -1):
-            if state == 1:
-                chosen[m - 1] = True
-            state = back[m, state]
-        return chosen
-
-    low, high = float(measure_gain.min()) - 1.0, float(measure_gain.max()) + 1.0
-    best = plan
-    for _ in range(24):
-        middle = (low + high) / 2.0
-        attempt = solve(middle)
-        if attempt.sum() > wanted:
-            low = middle
-        else:
-            high = middle
-            best = attempt
-    return best
-
-
 def _masks(analysis: SongAnalysis, rows: np.ndarray, seconds: np.ndarray) -> np.ndarray:
     """Slots where music is actually playing."""
     ok = (seconds >= analysis.first_sound - 0.02) & (seconds <= analysis.last_sound + 0.02) & (seconds >= 0.0)
+    index = features.FEATURE_INDEX
+    x = analysis.base_x
+    attacked = (x[:, index["v_attack"]] >= features.LIT) | (x[:, index["v_hat"]] >= features.LIT)
     for start, end in analysis.silences:
+        # Right before a silence, only a real hit: the tail of a sound isn't one.
         ok &= ~((seconds > start + 0.03) & (seconds < end - 0.03))
-    return ok
+        ok &= ~((seconds > start - 0.08) & (seconds <= start + 0.03) & ~attacked)
+    # A hole in the sound, even a short one, gets no step unless something attacks in it.
+    hole = (x[:, index["level_mix"]] < 0.45) & ~attacked
+    return ok & ~hole
 
 
-def _find_bursts(analysis: SongAnalysis, limits: Limits, speed_setting: Optional[float], meter: int) -> list[int]:
-    """Fast runs (24ths, 32nds) the music really plays."""
-    wants = (speed_setting is not None and speed_setting >= 0.6) or (speed_setting is None and meter >= 13)
-    if not wants:
-        return []
-    extractor = analysis.extractor
-    timing = analysis.timing
-    rows_found: list[int] = []
-    threshold = 0.50 if speed_setting is None else 0.62 - 0.3 * speed_setting
-    last_beat = int(timing.sec_to_beat(analysis.last_sound))
-    for step, subdivision in ((8, 6), (6, 8)):
-        bpm = analysis.bpm
-        if subdivision * bpm / 60.0 > limits.max_nps * 2.1:
+def _budget_path(wanted: np.ndarray) -> np.ndarray:
+    """Round per-measure budgets without losing the phrasing.
+
+    Stepartists hold a density for a passage rather than wander around it, and change
+    it on phrase lines. So this picks the sequence of integer budgets closest to the
+    wanted ones where changing costs something, less so on phrase lines. The cost stays
+    small: a measure that plays less must still come out with fewer notes.
+    """
+    top = int(max(np.ceil(wanted.max()) + 1, 4)) if wanted.size else 4
+    states = np.arange(top + 1, dtype=np.float64)
+    change = np.abs(states[:, None] - states[None, :])
+    step_cost = 0.012 * change + 0.07 * (change > 0)
+    fit = lambda value: (states - value) ** 2 / (1.0 + 0.5 * value)
+    best = fit(wanted[0])
+    back = np.zeros((wanted.size, states.size), dtype=np.int16)
+    for m in range(1, wanted.size):
+        weight = 0.35 if m % 8 == 0 else 0.5 if m % 4 == 0 else 0.8 if m % 2 == 0 else 1.0
+        totals = best[:, None] + weight * step_cost
+        back[m] = np.argmin(totals, axis=0)
+        best = totals.min(axis=0) + fit(wanted[m])
+    path = np.zeros(wanted.size, dtype=np.int64)
+    path[-1] = int(np.argmin(best))
+    for m in range(wanted.size - 1, 0, -1):
+        path[m - 1] = back[m, path[m]]
+    return path
+
+
+@dataclass
+class MeasurePlan:
+    budget: np.ndarray      # steps wanted in each measure
+    natural: np.ndarray     # what the density model expects there, before any adjustment
+    playable: np.ndarray    # attacks the measure offers to the feet
+    stream: np.ndarray      # measures meant to run
+
+
+def plan_measures(analysis: SongAnalysis, meter: int, request: ChartRequest, density: float,
+                  limits: Limits) -> MeasurePlan:
+    """How many steps each measure gets: the shape of the chart."""
+    index = features.MEASURE_INDEX
+    x = analysis.measure_x
+    key = ("density", meter)
+    if key not in analysis.predictions:
+        rows = x.copy()
+        rows[:, index["meter"]] = meter
+        analysis.predictions[key] = np.maximum(_load_model("density").predict(rows), 0.0)
+    natural = analysis.predictions[key].copy()
+
+    measures = natural.size
+    calm = analysis.calm[:measures] if analysis.calm.size >= measures else np.resize(analysis.calm, measures)
+    # Silence and what precedes the first sound or follows the last one.
+    seconds = features.rows_to_seconds(np.arange(measures, dtype=np.int64) * ROWS_PER_MEASURE, analysis.timing)
+    measure_seconds = 4.0 * 60.0 / np.maximum(x[:, index["bpm"]], 1.0)
+    audible = (seconds + measure_seconds > analysis.first_sound) & (seconds < analysis.last_sound)
+
+    playable = np.resize(analysis.context.playable, measures)
+
+    # A model predicts an average, which brings every measure closer to the others than a
+    # stepartist would. Widening the gaps around the song's usual density restores the relief.
+    # The floor keeps quiet passages quiet without making them all the same: they have a
+    # rhythm of their own to show.
+    played = audible & (natural >= 0.5)
+    center = float(np.median(natural[played])) if played.any() else 0.0
+    shaped = np.maximum(center + RELIEF * (natural - center), 0.75 * natural)
+
+    # The whole chart moves with the density, but the calm parts barely do.
+    power = np.where(calm, 0.25, 1.0)
+    wanted = shaped * density ** power
+
+    # A measure holds what it plays, whatever the level asks: this is what keeps measures
+    # different from one another, and a wall of 16ths out of a chart. When the level asks
+    # for more, every measure gets more room, so the relief stays. A level the music
+    # can't carry comes out lower, and says so.
+    room = playable + 1.5 + 3.0 * max(0.0, density - 1.0)
+    # Up to 8ths, stepartists walk on what the song implies: that isn't a wall of notes.
+    room = np.maximum(room, np.minimum(natural, 8.0))
+    if request.stream is not None and request.stream > 0.5:
+        # Asking for stream is the one way past it, and even then a breakdown stays one.
+        push = (request.stream - 0.5) * 2.0
+        energetic = ~calm & (x[:, index["delta_mix"]] > -0.08)
+        unit = 4.0 * limits.unit
+        room = np.where(energetic, room + np.maximum(unit - room, 0.0) * push, room)
+        wanted = np.where(energetic, wanted + np.maximum(unit - wanted, 0.0) * push, wanted)
+    wanted = np.minimum(wanted, room)
+
+    if request.stream is not None and request.stream < 0.5:
+        # Low stream: keep gaps in every measure so runs can't form on their own.
+        wanted = np.minimum(wanted, 13.0 + 4.0 * request.stream)
+        if request.stream < 0.25:
+            wanted = wanted * (0.75 + request.stream)
+
+    wanted = np.minimum(wanted, limits.max_nps * measure_seconds * max(density, 0.9))
+    wanted = np.where(audible, wanted, 0.0)
+    budget = _budget_path(wanted)
+    # Bound again after rounding: it must not bring notes back into a drop or a gap.
+    budget = np.where(calm, np.minimum(budget, np.ceil(np.maximum(natural * 1.2, 1.0))), budget)
+    budget = np.where(audible, np.minimum(budget, np.ceil(room)), 0).astype(int)
+    return MeasurePlan(budget=budget, natural=natural, playable=playable, stream=budget >= 14)
+
+
+# Rows of a beat that can be played together: straight, triplets, 24ths, 32nds.
+_FAMILIES = (frozenset((0, 12, 24, 36)), frozenset((0, 16, 32)), frozenset((0, 8, 16, 24, 32, 40)),
+             frozenset((0, 6, 12, 18, 24, 30, 36, 42)))
+# Once a beat is read as triplets or 24ths its notes must survive the note budget, or the
+# passage falls back to its strongest 8ths and the rhythm that was heard is lost.
+FAMILY_BOOST = (0.0, 0.5, 1.5, 1.5)
+# Weight of the rhythm of a similar earlier measure against the measure's own evidence.
+RHYTHM_MEMORY = 4.0
+RHYTHM_LINK = 0.4       # similarity from which two measures are said to play the same rhythm
+
+
+def _heard_family(attack: dict[int, float]) -> Optional[int]:
+    """The rhythmic value a beat clearly plays, whatever stepartists usually do there."""
+    lit = {offset for offset, value in attack.items() if value >= features.PLAYABLE}
+    sixteenths = len(lit & {12, 36})
+    if sixteenths == 0 and len(lit & {6, 18, 30, 42}) >= 3:
+        return 3
+    if sixteenths == 0 and {8, 40} <= lit and len(lit & {16, 24, 32}) >= 2:
+        return 2
+    if sixteenths == 0 and 24 not in lit and {16, 32} <= lit and 0 in lit:
+        return 1
+    return None
+
+
+def _read_beats(rows: np.ndarray, score: np.ndarray, attack: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Pick the rhythmic value of each beat.
+
+    A beat can't be 16ths and 12ths at once. What the voices clearly play decides first:
+    a run of 24ths must not come out as 16ths. Otherwise, rather than letting single
+    positions compete, the value whose positions are the most likely as a whole wins the
+    beat, the shared positions counting for each value they belong to. Returns the slots
+    outside of it, and a score adjustment for those in it.
+    """
+    probability = 1.0 / (1.0 + np.exp(-np.clip(score, -30.0, 30.0)))
+    outside = np.zeros(rows.size, dtype=bool)
+    boost = np.zeros(rows.size, dtype=np.float32)
+    beats = rows // ROWS_PER_BEAT
+    offsets = rows % ROWS_PER_BEAT
+    edges = np.flatnonzero(np.diff(beats)) + 1
+    for group in np.split(np.arange(rows.size), edges):
+        here = {int(offsets[i]): float(probability[i]) for i in group}
+        if not any(offset in features.FINE_OFFSETS or offset in (16, 32) for offset in here):
             continue
-        rows = np.arange(0, last_beat * ROWS_PER_BEAT, step)
-        seconds = features.rows_to_seconds(rows, timing)
-        strength = extractor._at(extractor.flux, seconds)
-        # Need the in-between points to be onsets too, not just a blurred peak.
-        hits = strength > threshold
-        labels, count = ndimage.label(hits)
-        for index in range(1, count + 1):
-            where = np.where(labels == index)[0]
-            if where.size < 3:
+        heard = _heard_family({int(offsets[i]): float(attack[i]) for i in group})
+        values = [sum(p for offset, p in here.items() if offset in family and offset != 0) for family in _FAMILIES]
+        choice = int(np.argmax(values)) if heard is None else heard
+        family = _FAMILIES[choice]
+        for i in group:
+            offset = int(offsets[i])
+            if offset not in family:
+                outside[i] = True
+            elif offset != 0 and offset != 24:
+                boost[i] = FAMILY_BOOST[choice]
+    return outside, boost
+
+
+def _rhythm_links(analysis: SongAnalysis, measures: int) -> list[tuple[int, float]]:
+    """For each measure, the earlier one that plays the most similar rhythm, if any.
+
+    Music states a rhythm and repeats it, every 1, 2, 4 or 8 measures. A chart that
+    hears it the same way each time feels written; one that picks anew feels random.
+    """
+    attack = analysis.context.attack
+    size = score_module.GRID_SIZE * 4
+    padded = np.zeros(measures * size, dtype=np.float32)
+    usable = min(attack.size, padded.size)
+    padded[:usable] = attack[:usable]
+    grid = np.minimum(padded.reshape(measures, size), 1.0)
+    grid[grid < features.LIT] = 0.0
+    links: list[tuple[int, float]] = [(-1, 0.0)] * measures
+    for m in range(1, measures):
+        best, best_value = -1, 0.0
+        for distance in (1, 2, 4, 8, 16):
+            other = m - distance
+            if other < 0:
+                break
+            total = float(np.maximum(grid[m], grid[other]).sum())
+            if total < 1.0:
                 continue
-            run_rows = rows[where]
-            # A run on a coarser grid isn't a burst of this speed.
-            if all(row % 12 == 0 or row % 16 == 0 for row in run_rows):
-                continue
-            rows_found.extend(int(r) for r in run_rows)
-    return sorted(set(rows_found))
+            value = float(np.minimum(grid[m], grid[other]).sum()) / total
+            # A longer period wins ties: 2 measures that alternate should match by 2.
+            if value > best_value + 0.02:
+                best, best_value = other, value
+        if best_value >= RHYTHM_LINK:
+            links[m] = (best, best_value)
+    return links
+
+
+def _slot_scores(analysis: SongAnalysis, meter: int, request: ChartRequest) -> np.ndarray:
+    """Log-odds that a stepartist of this level steps on each candidate position."""
+    index = features.FEATURE_INDEX
+    key = ("placement", meter)
+    if key not in analysis.predictions:
+        x = analysis.base_x.copy()
+        x[:, index["meter"]] = meter
+        p = np.clip(_load_model("placement").predict_proba(x)[:, 1], 1e-4, 1.0 - 1e-4)
+        analysis.predictions[key] = np.log(p / (1.0 - p))
+    score = analysis.predictions[key].copy()
+    x = analysis.base_x
+    rows = analysis.rows
+
+    # Speed moves notes from slow to fast values, the level staying the same.
+    if request.speed is not None:
+        beat_row = rows % ROWS_PER_BEAT
+        fast_value = np.isin(beat_row, (12, 36, 16, 32))
+        fine_value = np.isin(beat_row, features.FINE_OFFSETS)
+        score = score + np.where(fast_value, (request.speed - 0.5) * 3.2, (0.5 - request.speed) * 0.8)
+        score = score + np.where(fine_value, (request.speed - 0.5) * 6.0, 0.0)
+
+    # A step where nothing plays needs a very good reason. Hats alone are a poor one.
+    attacked = x[:, index["v_attack"]] >= features.LIT
+    hats = x[:, index["v_hat"]] >= features.LIT
+    score = score - np.where(attacked, 0.0, np.where(hats, 1.0, 2.0))
+
+    # Which voice the feet follow.
+    if request.focus is not None:
+        melody = np.maximum(x[:, index["v_melody"]], x[:, index["v_note"]])
+        drums = np.maximum(x[:, index["v_kick"]], x[:, index["v_snare"]])
+        score = score + (request.focus - 0.5) * 5.0 * (melody - drums)
+    return score
+
+
+def _fine_gap(meter: int, speed: Optional[float]) -> float:
+    """Shortest gap allowed where the music really plays faster than the level's habit."""
+    if meter < 8:
+        return float("inf")
+    gaps = meter_entry(meter).get("gaps")
+    base = gaps[0] if gaps else 0.1
+    return base * (0.85 - 0.3 * (0.5 if speed is None else speed))
 
 
 def place_rows(analysis: SongAnalysis, meter: int, request: ChartRequest, density: float = 1.0
@@ -528,143 +734,110 @@ def place_rows(analysis: SongAnalysis, meter: int, request: ChartRequest, densit
     timing = analysis.timing
     rows = analysis.rows
     x = analysis.base_x.copy()
-    index = features.FEATURE_INDEX
-    x[:, index["meter"]] = meter
+    x[:, features.FEATURE_INDEX["meter"]] = meter
     seconds = features.rows_to_seconds(rows, timing)
     ok = _masks(analysis, rows, seconds)
     limits = compute_limits(meter, request, analysis.bpm)
     measures = rows // ROWS_PER_MEASURE
-    measure_count = int(measures.max()) + 1
+    plan = plan_measures(analysis, meter, request, density, limits)
+    measure_count = plan.budget.size
 
-    probability = _load_model("placement").predict_proba(x)[:, 1]
-    score = np.log(np.clip(probability, 1e-4, 1 - 1e-4) / (1 - np.clip(probability, 1e-4, 1 - 1e-4)))
+    score = _slot_scores(analysis, meter, request)
+    by_measure: dict[int, np.ndarray] = {}
+    order = np.argsort(measures, kind="stable")
+    boundaries = np.searchsorted(measures[order], np.arange(measure_count + 1))
+    for m in range(measure_count):
+        by_measure[m] = order[boundaries[m]:boundaries[m + 1]]
 
     # Bind repeated music together so it gets the same rhythm.
-    by_measure = {m: np.where(measures == m)[0] for m in range(measure_count)}
     smoothed = score.copy()
+    row_index = {int(row): i for i, row in enumerate(rows)}
     for m in range(measure_count):
-        leader = analysis.repeat_of[m] if m < analysis.repeat_of.size else -1
+        leader = int(analysis.repeat_of[m]) if m < analysis.repeat_of.size else -1
         if leader < 0 or analysis.repeat_score[m] < 0.9:
             continue
-        a, b = by_measure[m], by_measure[leader]
-        if a.size == b.size:
-            smoothed[a] = 0.45 * score[a] + 0.55 * smoothed[b]
+        shift = (m - leader) * ROWS_PER_MEASURE
+        for i in by_measure[m]:
+            twin = row_index.get(int(rows[i]) - shift)
+            if twin is not None:
+                smoothed[i] = 0.45 * score[i] + 0.55 * smoothed[twin]
     score = smoothed
 
-    # Speed moves notes from slow to fast values, the level staying the same.
-    if request.speed is not None:
-        fast_value = np.isin(rows % ROWS_PER_BEAT, (12, 36, 16, 32))
-        score = score + np.where(fast_value, (request.speed - 0.5) * 3.2, (0.5 - request.speed) * 0.8)
-
-    # Stream plan.
-    energy_rank = np.array([x[by_measure[m], index["energy_rank"]].mean() if by_measure[m].size else 0.0
-                            for m in range(measure_count)])
-    activity = np.array([x[by_measure[m], index["bar_16th"]].mean() if by_measure[m].size else 0.0
-                         for m in range(measure_count)])
-    mean_p = np.array([probability[by_measure[m]].mean() if by_measure[m].size else 0.0 for m in range(measure_count)])
-    sound_ok = np.array([ok[by_measure[m]].mean() > 0.9 if by_measure[m].size else False for m in range(measure_count)])
-    gain = 1.2 * energy_rank + 1.4 * activity + 2.5 * mean_p
-    stream_measures = _plan_streams(gain, sound_ok, limits.stream_share)
-
-    # Budget: how many steps this chart should hold.
-    active_seconds = max(analysis.last_sound - analysis.first_sound, 5.0)
-    for start, end in analysis.silences:
-        active_seconds -= max(0.0, min(end, analysis.last_sound) - max(start, analysis.first_sound))
-    target_steps = int(limits.target_nps * max(active_seconds, 5.0) * density)
-
+    # Each beat plays one rhythmic value. Repeated music was bound above, so it reads the same.
+    outside, boost = _read_beats(rows, score, x[:, features.FEATURE_INDEX["v_attack"]])
+    score = score + boost
+    links = _rhythm_links(analysis, measure_count)
+    fine_gap = _fine_gap(meter, request.speed)
+    plain_gap = limits.min_gap
     chosen: dict[int, float] = {}
-    unit_rows = ROWS_PER_BEAT // limits.unit
-    measure_cap_seconds = 4.0 * 60.0 / analysis.bpm
-    per_measure_cap = max(1, int(round(limits.max_nps * measure_cap_seconds * max(density, 0.9))))
-    if request.stream is not None and request.stream < 0.5:
-        # Low stream: keep gaps in every measure so runs can't form on their own.
-        per_measure_cap = min(per_measure_cap, 13 + int(round(4 * request.stream)))
+    sorted_rows: list[int] = []
     row_seconds = dict(zip(rows.tolist(), seconds.tolist()))
+    floor = -6.0  # a position this unlikely is noise, whatever the budget says
 
-    # 1. Stream measures hold every note of the stream subdivision.
-    for m in np.where(stream_measures)[0]:
-        for i in by_measure[int(m)]:
-            row = int(rows[i])
-            if row % unit_rows == 0 and ok[i]:
-                chosen[row] = float(score[i])
-
-    # 2. Everything else: best slots first, under the level's constraints.
-    chosen_by_measure: dict[int, list[int]] = {}
-    for row in chosen:
-        chosen_by_measure.setdefault(row // ROWS_PER_MEASURE, []).append(row)
-    sorted_rows = sorted(chosen)
-
-    import bisect
     def fits(row: int, second: float) -> bool:
+        offset = row % ROWS_PER_BEAT
+        gap = fine_gap if offset in features.FINE_OFFSETS else plain_gap
         position = bisect.bisect_left(sorted_rows, row)
         for neighbour_index in (position - 1, position):
             if 0 <= neighbour_index < len(sorted_rows):
                 neighbour = sorted_rows[neighbour_index]
-                if abs(row_seconds[neighbour] - second) < limits.min_gap:
+                allowed = min(gap, fine_gap) if neighbour % ROWS_PER_BEAT in features.FINE_OFFSETS else gap
+                if abs(row_seconds[neighbour] - second) < allowed:
                     return False
-        # A beat is either straight or triplet, never both.
-        beat = row // ROWS_PER_BEAT
-        offset = row % ROWS_PER_BEAT
-        if offset:
-            triplet = offset in (16, 32)
-            for other_position in range(position - 4, position + 4):
-                if 0 <= other_position < len(sorted_rows):
-                    other = sorted_rows[other_position]
-                    if other // ROWS_PER_BEAT == beat and other % ROWS_PER_BEAT:
-                        if (other % ROWS_PER_BEAT in (16, 32)) != triplet:
-                            return False
         return True
 
-    # Non-stream slots ordered by score; a mild musical-floor keeps sparse parts alive.
-    candidate_indices = np.where(ok & ~stream_measures[measures])[0]
-    order = candidate_indices[np.argsort(-score[candidate_indices])]
-    # Coarser subdivisions before finer ones when scores are comparable.
-    for i in order:
-        if len(chosen) >= target_steps:
-            break
-        row = int(rows[i])
-        m = row // ROWS_PER_MEASURE
-        if len(chosen_by_measure.get(m, [])) >= per_measure_cap:
-            continue
-        second = float(seconds[i])
-        if not fits(row, second):
-            continue
-        chosen[row] = float(score[i])
+    def take(row: int, value: float) -> None:
+        chosen[row] = value
         bisect.insort(sorted_rows, row)
-        chosen_by_measure.setdefault(m, []).append(row)
 
-    # 3. Repeated passages copy the rhythm of their first occurrence.
     for m in range(measure_count):
-        leader = analysis.repeat_of[m] if m < analysis.repeat_of.size else -1
-        if leader < 0 or analysis.repeat_score[m] < 0.93 or stream_measures[m] or stream_measures[leader]:
+        wanted = int(plan.budget[m])
+        if wanted <= 0:
+            continue
+        slots = by_measure[m]
+        slots = slots[ok[slots] & ~outside[slots]]
+        if slots.size == 0:
+            continue
+        values = score[slots]
+        leader, similarity = links[m]
+        if leader >= 0:
+            shift = (m - leader) * ROWS_PER_MEASURE
+            kept = np.array([int(rows[i]) - shift in chosen for i in slots])
+            values = values + RHYTHM_MEMORY * similarity * np.where(kept, 1.0, -0.4)
+        taken = 0
+        for i in slots[np.argsort(-values, kind="stable")]:
+            if taken >= wanted or score[i] < floor:
+                break
+            row = int(rows[i])
+            if fits(row, float(seconds[i])):
+                take(row, float(score[i]))
+                taken += 1
+
+    # Repeated passages copy the rhythm of their first occurrence.
+    by_measure_rows: dict[int, list[int]] = {}
+    for row in chosen:
+        by_measure_rows.setdefault(row // ROWS_PER_MEASURE, []).append(row)
+    for m in range(measure_count):
+        leader = int(analysis.repeat_of[m]) if m < analysis.repeat_of.size else -1
+        if leader < 0 or analysis.repeat_score[m] < 0.93:
             continue
         shift = (m - leader) * ROWS_PER_MEASURE
-        wanted = [r + shift for r in chosen_by_measure.get(leader, [])]
-        if not wanted:
+        wanted_rows = [r + shift for r in by_measure_rows.get(leader, [])]
+        current = set(by_measure_rows.get(m, []))
+        if not wanted_rows or current == set(wanted_rows):
             continue
-        current = set(chosen_by_measure.get(m, []))
-        if current == set(wanted):
-            continue
-        valid = [r for r in wanted if r in row_seconds and ok[np.searchsorted(rows, r)]]
-        if len(valid) < 0.8 * len(wanted):
+        valid = [r for r in wanted_rows if r in row_index and ok[row_index[r]]]
+        if len(valid) < 0.8 * len(wanted_rows):
             continue
         for r in current:
             chosen.pop(r, None)
         for r in valid:
-            chosen[r] = float(score[np.searchsorted(rows, r)])
-        chosen_by_measure[m] = list(valid)
-
-    # 4. Bursts the music plays, when speed allows them.
-    for row in _find_bursts(analysis, limits, request.speed, meter):
-        if row not in chosen:
-            second = timing.row_to_sec(row)
-            if analysis.first_sound <= second <= analysis.last_sound:
-                chosen[row] = 1.0
-                row_seconds[row] = second
+            chosen[r] = float(score[row_index[r]])
+        by_measure_rows[m] = list(valid)
 
     final_rows = sorted(chosen)
-    plans = _build_plans(analysis, final_rows, x, rows, stream_measures, meter, request, limits)
-    return plans, stream_measures
+    plans = _build_plans(analysis, final_rows, x, rows, plan.stream, meter, request, limits)
+    return plans, plan.stream
 
 
 def _row_second(analysis: SongAnalysis, row: int) -> float:
@@ -727,7 +900,7 @@ def _build_plans(analysis: SongAnalysis, final_rows: list[int], x: np.ndarray, r
     bracket_wanted = int(round(bracket_rate * count / 100.0))
     if bracket_wanted:
         fast = (gaps_before < 0.2) & (gaps_after >= 0.09)
-        accent_score = p_jump + 0.25 * x_rows[:, index["flux"]]
+        accent_score = p_jump + 0.25 * x_rows[:, index["v_attack"]]
         for i in np.argsort(-accent_score):
             if bracket_wanted <= 0:
                 break
@@ -805,25 +978,26 @@ def _build_plans(analysis: SongAnalysis, final_rows: list[int], x: np.ndarray, r
 
     # Musical hints for arrows: accent, pitch movement, repeated notes.
     flux = extractor._at(extractor.flux, seconds)
-    sub = extractor._at(extractor.bands["sub"], seconds)
-    accent = np.clip(0.6 * flux + 0.5 * sub, 0.0, 1.0)
+    accent = np.clip(0.3 * flux + 0.8 * x_rows[:, index["v_attack"]], 0.0, 1.0)
     spectral = extractor.spectral
     span = max(1, int(round(0.07 / extractor.dt)))
     frames = np.clip(np.round(seconds / extractor.dt).astype(int), 0, extractor.frames - span - 1)
     chroma = np.stack([spectral.chroma[f:f + span].mean(axis=0) for f in frames])
     chroma_norm = chroma / (np.linalg.norm(chroma, axis=1, keepdims=True) + 1e-6)
     similarity = (chroma_norm[1:] * chroma_norm[:-1]).sum(axis=1) if count > 1 else np.zeros(0)
-    bins = spectral.mel.shape[1]
-    weights = np.arange(bins, dtype=np.float32) / bins
-    melody_bands = spectral.mel[frames][:, 8:36]
-    weights_m = weights[8:36]
-    melody = ((melody_bands - melody_bands.min(axis=1, keepdims=True)) * weights_m).sum(axis=1) / (
-        (melody_bands - melody_bands.min(axis=1, keepdims=True)).sum(axis=1) + 1e-6)
-    movement = np.diff(melody, prepend=melody[0]) * 40.0
+    # Arrows follow the melody line where there is one: up on the pad when it goes up.
+    pitch = layer_analysis.at(analysis.layers.pitch, analysis.layers.dt, seconds, radius=1)
     for i, plan in enumerate(plans):
         plan.accent = float(accent[i])
-        plan.pitch_move = float(np.clip(movement[i], -1.0, 1.0))
-        plan.same_note = float(np.clip((similarity[i - 1] - 0.72) / 0.26, 0.0, 1.0)) if i > 0 else 0.0
+        if i == 0:
+            continue
+        chord_likeness = float(np.clip((similarity[i - 1] - 0.72) / 0.26, 0.0, 1.0))
+        if pitch[i] > 0 and pitch[i - 1] > 0:
+            interval = float(pitch[i] - pitch[i - 1])
+            plan.pitch_move = float(np.clip(interval / 5.0, -1.0, 1.0))
+            plan.same_note = 1.0 if abs(interval) < 0.6 else 0.3 * chord_likeness
+        else:
+            plan.same_note = chord_likeness
     return plans
 
 
@@ -906,7 +1080,6 @@ def _add_mines(rows: dict[int, str], analysis: SongAnalysis, meter: int, seed: i
     order = np.argsort(-(high + air))
     result = dict(rows)
     sorted_rows = sorted(result)
-    import bisect
     placed = 0
     for i in order:
         if placed >= wanted:
@@ -1029,17 +1202,17 @@ def generate_chart(analysis: SongAnalysis, request: ChartRequest,
             best = (abs(error), density, plans, stream_flags)
         if abs(error) < 0.3:
             break
-        density = float(np.clip(density * 2.0 ** (error * 0.16), 0.35, 2.2))
+        density = float(np.clip(density * 2.0 ** (error * 0.16), 0.35, MAX_DENSITY))
         plans, stream_flags = place_rows(analysis, meter, request, density)
         report_progress(0.25 + 0.05 * iteration, "Calibrage du niveau")
     _, density, plans, stream_flags = best
 
-    report_progress(0.5, "Choix des flèches")
+    report_progress(0.5, "Choix des flÃ¨ches")
     stepper = Stepper(meter=meter, targets=targets, seed=request.seed)
     arrows = stepper.run(plans)
     _repeat_targets(plans, arrows, analysis, request.seed)
     if any(plan.target for plan in plans):
-        report_progress(0.75, "Motifs des passages répétés")
+        report_progress(0.75, "Motifs des passages rÃ©pÃ©tÃ©s")
         stepper = Stepper(meter=meter, targets=targets, seed=request.seed)
         arrows = stepper.run(plans)
 
@@ -1057,7 +1230,7 @@ def generate_chart(analysis: SongAnalysis, request: ChartRequest,
     counts, parity_rows, annotations = parity.analyze(chart, timing)
     chart.radar = metrics.format_radar(metrics.radar_values(chart, timing, analysis.duration))
     report_progress(0.95, "Bilan")
-    rated = rating.predict_meter(chart, timing, counts)
+    rated = rating.predict_meter(chart, timing)
     if request.meter is None:
         chart.meter = int(np.clip(round(rated), 1, 30)) if abs(rated - meter) > 1.5 else meter
     report = ChartReport(
@@ -1078,7 +1251,61 @@ def _describe(request: ChartRequest) -> str:
         parts.append(f"SP{int(round(request.speed * 100))}")
     if request.tech is not None:
         parts.append(f"TE{int(round(request.tech * 100))}")
+    if request.focus is not None:
+        parts.append(f"FO{int(round(request.focus * 100))}")
     return " ".join(parts)
+
+
+# Voices as the interface shows them, from the feet's point of view.
+SHOWN_VOICES = ("kick", "snare", "hat", "bass", "melody")
+
+
+def voice_summary(analysis: SongAnalysis) -> Optional[dict]:
+    """What the separation heard, for display: per measure and attack by attack."""
+    if analysis.score is None:
+        return None
+    score = analysis.score
+    size = score_module.GRID_SIZE * 4
+    lanes: dict[str, list[float]] = {}
+    marks: dict[str, list[list[float]]] = {}
+    for name in SHOWN_VOICES:
+        values = score.voice[name]
+        count = int(np.ceil(values.size / size))
+        padded = np.zeros(count * size, dtype=np.float32)
+        padded[:values.size] = values
+        power = padded.reshape(count, size).sum(axis=1)
+        top = max(float(np.percentile(power, 98)), 1e-3)
+        lanes[name] = [round(float(v), 2) for v in np.clip(power / top, 0.0, 1.0)]
+        lit = np.flatnonzero(values >= features.LIT)
+        marks[name] = [[int(score.rows[i]), round(float(min(values[i], 1.0)), 2)] for i in lit]
+    pitched = np.flatnonzero(score.note_pitch > 0)
+    return {
+        "lanes": lanes,
+        "marks": marks,
+        "notes": [[int(score.rows[i]), round(float(score.note_beats[i]), 2), round(float(score.note_pitch[i]), 1)]
+                  for i in pitched],
+        "calm": [bool(flag) for flag in analysis.calm],
+    }
+
+
+def voice_share(analysis: SongAnalysis, chart: Chart) -> Optional[dict[str, int]]:
+    """Share of a chart's steps that land on an attack of each voice, in percent."""
+    if analysis.score is None:
+        return None
+    score = analysis.score
+    rows = np.array([row for row, line in chart.rows.items()
+                     if any(ch in "124" for ch in line) and row % ROWS_PER_BEAT in score_module.GRID], dtype=np.int64)
+    rows = rows[rows <= score.rows[-1]]
+    if rows.size == 0:
+        return {"drums": 0, "bass": 0, "melody": 0, "none": 0}
+    index = score.index_of(rows)
+    lit = lambda name: score.voice[name][index] >= features.LIT
+    drums = lit("kick") | lit("snare")
+    melody = lit("melody") | (score.note_start[index] >= features.LIT)
+    bass = lit("bass")
+    nothing = ~(drums | melody | bass | lit("hat"))
+    percent = lambda mask: int(round(100.0 * float(mask.mean())))
+    return {"drums": percent(drums), "bass": percent(bass), "melody": percent(melody), "none": percent(nothing)}
 
 
 def build_song(analysis: SongAnalysis, charts: list[Chart]) -> Song:

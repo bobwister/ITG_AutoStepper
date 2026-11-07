@@ -94,11 +94,12 @@ function quantColor(row) {
 }
 // Grid values (rows per step) in the order Left/Right cycles through them.
 export const SNAPS = [48, 24, 16, 12, 8, 6, 4, 3, 1];
-export const SNAP_LABELS = { 48: "4e", 24: "8e", 16: "12e", 12: "16e", 8: "24e", 6: "32e", 4: "48e", 3: "64e", 1: "192e" };
+export const SNAP_LABELS = { 48: "4th", 24: "8th", 16: "12th", 12: "16th", 8: "24th", 6: "32nd", 4: "48th", 3: "64th", 1: "192nd" };
 export const snapColor = (snap) => quantColor(snap);
+const withAlpha = (hex, alpha) => `${hex}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 const DIGIT_CODES = ["Digit1", "Digit2", "Digit3", "Digit4"];
 const ARROW_ROTATION = [-Math.PI / 2, Math.PI, 0, Math.PI / 2]; // left, down, up, right
-const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JK: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff" };
+const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff", KS: "#c08cff" };
 const FOOT_COLORS = { l: "#5ec8ff", r: "#ffa35e" };
 
 function arrowPath(ctx, size) {
@@ -116,6 +117,13 @@ function arrowPath(ctx, size) {
   ctx.lineTo(-s, 0);
   ctx.closePath();
 }
+
+const VOICE_ORDER = [["melody", "#62ecff"], ["bass", "#58e08f"], ["snare", "#ffb65c"], ["kick", "#ff6b81"], ["hat", "#9d8cff"]];
+// Left of the lanes, from the inside out: measure numbers, voices, grid badge.
+const NUMBERS_WIDTH = 34;
+const VOICE_BAR = 7;
+const VOICE_STEP = VOICE_BAR + 2;
+const VOICES_WIDTH = VOICE_ORDER.length * VOICE_STEP;
 
 export class Playfield {
   constructor(canvas, callbacks = {}) {
@@ -136,6 +144,8 @@ export class Playfield {
     this.tool = "tap";
     this.showFeet = true;
     this.showTech = true;
+    this.showVoices = true;
+    this.voices = null;
     this.claps = true;
     this.volume = 0.8;
     this.rate = 1;
@@ -163,10 +173,11 @@ export class Playfield {
   }
 
   // ---------- data ----------
-  load({ rows, timing, report, color, duration }) {
+  load({ rows, timing, report, color, duration, voices }) {
     const keepPlaying = this.playing;
     if (keepPlaying) this.pause();
     this.rows = new Map(rows.map(([row, line]) => [row, line]));
+    this.voices = voices || null;
     this.timing = timing;
     this.report = report || null;
     this.color = color || this.color;
@@ -741,23 +752,29 @@ export class Playfield {
     const width = this.lane * 0.6;
     const top = active ? Math.max(yHead, this.receptorY) : yHead;
     if (yTail < top) return;
+    // The whole hold takes the colour of its head, which is the colour of its rhythm.
+    const color = quantColor(hold.head);
+    const alpha = active ? 0.95 : 0.62;
+    const gradient = ctx.createLinearGradient(x, 0, x + width, 0);
+    gradient.addColorStop(0, withAlpha(color, alpha * 0.55));
+    gradient.addColorStop(0.5, withAlpha(color, alpha));
+    gradient.addColorStop(1, withAlpha(color, alpha * 0.55));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x, top, width, yTail - top);
     if (hold.roll) {
-      ctx.fillStyle = active ? "rgba(255, 214, 10, 0.75)" : "rgba(255, 214, 10, 0.42)";
-      ctx.fillRect(x, top, width, yTail - top);
+      // Same colours as a hold: its stripes are what tell a roll apart.
       ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
       const step = 14;
       for (let y = top; y < yTail; y += step) ctx.fillRect(x, y, width, Math.min(5, yTail - y));
-    } else {
-      const gradient = ctx.createLinearGradient(x, 0, x + width, 0);
-      const alpha = active ? 0.95 : 0.62;
-      gradient.addColorStop(0, `rgba(61, 220, 132, ${alpha * 0.55})`);
-      gradient.addColorStop(0.5, `rgba(120, 255, 180, ${alpha})`);
-      gradient.addColorStop(1, `rgba(61, 220, 132, ${alpha * 0.55})`);
-      ctx.fillStyle = gradient;
-      ctx.fillRect(x, top, width, yTail - top);
     }
-    ctx.fillStyle = hold.roll ? "#ffd60a" : "#78ffb4";
+    ctx.fillStyle = color;
     ctx.fillRect(x, yTail - 3, width, 5);
+  }
+
+  // A horizontal line across the lanes, on whole device pixels: a blurred line can't look thin.
+  _gridLine(y, thickness) {
+    const top = Math.round((y - thickness / 2) * this.ratio) / this.ratio;
+    this.ctx.fillRect(this.fieldLeft, top, this.fieldWidth, thickness);
   }
 
   _frame() {
@@ -791,6 +808,49 @@ export class Playfield {
       this._flashIndex = lowerBound(this.clapSeconds, second);
     }
     this._lastFlashSecond = second;
+  }
+
+  _voicesShown() {
+    return Boolean(this.showVoices && this.voices) && this.fieldLeft - NUMBERS_WIDTH >= VOICES_WIDTH;
+  }
+
+  // What the music plays, voice by voice, beside the arrows.
+  _drawVoices(firstBeat, lastBeat, nowBeat) {
+    if (!this._voicesShown()) return;
+    const ctx = this.ctx;
+    const width = VOICE_BAR;
+    const right = this.fieldLeft - NUMBERS_WIDTH;
+    const firstRow = firstBeat * ROWS_PER_BEAT;
+    const lastRow = lastBeat * ROWS_PER_BEAT;
+    VOICE_ORDER.forEach(([key, color], lane) => {
+      const x = right - (VOICE_ORDER.length - lane) * VOICE_STEP;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+      ctx.fillRect(x, 0, width, this.height);
+      const marks = this.voices.marks[key] || [];
+      ctx.fillStyle = color;
+      let low = 0, high = marks.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (marks[middle][0] < firstRow) low = middle + 1; else high = middle;
+      }
+      for (let i = low; i < marks.length && marks[i][0] <= lastRow; i++) {
+        ctx.globalAlpha = 0.25 + 0.75 * marks[i][1];
+        ctx.fillRect(x, this._yOfBeat(marks[i][0] / ROWS_PER_BEAT, nowBeat) - 1.5, width, 3);
+      }
+      ctx.globalAlpha = 1;
+    });
+    // Melody notes keep their length, next to the attacks.
+    const notes = this.voices.notes || [];
+    const x = right - VOICES_WIDTH;
+    ctx.fillStyle = VOICE_ORDER[0][1];
+    ctx.globalAlpha = 0.35;
+    for (const [row, beats] of notes) {
+      if (row > lastRow || row + beats * ROWS_PER_BEAT < firstRow) continue;
+      const y0 = this._yOfBeat(row / ROWS_PER_BEAT, nowBeat);
+      const y1 = this._yOfBeat(row / ROWS_PER_BEAT + beats, nowBeat);
+      ctx.fillRect(x + 2, Math.min(y0, y1), width - 4, Math.abs(y1 - y0));
+    }
+    ctx.globalAlpha = 1;
   }
 
   _draw(nowBeat) {
@@ -830,45 +890,36 @@ export class Playfield {
       ctx.strokeRect(left + 0.5, this._yOfBeat(low, nowBeat) + 0.5, fieldWidth - 1, (high - low) * pixels);
     }
 
+    // Subdivisions while editing: one device pixel, and discreet. Beats keep their own lines.
+    if (!this.playing) {
+      const snapBeats = this.snap / ROWS_PER_BEAT;
+      if (snapBeats * pixels >= 8 && this.snap < ROWS_PER_BEAT) {
+        const first = Math.max(0, Math.floor(firstBeat / snapBeats));
+        const last = Math.ceil(lastBeat / snapBeats);
+        ctx.fillStyle = withAlpha(snapColor(this.snap), 0.2);
+        for (let k = first; k <= last; k++) {
+          if ((k * this.snap) % ROWS_PER_BEAT !== 0) this._gridLine(this._yOfBeat(k * snapBeats, nowBeat), 1 / this.ratio);
+        }
+      }
+    }
+
     // Beat lines and measure numbers
     ctx.font = "12px Bahnschrift, Segoe UI, sans-serif";
     ctx.textBaseline = "middle";
+    ctx.textAlign = "right";
     const startBeat = Math.max(0, Math.floor(firstBeat));
     for (let beat = startBeat; beat <= lastBeat; beat++) {
       const y = this._yOfBeat(beat, nowBeat);
       const isMeasure = beat % 4 === 0;
-      ctx.strokeStyle = isMeasure ? "rgba(98, 236, 255, 0.55)" : "rgba(98, 236, 255, 0.15)";
-      ctx.lineWidth = isMeasure ? 2 : 1;
-      ctx.beginPath();
-      ctx.moveTo(left, y);
-      ctx.lineTo(left + fieldWidth, y);
-      ctx.stroke();
+      ctx.fillStyle = isMeasure ? "rgba(98, 236, 255, 0.6)" : "rgba(98, 236, 255, 0.3)";
+      this._gridLine(y, isMeasure ? 4 : 2);
       if (isMeasure) {
         ctx.fillStyle = "#8399b4";
-        ctx.textAlign = "right";
         ctx.fillText(String(beat / 4 + 1), left - 10, y);
       }
     }
 
-    // Finer grid and hover while editing
-    if (!this.playing) {
-      const snapBeats = this.snap / ROWS_PER_BEAT;
-      if (snapBeats * pixels >= 8 && this.snap < 48) {
-        ctx.lineWidth = 1;
-        const first = Math.max(0, Math.floor(firstBeat / snapBeats));
-        const last = Math.ceil(lastBeat / snapBeats);
-        ctx.globalAlpha = 0.28;
-        ctx.strokeStyle = snapColor(this.snap);
-        for (let k = first; k <= last; k++) {
-          const y = this._yOfBeat(k * snapBeats, nowBeat);
-          ctx.beginPath();
-          ctx.moveTo(left, y);
-          ctx.lineTo(left + fieldWidth, y);
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-      }
-    }
+    this._drawVoices(firstBeat, lastBeat, nowBeat);
 
     // Holds
     const nowRow = nowBeat * ROWS_PER_BEAT;
@@ -923,7 +974,7 @@ export class Playfield {
         if (ch === "F") { ctx.globalAlpha = 0.35; this._drawArrow(c, y, color); ctx.globalAlpha = 1; continue; }
         if (ch === "1" || ch === "2" || ch === "4" || ch === "L") {
           any = true;
-          this._drawArrow(c, y, ch === "2" ? "#3ddc84" : ch === "4" ? "#ffd60a" : color);
+          this._drawArrow(c, y, color);
           if (this.showFeet && rowFeet && rowFeet[c] !== "-") {
             const x = left + lane * (c + 0.5);
             const badge = Math.max(6, lane * 0.13);
@@ -979,7 +1030,7 @@ export class Playfield {
         const y = this._yOfBeat(this.hover.row / ROWS_PER_BEAT, nowBeat);
         ctx.globalAlpha = 0.35;
         if (this.tool === "mine") this._drawMine(this.hover.col, y);
-        else this._drawArrow(this.hover.col, y, this.tool === "roll" ? "#ffd60a" : quantColor(this.hover.row));
+        else this._drawArrow(this.hover.col, y, quantColor(this.hover.row));
         ctx.globalAlpha = 1;
       }
       // Current position marker
@@ -990,7 +1041,8 @@ export class Playfield {
       const label = `◀ ${SNAP_LABELS[this.snap] || this.snap + "/192"} ▶`;
       ctx.font = "bold 13px Bahnschrift, Segoe UI, sans-serif";
       const badgeWidth = ctx.measureText(label).width + 16;
-      const badgeX = left - 14 - badgeWidth;
+      const gutter = NUMBERS_WIDTH + (this._voicesShown() ? VOICES_WIDTH : 0);
+      const badgeX = Math.max(4, left - gutter - 8 - badgeWidth);
       ctx.fillStyle = "rgba(4, 8, 18, 0.9)";
       ctx.fillRect(badgeX, this.receptorY - 11, badgeWidth, 22);
       ctx.strokeStyle = snapTint;
