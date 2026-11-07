@@ -20,7 +20,7 @@ import traceback
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
 
 import numpy as np
 import soundfile as sf
@@ -28,7 +28,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import desktop, generate, library as songs_library, metrics, parity, rating, simfile
 from .simfile import Chart, ROWS_PER_MEASURE, Timing
@@ -224,6 +224,12 @@ class EstimatePayload(BaseModel):
     difficulties: list[DifficultyPayload]
 
 
+class ReadingPayload(BaseModel):
+    profile: Literal["tech", "double_step"] = "tech"
+    min_bpm: Optional[float] = Field(default=None, ge=0)  # no limit on this side when absent
+    max_bpm: Optional[float] = Field(default=None, ge=0)
+
+
 # ---------------------------------------------------------------------------
 # Serialization
 # ---------------------------------------------------------------------------
@@ -252,17 +258,28 @@ def _summary(entry: SongEntry) -> dict:
     }
 
 
-def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, rated: Optional[float] = None) -> dict:
-    counts, rows, annotations = parity.analyze(chart, timing)
-    stats = metrics.chart_stats(chart, timing)
-    if rated is None:
-        rated = rating.predict_meter(chart, timing)
+def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleStepProfile] = None) -> dict:
+    """What depends on the player: the foot on each note, and the techniques that makes."""
+    counts, rows, annotations = parity.analyze(chart, timing, profile=profile)
     feet = {}
     tech_rows = {}
     for row, notes in zip(rows, annotations):
         feet[row.row] = _feet_of(row)
         if notes:
             tech_rows[row.row] = notes
+    return {
+        "tech": {key: counts[key] for key in
+                 ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
+                  "kickswitches", "jacks", "brackets", "doublesteps")},
+        "feet": feet,
+        "tech_rows": tech_rows,
+    }
+
+
+def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, rated: Optional[float] = None) -> dict:
+    stats = metrics.chart_stats(chart, timing)
+    if rated is None:
+        rated = rating.predict_meter(chart, timing)
     return {
         "rated": round(rated, 2),
         "voice_share": generate.voice_share(analysis, chart),
@@ -275,13 +292,9 @@ def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, 
         },
         "nps": [round(value, 2) for value in stats.nps],
         "per_measure": stats.per_measure,
-        "tech": {key: counts[key] for key in
-                 ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
-                  "kickswitches", "jacks", "brackets", "doublesteps")},
         "theme_tech": metrics.theme_techniques(chart),
-        "feet": feet,
-        "tech_rows": tech_rows,
         "radar": metrics.radar_values(chart, timing, analysis.duration),
+        **_reading_dict(chart, timing),
     }
 
 
@@ -831,6 +844,17 @@ def update_chart(song_id: str, slot: str, payload: ChartPayload) -> dict:
     entry.reports[slot] = _report_dict(chart, timing, entry.analysis) | {
         "stream_flags": previous.get("stream_flags", [])}
     return {"report": entry.reports[slot], "meter": chart.meter}
+
+
+@app.post("/api/songs/{song_id}/charts/{slot}/reading")
+def chart_reading(song_id: str, slot: str, payload: ReadingPayload) -> dict:
+    """The feet and techniques of a chart for a player profile. Saved reports keep the reference one."""
+    entry = session.get(song_id)
+    chart = entry.charts.get(slot)
+    if chart is None or entry.analysis is None:
+        raise HTTPException(status_code=404, detail="Chart inconnue")
+    profile = parity.DoubleStepProfile(payload.min_bpm, payload.max_bpm) if payload.profile == "double_step" else None
+    return _reading_dict(chart, _timing_of(entry, chart), profile)
 
 
 @app.delete("/api/songs/{song_id}/charts/{slot}")

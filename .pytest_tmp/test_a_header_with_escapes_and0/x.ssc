@@ -1,0 +1,16 @@
+#TITLE:Re\:Start;
+#ARTIST:Someone;
+#MUSIC:song.ogg;
+#BPMS:0=120;
+// a comment
+#SUBTITLE:(feat. X);
+#NOTEDATA:;
+#STEPSTYPE:dance-single;
+#DIFFICULTY:Hard;
+#METER:9;
+#NOTES:
+1000
+0100
+0010
+0001
+;

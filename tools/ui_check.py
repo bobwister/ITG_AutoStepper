@@ -193,50 +193,60 @@ async def check_pip(page: Page, out: Path) -> None:
 
 async def check_pad_feet(page: Page) -> None:
     """A foot stays on its key until it leaves for its next arrow, lifts for a mine, or rests in a silence."""
-    # One row is 1/48 s here. Expected: for each column, its [start, end] spans.
-    # The last arrow of each chart is a silence too: its feet lift half a second later.
+    # One beat is 48 rows and lasts 1 s here, unless the case says otherwise: its last field is (bpm change in beats, bpm)
+    # pairs. Expected: for each column, its [start, end] spans. The end of a chart is a silence too: one more beat, and off.
     cases = [
         ("alternating feet", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "0100", "-l--"), (144, "0010", "--r-")], [],
-         [[[0, 2]], [[2, 3.5]], [[3, 3.5]], [[1, 3]]]),
+         [[[0, 1.92]], [[2, 4]], [[3, 4]], [[1, 2.92]]]),
         ("jump", [(0, "1001", "l--r"), (48, "0110", "-lr-")], [],
-         [[[0, 1]], [[1, 1.5]], [[1, 1.5]], [[0, 1]]]),
+         [[[0, 0.92]], [[1, 2]], [[1, 2]], [[0, 0.92]]]),
         ("bracket", [(0, "1100", "ll--"), (48, "0001", "---r"), (96, "0010", "--l-")], [],
-         [[[0, 2]], [[0, 2]], [[2, 2.5]], [[1, 2.5]]]),
+         [[[0, 1.92]], [[0, 1.92]], [[2, 3]], [[1, 3]]]),
         ("jack: the foot lifts just before landing again", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
-         [[[0, 0.94], [1, 1.5]], [], [], [[0.5, 1.5]]]),
+         [[[0, 0.94], [1, 2]], [], [], [[0.5, 2]]]),
         ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
-         [[[0, 1.94], [2, 3.5]], [[3, 3.5]], [], [[1, 2]]]),
+         [[[0, 1.94], [2, 4]], [[3, 4]], [], [[1, 1.92]]]),
         ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
-         [[[0, 3]], [[3, 3.5]], [], [[1, 3.5]]]),
+         [[[0, 2.92]], [[3, 4]], [], [[1, 4]]]),
         ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
-         [[[0, 2]], [[1, 2.5]], [], []]),
-        ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (60, "1000", "l---")], [],
-         [[[0, 0.65], [1.25, 1.75]], [], [], []]),
+         [[[0, 2]], [[1, 3]], [], []]),
+        ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (48, "1000", "l---")], [],
+         [[[0, 0.65], [1, 2]], [], [], []]),
         ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
          [[[0, 0.042]], [], [], []]),
-        ("mine elsewhere: the foot stays", [(0, "1000", "l---"), (36, "0M00", "----"), (60, "0100", "-l--")], [],
-         [[[0, 1.25]], [[1.25, 1.75]], [], []]),
+        ("mine elsewhere: the foot stays", [(0, "1000", "l---"), (24, "0M00", "----"), (48, "0100", "-l--")], [],
+         [[[0, 0.92]], [[1, 2]], [], []]),
         ("no analysis: the keys follow the notes", [(0, "1000", None), (48, "0100", None), (96, "1001", None)], [],
-         [[[0, 1], [2, 2.5]], [[1, 2]], [], [[2, 2.5]]]),
-        ("silence: both feet lift, half a second after the last arrow", [(0, "1000", "l---"), (24, "0001", "---r"), (192, "0100", "-l--")], [],
-         [[[0, 1]], [[4, 4.5]], [], [[0.5, 1]]]),
-        ("just short of a silence: the feet stay", [(0, "1000", "l---"), (24, "0001", "---r"), (94, "0100", "-l--")], [],
-         [[[0, 1.958]], [[1.958, 2.458]], [], [[0.5, 2.458]]]),
+         [[[0, 0.92], [2, 3]], [[1, 1.92]], [], [[2, 3]]]),
+        ("one arrow per beat is no silence: the feet stay", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "l---")], [],
+         [[[0, 1.94], [2, 3]], [], [], [[1, 3]]]),
+        ("just past one beat: a silence, feet up as that beat ends", [(0, "1000", "l---"), (49, "0001", "---r")], [],
+         [[[0, 1]], [], [], [[1.021, 2.021]]]),
+        ("silence: both feet lift one beat after the last arrow", [(0, "1000", "l---"), (24, "0001", "---r"), (192, "0100", "-l--")], [],
+         [[[0, 1.5]], [[4, 5]], [], [[0.5, 1.5]]]),
         ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
-         [[[0, 2.5]], [[6, 6.5]], [], []]),
+         [[[0, 3]], [[6, 7]], [], []]),
         ("a hold is no silence: the other foot stays", [(0, "0001", "---r"), (24, "2000", "l---"), (288, "3000", "----"), (312, "0100", "-l--")], [(0, 24, 288)],
-         [[[0.5, 6.5]], [[6.5, 7]], [], [[0, 7]]]),
+         [[[0.5, 6.5]], [[6.5, 7.5]], [], [[0, 7.5]]]),
         ("mine in a silence, foot already up", [(0, "1000", "l---"), (72, "M000", "----"), (192, "1000", "l---")], [],
-         [[[0, 0.5], [4, 4.5]], [], [], []]),
-        ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (24, "M000", "----"), (192, "1000", "l---")], [],
-         [[[0, 0.4], [4, 4.5]], [], [], []]),
+         [[[0, 1], [4, 5]], [], [], []]),
+        ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (48, "M000", "----"), (192, "1000", "l---")], [],
+         [[[0, 0.9], [4, 5]], [], [], []]),
+        ("slow tempo: two seconds per beat are still one beat", [(0, "1000", "l---"), (48, "0001", "---r"), (120, "0100", "-l--")], [],
+         [[[0, 4]], [[5, 7]], [], [[2, 4]]], [(0, 30)]),
+        ("fast tempo: the same chart, the same beats", [(0, "1000", "l---"), (48, "0001", "---r"), (120, "0100", "-l--")], [],
+         [[[0, 0.5]], [[0.625, 0.875]], [], [[0.25, 0.5]]], [(0, 240)]),
+        ("tempo change: the beat is that of the moment", [(0, "1000", "l---"), (120, "0100", "-l--")], [],
+         [[[0, 0.5]], [[2, 3]], [], []], [(0, 120), (1, 60)]),
     ]
-    for name, rows, holds, expected in cases:
+    for name, rows, holds, expected, *tempo in cases:
         feet = {row: foot for row, _, foot in rows if foot}
-        result = await page.eval(f"""import('/static/pad.js').then(({{ padSpans }}) => {{
+        config = {"offset": 0, "bpms": tempo[0] if tempo else [(0, 60)], "stops": [], "delays": [], "warps": []}
+        result = await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padSpans }}, {{ Timing }}]) => {{
           const rows = new Map({json.dumps([[row, line] for row, line, _ in rows])});
           const holds = {json.dumps([{"col": col, "head": head, "tail": tail} for col, head, tail in holds])};
-          return padSpans([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => row / 48)
+          const timing = new Timing({json.dumps(config)});
+          return padSpans([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48))
             .map((spans) => spans.map((span) => span.map((second) => +second.toFixed(3))));
         }})""")
         expect(result == expected, f"{name} {result}")
@@ -251,20 +261,20 @@ async def check_pad_lights(page: Page, out: Path) -> None:
       const down = (col, second) => isDown(f.padSpans[col], second + 0.001);
       const seen = {{ notes: 0, notesOff: 0, mines: 0, minesDown: 0, waits: 0, waitsOff: 0, silences: 0, silencesDown: 0 }};
       const last = {{}}, mined = [-1, -1, -1, -1], landed = [-1, -1, -1, -1];
-      // In a silence, from a little after the feet were due to lift, no key is down.
+      // In a silence, once its beat is over, no key is down.
       const noteRows = f.sortedRows.filter((row) => /[124]/.test(f.rows.get(row)));
-      const busyUntil = (row) => Math.max(secondOf(row), ...f.holds.filter((h) => h.head <= row).map((h) => secondOf(h.tail)));
+      const busyUntil = (row) => Math.max(row, ...f.holds.filter((h) => h.head <= row).map((h) => h.tail));
       noteRows.forEach((row, index) => {{
-        const next = noteRows[index + 1], from = busyUntil(row);
-        if (next !== undefined && secondOf(next) - from < 1.5) return;
+        const next = noteRows[index + 1], until = busyUntil(row);
+        if (next !== undefined && next - until <= 48) return;
         seen.silences++;
-        if ([0, 1, 2, 3].some((c) => down(c, from + 0.6))) seen.silencesDown++;
+        if ([0, 1, 2, 3].some((c) => down(c, secondOf(until + 48)))) seen.silencesDown++;
       }});
       let lastNote = null, rested = -1;
       for (const row of f.sortedRows) {{
         const line = f.rows.get(row), feet = f.report.feet[row] || '----', second = secondOf(row);
         if (/[124]/.test(line)) {{
-          if (lastNote !== null && second - secondOf(lastNote) >= 1.5) rested = row;
+          if (lastNote !== null && row - lastNote > 48) rested = row;
           lastNote = row;
         }}
         for (let c = 0; c < 4; c++) {{
@@ -301,8 +311,7 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     expect(found["notes"] > 100 and found["notesOff"] == 0, "every note has its key down")
     expect(found["mines"] > 0 and found["minesDown"] == 0, "no foot on a key when a mine reaches it")
     expect(found["waits"] > 100 and found["waitsOff"] == 0, "a key stays down until its foot moves on")
-    # The end of the chart always counts: there is at least that one.
-    expect(found["silences"] > 0 and found["silencesDown"] == 0, "no key down in a silence")
+    expect(found["silences"] > 1 and found["silencesDown"] == 0, "no key down in a silence")
 
     # What the page shows follows that, key by key. The image of each column is checked here too.
     lit_keys = """[...document.querySelectorAll('.pip-key')]
@@ -326,6 +335,79 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     await page.wait(f"{field}.padLights.every((level) => level === 0)", 3, "all keys off before the first note")
     expect(await page.eval(lit_keys) == [], "no key shown lit before the first note")
     await page.eval(f"(() => {{ {field}.cursorBeat = {cursor}; {field}.dirty = true; }})()")
+
+
+async def check_player_profile(page: Page, out: Path) -> None:
+    """A profile changes the feet and techniques on screen and holds through an edit. Tech gives the reference back."""
+    field = "window.__autostepper.field"
+    feet = f"JSON.stringify({field}.report.feet)"
+    tags = f"Object.values({field}.report.tech_rows).flat()"
+    spans = f"JSON.stringify({field}.padSpans)"
+    limit = "(id) => document.getElementById(id).value"
+
+    async def type_limit(element: str, value: str) -> None:
+        await page.eval(f"""(() => {{
+          const e = document.getElementById('{element}');
+          e.focus();
+          e.value = '{value}';
+          e.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          e.blur();
+        }})()""")
+
+    expect(await page.eval("window.__autostepper.state.profile.name") == "tech", "Tech by default")
+    expect(await page.eval("document.querySelector('.profile-option.active').dataset.profile") == "tech", "Tech shown as chosen")
+    expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no BPM limits for Tech")
+    reference, reference_tags, reference_spans = await page.eval(f"[{feet}, {tags}, {spans}]")
+    expect("XO" in reference_tags, "this chart has crossovers to replace")
+
+    await page.click('.profile-option[data-profile="double_step"]')
+    await page.wait(f"{feet} !== {json.dumps(reference)}", 15, "the feet follow the profile")
+    expect(not await page.eval("document.getElementById('profile-bpm').hidden"), "BPM limits for Double Step")
+    expect(await page.eval(f"[({limit})('profile-min'), ({limit})('profile-max')]") == ["120", "200"], "limits by default")
+    expect("120 BPM ou moins" in await page.eval("document.getElementById('profile-note').textContent"), "the note says what the limits do")
+
+    await type_limit("profile-max", "0")
+    await page.wait(f"{field}.report.tech.crossovers === 0", 15, "no limit left to play crossovers in")
+    await asyncio.sleep(0.4)
+    await page.screenshot(out / "08_profile_double_step.png")
+    shown = await page.eval(tags)
+    expect("XO" not in shown and "SS" not in shown and "DS" in shown, "double steps in place of the technique")
+    expect(await page.eval("document.querySelector('#tech-grid b').firstChild.textContent") == "0", "the balance counts them")
+    expect(await page.eval(spans) != reference_spans, "the pad follows the feet")
+
+    # An edit is analysed under the same profile, with no moment under another one.
+    steps = await page.eval(f"{field}.report.stats.steps")
+    await page.eval(f"""(() => {{
+      const f = {field};
+      for (let row = f._cursorRow() + 480; ; row += 12) {{
+        if (!f.rows.has(row) && !f.holds.some((h) => row >= h.head && row <= h.tail)) {{ f.toggleNote(row, 0); return true; }}
+      }}
+    }})()""")
+    await page.wait(f"{field}.report.stats.steps === {steps} + 1", 15, "an edit is read under the profile")
+    expect(await page.eval(f"{field}.report.tech.crossovers") == 0, "still no crossover after an edit")
+    await page.eval(f"{field}.undo(); true")
+    await page.wait(f"{field}.report.stats.steps === {steps}", 15, "and so is its undo")
+
+    # Another chart, then this one again.
+    await page.click('.chart-tab[data-slot="Hard"]')
+    await page.wait(f"Object.keys({field}.report.feet).length > 0 && {field}.report.tech.crossovers === 0", 15, "another chart under the profile")
+    await page.click('.chart-tab[data-slot="Challenge"]')
+    await page.wait(f"Object.keys({field}.report.feet).length > 0 && {field}.report.tech.crossovers === 0", 15, "back on this chart under the profile")
+
+    await type_limit("profile-min", "")
+    await type_limit("profile-max", "")
+    await page.wait(f"{feet} === {json.dumps(reference)}", 15, "empty limits: the reference reading")
+    expect("Aucune limite" in await page.eval("document.getElementById('profile-note').textContent"), "the note says so")
+
+    await type_limit("profile-min", "120")
+    await type_limit("profile-max", "200")
+    await page.wait("window.__autostepper.state.profile.maxBpm === 200 && window.__autostepper.state.profile.minBpm === 120", 5, "limits set again")
+    expect(await page.eval("JSON.parse(localStorage.getItem('autostepper.profile.v1')).name") == "double_step", "the profile is kept for next time")
+    await page.click('.profile-option[data-profile="tech"]')
+    await page.wait(f"{feet} === {json.dumps(reference)}", 15, "Tech gives the reference back")
+    expect(await page.eval(tags) == reference_tags, "with its techniques")
+    expect(await page.eval(spans) == reference_spans, "and the pad")
+    expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no more BPM limits")
 
 
 async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
@@ -371,6 +453,7 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     }})()""")
     await page.wait(f"{field}.report.stats.steps === {before} + 1", 15, "analysis updated after an edit")
     await page.wait(f"{SELECTED}.exportable && !document.getElementById('btn-export').disabled", 15, "song to save once edited")
+    await check_player_profile(page, out)
 
     export_dir = out / "export_opened"
     await page.eval(f"""(() => {{ const e = document.getElementById('output-dir'); e.value = {json.dumps(str(export_dir))}; e.dispatchEvent(new Event('change')); return true; }})()""")

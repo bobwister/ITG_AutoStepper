@@ -359,3 +359,37 @@ def test_a_broken_file_lands_in_the_queue_as_an_error(client, tmp_path):
     detail = wait(client, entry.id)
     assert detail["status"] == "error" and detail["label"] == "Chart illisible"
     assert client.delete(f"/api/songs/{entry.id}").status_code == 200
+
+
+CROSSING = [[192, "1000"], [204, "0010"], [216, "0100"], [228, "1000"]]
+
+
+def test_a_profile_reads_a_chart_without_touching_its_report(client, opened):
+    song = opened["id"]
+    assert client.put(f"/api/songs/{song}/charts/Hard", json={"rows": CROSSING}).status_code == 200
+    reference = client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"]
+    assert reference["tech"]["crossovers"] == 1
+
+    route = f"/api/songs/{song}/charts/Hard/reading"
+    tech = client.post(route, json={"profile": "tech", "min_bpm": 120, "max_bpm": 200}).json()
+    assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows")}
+
+    # 16ths at 140 BPM: between these two limits, the player plays the crossover.
+    between = client.post(route, json={"profile": "double_step", "min_bpm": 120, "max_bpm": 200}).json()
+    assert between == tech
+
+    double_step = client.post(route, json={"profile": "double_step", "min_bpm": 120, "max_bpm": 140}).json()
+    assert double_step["tech"]["crossovers"] == 0 and double_step["tech"]["doublesteps"] == 1
+    assert double_step["feet"]["228"] == "l---" and tech["feet"]["228"] == "r---"
+    assert double_step["tech_rows"]["228"] == ["DS"] and tech["tech_rows"]["228"] == ["XO"]
+
+    # An empty field is no limit on that side.
+    assert client.post(route, json={"profile": "double_step"}).json() == tech
+    assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == reference
+
+
+def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):
+    song = opened["id"]
+    assert client.post(f"/api/songs/{song}/charts/Beginner/reading", json={}).status_code == 404
+    assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "jacks"}).status_code == 422
+    assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "double_step", "max_bpm": -1}).status_code == 422

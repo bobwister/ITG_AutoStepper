@@ -1,5 +1,8 @@
 """Foot assignment and technique counts on small, hand-checked patterns."""
 import random
+from pathlib import Path
+
+import pytest
 
 from autostepper import metrics, parity, simfile
 
@@ -98,9 +101,9 @@ FOOTSWITCH_STREAM = "L D U U D D U U LD D U U D D U U D D U U L D U U LD D U U L
 FOOTSWITCH_FEET = "G D G D G D G D G D G D G D G D G D G D G D G D G D G D G".split()
 
 
-def feet_of(chart: simfile.Chart, timing=TIMING_140, engine: bool = False) -> list[str]:
+def feet_of(chart: simfile.Chart, timing=TIMING_140, engine: bool = False, profile=None) -> list[str]:
     """One entry per row: the feet hitting its notes, "G", "D" or "GD" for a jump."""
-    _, rows, _ = parity.analyze(chart, timing, engine=engine)
+    _, rows, _ = parity.analyze(chart, timing, engine=engine, profile=profile)
     feet = []
     for row in rows:
         hit = {row.columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE) for c in range(4) if row.note_mask & (1 << c)}
@@ -1038,6 +1041,36 @@ def test_jump_with_a_note_right_after_it_stays_a_jump_when_its_foot_has_just_pla
     assert feet_of(chart)[3] == "GD"
 
 
+# The start of measure 115 of One Winged Angel (Challenge), as read by a player: a bracket on [HD] would
+# only move the double step to the next Left, while a jump spares it, in a chart tagged JU+.
+TIMING_123 = simfile.Timing(offset=0.0, bpms=[(0.0, 123.0)])
+JUMP_IN_A_ROUGH_STREAM = ((192, "0001"), (204, "1000"), (216, "0011"), (228, "0100"), (240, "1000"), (252, "0010"))
+
+
+def test_jump_with_a_note_right_after_it_stays_a_jump_when_a_bracket_would_not_spare_a_double_step():
+    chart = chart_of(JUMP_IN_A_ROUGH_STREAM)
+    counts, rows, _ = parity.analyze(chart, TIMING_123)
+    assert not rows[2].bracket_wanted
+    assert feet_of(chart, TIMING_123) == "D G GD D G D".split()
+    assert counts["crossovers"] == 0
+
+
+def test_a_bracket_needs_a_pair_after_it_to_land_on_the_wrong_foot():
+    # With a second Left, the sideswitch corrects the crossover: this is measure 70 of Resurrection.
+    lines = JUMP_IN_A_ROUGH_STREAM[:5] + ((252, "1000"), (264, "0001"))
+    _, rows, _ = parity.analyze(chart_of(lines), TIMING_123)
+    assert rows[2].bracket_wanted
+    assert feet_of(chart_of(lines), TIMING_123) == "D G D G D G D".split()
+
+
+def test_a_bracket_that_lands_on_the_right_foot_needs_no_pair():
+    # Up alternates from the bracket and the left foot lands on Left.
+    chart = chart_from("D G".replace("G", "L").replace("D", "R") + " UR D U L")
+    _, rows, _ = parity.analyze(chart, TIMING_140)
+    assert rows[2].bracket_wanted
+    assert feet_of(chart)[2] == "D"
+
+
 def test_jump_with_a_note_on_its_own_arrow_after_it_is_left_alone():
     _, rows, _ = parity.analyze(chart_from("R L UR U R"), TIMING_140)
     assert not rows[2].bracket_wanted
@@ -1063,6 +1096,37 @@ def test_opposite_jumps_in_8ths_are_brackets_and_the_next_one_on_the_same_side_t
 
 def test_opposite_jumps_read_the_same_when_mirrored():
     assert feet_of(chart_of(mirrored_lines(SKA_CHA_CHA_61)), TIMING_152) == swapped("D D D D G G D".split())
+
+
+# Measures 29 and 30 of Bowser Road (Hard 13), as read by a player: the left foot played last, so [HD] is
+# a bracket of the right foot, 0.44 s before the bracket of the left foot.
+TIMING_135 = simfile.Timing(offset=0.0, bpms=[(0.0, 135.0)])
+BOWSER_ROAD_30 = ((328, "0001"), (336, "0100"), (384, "0011"), (432, "1100"), (480, "0001"), (492, "0100"), (504, "0001"),
+                  (516, "1000"))
+
+
+def test_jump_far_before_its_opposite_bracket_is_one_too_when_the_other_foot_played_last():
+    chart = chart_of(BOWSER_ROAD_30)
+    _, _, annotations = parity.analyze(chart, TIMING_135)
+    assert feet_of(chart, TIMING_135) == "D G D G D G D G".split()
+    assert annotations[2] == annotations[3] == ["BR"]
+
+
+def test_jump_far_before_its_opposite_bracket_stays_a_jump_when_its_foot_played_last():
+    chart = chart_of(((168, "1000"), (192, "1100"), (240, "0011"), (264, "1000")))
+    _, rows, _ = parity.analyze(chart, TIMING)
+    assert not rows[1].bracket_wanted
+    assert feet_of(chart, TIMING) == "G GD D G".split()
+
+
+# Measure 26 of Seagull (Challenge), as read by a player: the Left after the bracket stays on the left
+# foot, since the Right that comes next is for the right foot.
+TIMING_156_5 = simfile.Timing(offset=0.0, bpms=[(0.0, 156.521)])
+SEAGULL_26 = ((192, "0001"), (204, "0020"), (228, "1130"), (264, "4000"), (288, "3001"), (336, "0010"))
+
+
+def test_a_left_after_a_bracket_stays_on_the_left_foot_before_a_right():
+    assert feet_of(chart_of(SEAGULL_26), TIMING_156_5)[2:5] == ["G", "G", "D"]
 
 
 def test_jump_far_from_a_bracket_on_the_same_side_is_left_alone():
@@ -1153,3 +1217,152 @@ def test_a_jump_on_the_arrow_of_the_note_before_it_is_no_double_step_when_it_mus
     assert feet_of(chart_of(SKA_CHA_CHA_61), TIMING_152)[:3] == ["D", "D", "D"]
     counts, _, _ = parity.analyze(chart_of(SKA_CHA_CHA_61), TIMING_152)
     assert counts["sideswitches"] == 0
+
+
+# Player profiles. "L U D L" alternates into a crossover on its last note.
+ALWAYS = parity.DoubleStepProfile(min_bpm=None, max_bpm=0.0)
+CROSSOVERS = "L U D L U D L U D L"
+
+
+def timing_at(bpm: float) -> simfile.Timing:
+    return simfile.Timing(offset=0.0, bpms=[(0.0, bpm)])
+
+
+def profile_counts(arrows: str, profile, bpm: float = 150.0, rows_per_step: int = 12) -> dict:
+    return parity.analyze(chart_from(arrows, rows_per_step), timing_at(bpm), profile=profile)[0]
+
+
+@pytest.mark.parametrize("profile, bpm, beats, avoided", [
+    # As the settings are explained: 200 BPM max avoids 16ths at 200 BPM or more, and 32nds at 100 BPM.
+    (parity.DoubleStepProfile(None, 200.0), 200.0, 0.25, True),
+    (parity.DoubleStepProfile(None, 200.0), 240.0, 0.25, True),
+    (parity.DoubleStepProfile(None, 200.0), 100.0, 0.125, True),
+    (parity.DoubleStepProfile(None, 200.0), 199.0, 0.25, False),
+    # 100 BPM min avoids 16ths at 100 BPM or less, and 8ths at 200 BPM or less.
+    (parity.DoubleStepProfile(100.0, None), 100.0, 0.25, True),
+    (parity.DoubleStepProfile(100.0, None), 80.0, 0.25, True),
+    (parity.DoubleStepProfile(100.0, None), 200.0, 0.5, True),
+    (parity.DoubleStepProfile(100.0, None), 150.0, 0.5, True),
+    (parity.DoubleStepProfile(100.0, None), 101.0, 0.25, False),
+    (parity.DoubleStepProfile(100.0, None), 201.0, 0.5, False),
+    # Between the two, the player plays the technique. No limit is no limit.
+    (parity.DoubleStepProfile(120.0, 200.0), 150.0, 0.25, False),
+    (parity.DoubleStepProfile(None, None), 400.0, 0.25, False),
+    (parity.DoubleStepProfile(None, None), 20.0, 0.25, False),
+])
+def test_the_speeds_of_a_profile_are_those_of_16ths(profile, bpm, beats, avoided):
+    assert profile.avoids(beats * 60.0 / bpm) == avoided
+
+
+@pytest.mark.parametrize("bpm", [120.0, 150.0, 170.0, 187.0, 200.0, 240.0])
+def test_a_limit_counts_at_exactly_its_bpm_all_along_a_chart(bpm):
+    # Gaps carry float noise that depends on their place in the chart.
+    chart = chart_from(" ".join(["L D U R"] * 40))
+    _, rows, _ = parity.analyze(chart, timing_at(bpm), profile=parity.DoubleStepProfile(None, bpm))
+    assert all(row.avoids_tech for row in rows[1:])
+    _, rows, _ = parity.analyze(chart, timing_at(bpm), profile=parity.DoubleStepProfile(bpm, None))
+    assert all(row.avoids_tech for row in rows[1:])
+
+
+def test_a_crossover_becomes_a_double_step_on_the_same_note():
+    chart = chart_from("L U D L")
+    assert parity.analyze(chart, TIMING)[2][3] == ["XO"]
+    assert feet_of(chart, TIMING) == ["G", "D", "G", "D"]
+    assert parity.analyze(chart, TIMING, profile=ALWAYS)[2][3] == ["DS"]
+    assert feet_of(chart, TIMING, profile=ALWAYS) == ["G", "D", "G", "G"]
+
+
+def test_after_a_double_step_the_feet_alternate_again():
+    # No foot plays three notes in a row, and each double step lands on a side arrow.
+    assert feet_of(chart_from("R D L U R"), TIMING, profile=ALWAYS) == ["D", "G", "G", "D", "D"]
+    assert feet_of(chart_from("D U L D R U L D R"), TIMING, profile=ALWAYS) == ["G", "D", "G", "D", "D", "G", "G", "D", "D"]
+
+
+def test_a_max_bpm_only_replaces_what_goes_at_least_that_fast():
+    limit = parity.DoubleStepProfile(None, 200.0)
+    assert profile_counts(CROSSOVERS, limit, bpm=200.0)["crossovers"] == 0
+    assert profile_counts(CROSSOVERS, limit, bpm=100.0, rows_per_step=6)["crossovers"] == 0
+    reference = counts_of(CROSSOVERS)
+    assert reference["crossovers"] > 0
+    assert profile_counts(CROSSOVERS, limit, bpm=150.0)["crossovers"] == reference["crossovers"]
+    assert profile_counts(CROSSOVERS, limit, bpm=199.0)["crossovers"] > 0
+
+
+def test_a_min_bpm_only_replaces_what_goes_at_most_that_fast():
+    limit = parity.DoubleStepProfile(100.0, None)
+    assert profile_counts(CROSSOVERS, limit, bpm=100.0)["crossovers"] == 0
+    assert profile_counts(CROSSOVERS, limit, bpm=200.0, rows_per_step=24)["crossovers"] == 0
+    assert profile_counts(CROSSOVERS, limit, bpm=101.0)["crossovers"] > 0
+
+
+def test_a_sideswitch_stays_on_its_foot():
+    # The pair on Right goes to the foot of its side: a jack there, and the double step on the way in.
+    arrows = "L D R R U L"
+    assert counts_of(arrows)["sideswitches"] == 1
+    counts = profile_counts(arrows, ALWAYS)
+    assert counts["sideswitches"] == 0 and counts["crossovers"] == 0
+    assert feet_of(chart_from(arrows), TIMING, profile=ALWAYS) == ["G", "D", "D", "D", "G", "G"]
+
+
+def test_a_double_step_replacing_a_crossover_counts_however_slow():
+    # Quarter notes at 100 BPM: 0.6 s apart, far above the engine's cutoff for a double step.
+    chart = chart_from("L U D L", 48)
+    assert parity.analyze(chart, timing_at(100.0))[2][3] == ["XO"]
+    assert parity.analyze(chart, timing_at(100.0), profile=ALWAYS)[2][3] == ["DS"]
+
+
+def test_the_free_foot_under_a_hold_is_no_double_step_however_slow():
+    chart = chart_of(((192, "2000"), (240, "0001"), (288, "0010"), (336, "0001"), (384, "3000"), (432, "0010")))
+    assert parity.analyze(chart, timing_at(100.0), profile=ALWAYS)[0]["doublesteps"] == 0
+
+
+def test_a_new_start_is_not_avoided():
+    chart = chart_from("L " + ". " * 40 + "R")
+    _, rows, _ = parity.analyze(chart, TIMING, profile=ALWAYS)
+    assert rows[1].new_start and not rows[1].avoids_tech
+
+
+def test_no_limit_is_the_reference_reading():
+    for arrows in (CROSSOVERS, FOOTSWITCH_STREAM, "L D R R U L", "L UR D L L R"):
+        chart = chart_from(arrows)
+        assert feet_of(chart, TIMING, profile=parity.DoubleStepProfile(None, None)) == feet_of(chart, TIMING)
+        reference = parity.analyze(chart, TIMING)
+        assert parity.analyze(chart, TIMING, profile=parity.DoubleStepProfile(None, None))[0] == reference[0]
+
+
+@pytest.mark.parametrize("arrows", [CROSSOVERS, "R D L U R", "L D R R U L", "L UR D L L R", "D U L D R U L D R"])
+def test_a_chart_and_its_mirror_read_the_same(arrows):
+    # Up and Down stay put: both feet reach them alike.
+    assert feet_of(chart_from(mirrored(arrows)), TIMING, profile=ALWAYS) == swapped(feet_of(chart_from(arrows), TIMING, profile=ALWAYS))
+
+
+def test_a_hold_head_takes_the_foot_that_frees_the_other_one():
+    # Alternating puts the left foot on the hold, which forces the right one across to Left.
+    chart = chart_of(((192, "0001"), (216, "0200"), (240, "1000"), (264, "0300")))
+    assert feet_of(chart, TIMING) == ["D", "G", "D"]
+    assert parity.analyze(chart, TIMING)[0]["crossovers"] == 1
+    assert feet_of(chart, TIMING, profile=ALWAYS) == ["D", "D", "G"]
+    assert parity.analyze(chart, TIMING, profile=ALWAYS)[0]["crossovers"] == 0
+
+
+def test_a_hold_never_changes_foot_to_avoid_a_crossover():
+    # A bracket of the right foot on the jump leaves the left one free: no need to touch the hold.
+    chart = chart_of(((192, "0201"), (216, "1000"), (240, "0300")))
+    counts, rows, _ = parity.analyze(chart, TIMING, profile=ALWAYS)
+    assert counts["crossovers"] == 0
+    assert feet_of(chart, TIMING, profile=ALWAYS) == ["D", "G"]
+    assert rows[1].columns[1] == rows[0].columns[1]
+
+
+def test_a_row_that_is_both_sideswitch_and_crossover_is_labelled_ss_only():
+    # Measure 37 of SPIDER (control freak), Expert 12: the first sideswitch of the figure also uncrosses the feet.
+    simfile_path = Path(r"C:\Jeux\ITGmania\Songs\ITL Online 2026 Unlocks\[12] SPIDER (SX) [cmmf]\SPIDER (control freak).ssc")
+    if not simfile_path.exists():
+        pytest.skip("SPIDER is not in the library")
+    song = simfile.load(simfile_path)
+    chart = next(c for c in song.charts if c.meter == 12 and c.steps_type.endswith("single"))
+    counts, rows, annotations = parity.analyze(chart, song.chart_timing(chart))
+    assert not any("SS" in tech and "XO" in tech for tech in annotations)
+    assert counts["crossovers"] == counts["full_crossovers"] + counts["half_crossovers"]
+    assert counts["crossovers"] == sum("XO" in tech for tech in annotations)
+    assert annotations[[row.row for row in rows].index(7152)] == ["SS"]

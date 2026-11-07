@@ -26,6 +26,7 @@ const SECTION_COLORS = { intro: "#3f5f86", calm: "#2d6f8f", verse: "#3a7d6b", bu
 const SECTION_NAMES = { intro: "Intro", calm: "Calme", verse: "Couplet", build: "Montée", drop: "Drop / refrain", outro: "Fin" };
 const SETTINGS_KEY = "autostepper.settings.v1";
 const PIP_KEY = "autostepper.pip.v1";
+const PROFILE_KEY = "autostepper.profile.v1";
 
 const $ = (id) => document.getElementById(id);
 const api = async (path, options = {}) => {
@@ -47,6 +48,7 @@ const state = {
   detail: null,
   detailKey: "",
   settings: loadSettings(),
+  profile: loadProfile(),
   config: {},
   editSlot: null,
   editSongId: null,
@@ -82,6 +84,12 @@ function loadSettings() {
 
 function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch { /* per-viewer convenience only */ }
+}
+
+function loadProfile() {
+  const profile = { name: "tech", minBpm: 120, maxBpm: 200 };
+  try { Object.assign(profile, JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}")); } catch { /* storage may be unavailable: defaults are fine */ }
+  return profile;
 }
 
 function toast(message, kind = "") {
@@ -816,7 +824,11 @@ function syncEditorWithDetail() {
   // A regenerated chart replaces what's on screen, but not while edits are saving.
   const signature = JSON.stringify(data.rows.slice(0, 40)) + data.rows.length;
   if (signature !== state.loadedSignature && !saveTimer) loadChartIntoEditor(state.editSlot);
-  else { field.setTiming(chartTiming(data)); renderEditorStats(data.report, data); }
+  else {
+    field.setTiming(chartTiming(data));
+    if (state.profile.name === "tech") renderEditorStats(data.report, data);
+    else showReading(data);
+  }
   fillTiming();
 }
 
@@ -828,8 +840,10 @@ function loadChartIntoEditor(slot) {
   const data = detail.chart_data[slot];
   const info = slotInfo(slot);
   state.loadedSignature = JSON.stringify(data.rows.slice(0, 40)) + data.rows.length;
+  // Under another profile, no marks at all until they come, rather than those of another player.
+  const report = state.profile.name === "tech" ? data.report : { ...data.report, feet: {}, tech_rows: {} };
   field.load({
-    rows: data.rows, timing: chartTiming(data), report: data.report,
+    rows: data.rows, timing: chartTiming(data), report,
     color: info.hex, duration: detail.duration, voices: detail.analysis ? detail.analysis.voices : null,
   });
   $("edit-meter").value = data.meter;
@@ -837,8 +851,79 @@ function loadChartIntoEditor(slot) {
   $("edit-credit").value = data.credit || detail.credit || "";
   fillTiming();
   renderChartTabs();
-  renderEditorStats(data.report, data);
+  renderEditorStats(report, data);
   drawTimeline();
+  if (state.profile.name !== "tech") showReading(data);
+}
+
+// ---------------------------------------------------------------- player profile
+// A chart's report is always the reference reading (TECH): another profile only replaces what depends on the feet.
+let readingRequest = 0;
+
+/** Puts the chart being edited on screen as the chosen profile reads it. */
+async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
+  if (!data) return;
+  const request = ++readingRequest;
+  const reference = data.report;
+  let report = reference;
+  if (state.profile.name !== "tech") {
+    const { name, minBpm, maxBpm } = state.profile;
+    try {
+      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, min_bpm: minBpm, max_bpm: maxBpm });
+      report = { ...reference, ...reading };
+    } catch (error) {
+      if (request === readingRequest) toast(`Lecture du profil impossible : ${error.message}`, "error");
+      return;
+    }
+    // Another chart or setting since this was asked, or other notes.
+    if (request !== readingRequest || data.report !== reference) return;
+  }
+  field.setReport(report);
+  renderEditorStats(report, data);
+}
+
+function renderProfile() {
+  const { name, minBpm, maxBpm } = state.profile;
+  for (const option of document.querySelectorAll(".profile-option")) {
+    const chosen = option.dataset.profile === name;
+    option.classList.toggle("active", chosen);
+    option.setAttribute("aria-checked", String(chosen));
+  }
+  $("profile-bpm").hidden = name !== "double_step";
+  // While typing, what is in the field may not be a value yet.
+  if (document.activeElement !== $("profile-min")) $("profile-min").value = minBpm ?? "";
+  if (document.activeElement !== $("profile-max")) $("profile-max").value = maxBpm ?? "";
+  const limits = [];
+  if (minBpm !== null) limits.push(`à ${minBpm} BPM ou moins`);
+  if (maxBpm !== null) limits.push(`à ${maxBpm} BPM ou plus`);
+  $("profile-note").textContent = name === "tech" ? "Toute la technique, telle qu'analysée : c'est le marquage de référence."
+    : limits.length ? `XO et SS remplacés par des DS en 16th ${limits.join(" et ")}, et à la même vitesse dans les autres rythmes.`
+      : "Aucune limite : même lecture que le profil Tech.";
+}
+
+function chooseProfile(changes) {
+  Object.assign(state.profile, changes);
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(state.profile)); } catch { /* per-viewer convenience only */ }
+  renderProfile();
+  showReading();
+}
+
+function bindProfile() {
+  for (const option of document.querySelectorAll(".profile-option")) {
+    option.addEventListener("click", () => chooseProfile({ name: option.dataset.profile }));
+  }
+  const bindLimit = (id, key) => {
+    let typing = null;
+    $(id).addEventListener("input", (e) => {
+      clearTimeout(typing);
+      const value = e.target.value === "" ? null : Math.max(0, Number(e.target.value));
+      typing = setTimeout(() => chooseProfile({ [key]: value }), 250);
+    });
+    $(id).addEventListener("blur", renderProfile);
+  };
+  bindLimit("profile-min", "minBpm");
+  bindLimit("profile-max", "maxBpm");
+  renderProfile();
 }
 
 function fillTiming() {
@@ -926,9 +1011,8 @@ async function saveEditedChart() {
     if (state.editSongId !== songId) return;
     state.loadedSignature = JSON.stringify(rows.slice(0, 40)) + rows.length;
     if (state.editSlot === slot) {
-      field.setReport(result.report);
-      renderEditorStats(result.report, data);
       renderChartTabs();
+      await showReading(data);
     }
   } catch (error) { toast(`Enregistrement impossible : ${error.message}`, "error"); }
 }
@@ -1037,6 +1121,7 @@ function bindEditor() {
   $("show-tech").addEventListener("change", (e) => { field.showTech = e.target.checked; field.dirty = true; });
   $("show-voices").addEventListener("change", (e) => { field.showVoices = e.target.checked; field.dirty = true; });
   bindPip();
+  bindProfile();
   $("snap").addEventListener("change", (e) => {
     field.setSnap(Number(e.target.value));
     e.target.blur(); // keep Left/Right free for cycling the grid

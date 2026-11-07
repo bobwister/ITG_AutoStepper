@@ -32,7 +32,7 @@ from .stepper import ARROWS, RowPlan, Stepper, TechTargets, arrows_to_line, load
 MODELS_DIR = Path(__file__).parent / "models"
 
 # The game's slots, with their name in the interface.
-SLOT_NAMES = {"Beginner": "DÃ©butant", "Easy": "Facile", "Medium": "Medium", "Hard": "Hard", "Challenge": "Expert", "Edit": "Edit"}
+SLOT_NAMES = {"Beginner": "Débutant", "Easy": "Facile", "Medium": "Medium", "Hard": "Hard", "Challenge": "Expert", "Edit": "Edit"}
 
 # How far the level may push the chart above what the music calls for.
 MAX_DENSITY = 1.6
@@ -262,9 +262,9 @@ def analyze_song(path: str | Path, progress: Optional[Callable[[float, str], Non
     y, sr = audio.load_audio(path)
     report(0.10, "Spectrogramme")
     spectral = audio.compute_spectral(y, sr, progress=lambda f: report(0.10 + 0.33 * f, "Spectrogramme"))
-    report(0.45, "SÃ©paration des voix")
+    report(0.45, "Séparation des voix")
     separated = layer_analysis.analyze(y, sr)
-    report(0.62, "DÃ©tection du BPM et de l'offset")
+    report(0.62, "Détection du BPM et de l'offset")
     if forced_timing is None:
         tempo = audio.estimate_tempo(spectral)
         timing = Timing(offset=tempo.offset, bpms=tempo.bpms)
@@ -327,7 +327,7 @@ def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarra
     extractor = features.FeatureExtractor(spectral)
     last_beat = timing.sec_to_beat(spectral.duration)
     last_row = int(last_beat * ROWS_PER_BEAT)
-    report(0.80, "Ã‰criture de la partition")
+    report(0.80, "Écriture de la partition")
     score = score_module.build_score(separated, timing, last_row)
     context = features.ScoreContext(score)
     rows = features.candidate_rows(score, last_row)
@@ -348,7 +348,7 @@ def _finish_analysis(path: Path, spectral: audio.Spectral, y: Optional[np.ndarra
 
     title, artist = read_tags(path)
     natural = _natural_meter(base_x, spectral.duration)
-    report(0.95, "Analyse terminÃ©e")
+    report(0.95, "Analyse terminée")
     return SongAnalysis(
         path=path, title=title, artist=artist, duration=spectral.duration, timing=timing,
         tempo_confidence=confidence, tempo_candidates=candidates, silences=silences,
@@ -1207,12 +1207,12 @@ def generate_chart(analysis: SongAnalysis, request: ChartRequest,
         report_progress(0.25 + 0.05 * iteration, "Calibrage du niveau")
     _, density, plans, stream_flags = best
 
-    report_progress(0.5, "Choix des flÃ¨ches")
+    report_progress(0.5, "Choix des flèches")
     stepper = Stepper(meter=meter, targets=targets, seed=request.seed)
     arrows = stepper.run(plans)
     _repeat_targets(plans, arrows, analysis, request.seed)
     if any(plan.target for plan in plans):
-        report_progress(0.75, "Motifs des passages rÃ©pÃ©tÃ©s")
+        report_progress(0.75, "Motifs des passages répétés")
         stepper = Stepper(meter=meter, targets=targets, seed=request.seed)
         arrows = stepper.run(plans)
 

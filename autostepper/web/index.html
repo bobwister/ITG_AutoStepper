@@ -145,6 +145,16 @@
     <aside class="edit-left panel">
       <h3>Bilan <span class="rated" id="stat-rated"></span></h3>
       <div class="stat-grid" id="stat-grid"></div>
+      <h3>Profil de joueur</h3>
+      <div class="profile-options" role="radiogroup" aria-label="Profil de joueur">
+        <button class="profile-option" role="radio" data-profile="tech" title="Joue toute la technique telle qu'analysée : c'est le marquage de référence">Tech</button>
+        <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
+      </div>
+      <div class="profile-bpm" id="profile-bpm" hidden>
+        <label class="field" title="Vide : pas de limite de ce côté"><span>BPM min</span><input id="profile-min" type="number" min="0" step="1"></label>
+        <label class="field" title="Vide : pas de limite de ce côté"><span>BPM max</span><input id="profile-max" type="number" min="0" step="1"></label>
+      </div>
+      <p class="tech-note" id="profile-note"></p>
       <h3>Techniques</h3>
       <div class="tech-grid" id="tech-grid"></div>
       <p class="tech-note">Analyse des pieds du moteur, corrigée sur les brackets et les footswitches. Entre parenthèses, l'affichage du thème Simply Love.</p>

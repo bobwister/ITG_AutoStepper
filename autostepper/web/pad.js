@@ -3,12 +3,13 @@
 // A foot stays down on its key until it leaves for its next arrow, or lifts to let a mine pass.
 // In a silence, the player goes back to rest: both feet lift.
 
-// Seconds with no arrow at all that make a silence. Long enough for the slow steps of an easy chart not to count.
-const SILENCE = 1.5;
-// Seconds after the last arrow, or the end of the last hold, before the feet go back to rest.
-const REST_DELAY = 0.5;
+// A silence is more than one beat with no arrow, counted from the last arrow or the end of the last
+// hold: one arrow per beat isn't one. The feet lift as soon as that beat is over. In rows, to follow the tempo.
+const SILENCE_ROWS = 48;
 // Seconds off a key before landing on it again (a jack, a footswitch): such a note wouldn't show otherwise.
 const RELANDING = 0.06;
+// Seconds a foot is in the air between leaving a key and landing on its next one (at most half the time it was down).
+const LIFT = 0.08;
 // Seconds off a key before a mine reaches it.
 const MINE_CLEARANCE = 0.1;
 // A note the analysis has no foot for (not analysed yet, just added) moves a foot of its own.
@@ -26,6 +27,7 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
   const tails = new Map(holds.map((hold) => [`${hold.head}:${hold.col}`, hold.tail]));
   const noteRows = sortedRows.filter((row) => /[124]/.test(rows.get(row)));
   let notesPlayed = 0;
+  let busyUntilRow = -Infinity;
   let restAt = Infinity;
 
   // A hold keeps its key down to its end, whatever the foot does meanwhile.
@@ -63,7 +65,8 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
       if (!cols.length) continue;
       for (const col of standing[foot]) {
         if (cols.includes(col)) continue;
-        release(col, second);
+        // The foot lifts a little before landing on its next arrow, to travel there.
+        release(col, second - Math.min(LIFT, (second - downSince[col]) / 2));
         standing[foot].delete(col);
       }
       for (const col of cols) {
@@ -72,17 +75,20 @@ export function padSpans(sortedRows, rows, holds, feet, secondOf) {
         standing[foot].add(col);
         downSince[col] = second;
         const tail = tails.get(`${row}:${col}`);
-        if (tail !== undefined) holdEnd[col] = secondOf(tail);
+        if (tail !== undefined) {
+          holdEnd[col] = secondOf(tail);
+          busyUntilRow = Math.max(busyUntilRow, tail);
+        }
       }
     }
 
     if (noteRows[notesPlayed] === row) {
       notesPlayed++;
+      busyUntilRow = Math.max(busyUntilRow, row);
       const next = noteRows[notesPlayed];
-      const busyUntil = Math.max(second, ...holdEnd);
       // After the very last note too: the end of the chart is a silence like any other.
-      const quiet = (next === undefined ? Infinity : secondOf(next)) - busyUntil;
-      restAt = quiet >= SILENCE ? busyUntil + REST_DELAY : Infinity;
+      const silence = next === undefined || next - busyUntilRow > SILENCE_ROWS;
+      restAt = silence ? secondOf(busyUntilRow + SILENCE_ROWS) : Infinity;
     }
   }
   goBackToRest();

@@ -59,10 +59,15 @@ what it answers is "how is this played":
   hold tapping an arrow next to it, with the other foot on the rest of the jump. The
   bracket is free of that cost and nothing more: in a stream, one that would throw the
   walk into crossovers still gives way.
+
+That corrected reading is the reference, the one of a player who plays all the technique.
+``analyze(..., profile=DoubleStepProfile(...))`` reads the chart for a player who avoids
+crossovers and sideswitches at some speeds. ``engine=True`` ignores profiles.
 """
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -122,6 +127,13 @@ LONG_SILENCE = 1.0          # from this rest on, the feet are free again: see ``
 NEW_START_GAP = 1.0         # the time the engine counts before the first row
 GAP_DECIMALS = 6            # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
 
+# Player profiles (see ``DoubleStepProfile``).
+AVOIDED_TECH = 1000000.0      # above every other cost: this player doesn't do that if there is any other way
+OFF_SIDE_DOUBLESTEP = 400.0   # alternating until a side arrow forbids it puts the double step on that arrow, in place of the crossover
+AVOIDED_BRACKET_TAP = 1500.0  # more than a double step anywhere: a foot on a hold doesn't tap when the walk can free the other one
+SIXTEENTH_BEATS = 0.25        # the note value the speeds of a profile are expressed in
+SPEED_DECIMALS = 1            # the gaps are rounded to the microsecond: 16ths at 200 BPM must not read 199.99
+
 # dance-single: Left, Down, Up, Right
 COLUMNS = ((0.0, 1.0), (1.0, 0.0), (1.0, 2.0), (2.0, 1.0))
 UP_ARROWS = (2,)
@@ -135,6 +147,26 @@ UP_DOWN_MASKS = (1 << DOWN_ARROWS[0], 1 << UP_ARROWS[0])
 SIDE_FOOT = {0b0001: LEFT_HEEL, 0b0011: LEFT_HEEL, 0b0101: LEFT_HEEL, 0b1000: RIGHT_HEEL, 0b1010: RIGHT_HEEL, 0b1100: RIGHT_HEEL}
 OPPOSITE_JUMP = {0b0011: 0b1100, 0b1100: 0b0011, 0b0101: 0b1010, 0b1010: 0b0101}
 JUMP_FOOT = {mask: foot for mask, foot in SIDE_FOOT.items() if mask in OPPOSITE_JUMP}
+
+
+@dataclass(frozen=True)
+class DoubleStepProfile:
+    """A player who plays double steps instead of crossovers and sideswitches, outside a range of speeds.
+
+    Speeds are the BPM at which the two notes would be 16ths: 16ths at 200 BPM, 32nds at 100 BPM and
+    8ths at 400 BPM are the same speed. The player plays the technique between ``min_bpm`` and
+    ``max_bpm``, and avoids it at these two values and beyond. ``None`` is no limit on that side.
+    """
+    min_bpm: Optional[float] = 120.0
+    max_bpm: Optional[float] = 200.0
+
+    def avoids(self, gap: float) -> bool:
+        """Whether this player avoids the technique on a note ``gap`` seconds after the one before."""
+        if gap <= 0:
+            return False
+        speed = round(60.0 * SIXTEENTH_BEATS / gap, SPEED_DECIMALS)
+        return ((self.max_bpm is not None and speed >= self.max_bpm)
+                or (self.min_bpm is not None and speed <= self.min_bpm))
 
 
 def _distance(a: int, b: int) -> float:
@@ -262,6 +294,7 @@ class Row:
     rest: float = 0.0            # seconds since the last note or hold tail, zero under a hold
     after_mines: bool = False    # comes after a line of mines on all four arrows
     new_start: bool = False      # the feet are free: first row, single note after a long silence, or row after_mines
+    avoids_tech: bool = False    # the player's profile rules out crossovers and sideswitches at this speed
 
 
 # Interning caches shared across charts: the state space is small and finite.
@@ -269,15 +302,20 @@ _states: dict[tuple, State] = {}
 _state_list: list[State] = []
 _result_cache: dict[tuple[int, tuple[int, ...], int], State] = {}
 _cost_cache: dict[tuple, tuple[float, float, bool, bool, bool, float]] = {}
+_intern_lock = threading.Lock()  # the server reads charts from several threads, and an index must stay unique
 
 
 def _intern(state: State) -> State:
     existing = _states.get(state.key)
     if existing is not None:
         return existing
-    state.index = len(_state_list)
-    _states[state.key] = state
-    _state_list.append(state)
+    with _intern_lock:
+        existing = _states.get(state.key)
+        if existing is not None:
+            return existing
+        state.index = len(_state_list)
+        _state_list.append(state)
+        _states[state.key] = state
     return state
 
 
@@ -393,7 +431,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
 
     Returns ``(static, bracket_tap_over_time, slow_bracket, footswitch, jack, distance,
     entered_crossover, adjacent_jump, same_foot_sideswitches, displaced_spins, left_opposite_bracket,
-    lifted_mine, shares_bracket_arrow, own_side_note, part_swap_doublestep)``.
+    lifted_mine, shares_bracket_arrow, own_side_note, part_swap_doublestep, profile_cost)``.
     """
     lh, lt, rh, rt = (result.hitting[f] for f in FEET)
     moved_left = result.moved[LEFT_HEEL] or result.moved[LEFT_TOE]
@@ -423,6 +461,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 break
 
     # Hold switch
+    hold_switched = bracket_tapped = False
     if row.hold_mask:
         for c in range(N):
             if not row.hold_mask & (1 << c):
@@ -433,6 +472,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             ):
                 previous_foot = initial.where[now]
                 static += HOLDSWITCH * (1.0 if previous_foot == INVALID else _DIST[c][previous_foot])
+                hold_switched = True
 
         # Bracket tap
         for heel, toe, heel_part, toe_part in ((lh, lt, LEFT_HEEL, LEFT_TOE), (rh, rt, RIGHT_HEEL, RIGHT_TOE)):
@@ -444,6 +484,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             if row.hold_mask & (1 << toe) and not row.hold_mask & (1 << heel):
                 count += 1
             if count:
+                bracket_tapped = True
                 if initial.moved[heel_part] or initial.moved[toe_part]:
                     tap_over_time += BRACKETTAP * count
                 else:
@@ -451,6 +492,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
 
     # Bracket jack and doublestep
     part_swap_doublestep = False
+    off_side_doublestep = False
     if moved_left != moved_right and result.holding_mask == 0 and not did_jump:
         if jacked_left and result.moved[LEFT_HEEL] and result.moved[LEFT_TOE]:
             static += BRACKETJACK
@@ -466,6 +508,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 part_swap_doublestep = True
             else:
                 static += DOUBLESTEP
+                off_side_doublestep = placement[SIDE_ARROWS[0]] == NONE and placement[SIDE_ARROWS[1]] == NONE
 
     slow_bracket = moved_left != moved_right and row.note_count >= 2
 
@@ -564,9 +607,22 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     adjacent_jump = (not row.hold_mask and lh != INVALID and rh != INVALID and lt == INVALID and rt == INVALID
                      and _bracketable(lh, rh))
 
+    # What a profile adds to the costs. A jump leaving a crossover changes the feet on its arrows as much
+    # as a crossover or a sideswitch would, and is counted as one. Changing feet on a hold costs more than
+    # what it would avoid: it's never a way out, and when a hold really forces a crossover, the crossover
+    # is what the player does.
+    ends_crossed = end_lh != INVALID and end_rh != INVALID and now_right[0] < now_left[0]
+    wrong_side = (placement[SIDE_ARROWS[0]] in (RIGHT_HEEL, RIGHT_TOE)
+                  or placement[SIDE_ARROWS[1]] in (LEFT_HEEL, LEFT_TOE))
+    side_switched = any(placement[c] != NONE and initial.combined[c] not in (NONE, placement[c], OTHER_PART[placement[c]])
+                        for c in SIDE_ARROWS)
+    jumped_out = was_crossed and moved_left and moved_right
+    profile_cost = (AVOIDED_TECH * (int(ends_crossed or wrong_side or side_switched or jumped_out) + 2 * int(hold_switched))
+                    + OFF_SIDE_DOUBLESTEP * int(off_side_doublestep) + AVOIDED_BRACKET_TAP * int(bracket_tapped))
+
     return (static, tap_over_time, slow_bracket, footswitch, jack, distance, entered_crossover, adjacent_jump,
             same_foot_sideswitches, displaced_spins, opposite_bracket is False, lifted_mine,
-            shares_bracket_arrow, own_side_note, part_swap_doublestep)
+            shares_bracket_arrow, own_side_note, part_swap_doublestep, profile_cost)
 
 
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
@@ -579,8 +635,10 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         _cost_cache[key] = terms
     (static, tap_over_time, slow_bracket, footswitch, jack, distance, entered_crossover, adjacent_jump,
      same_foot_sideswitches, displaced_spins, left_opposite_bracket, lifted_mine, shares_bracket_arrow,
-     own_side_note, part_swap_doublestep) = terms
+     own_side_note, part_swap_doublestep, profile_cost) = terms
     cost = static
+    if row.avoids_tech:
+        cost += profile_cost
     if part_swap_doublestep:
         if engine or not (row.bracket_wanted or row.stays_on_bracket):
             cost += DOUBLESTEP
@@ -950,15 +1008,34 @@ def _mark_long_runs(rows: list[Row]) -> bool:
     return flagged
 
 
+def _bracket_lands_right(rows: list[Row], index: int) -> bool:
+    """Whether a bracket on this jump leaves the walk right at the next Left or Right.
+
+    The feet alternate from the bracket. If that puts the wrong foot on the arrow, only a
+    pair on it can correct that, in a sideswitch. Otherwise the bracket only moves the
+    double step further on, while a jump, which moves both feet, spares it.
+    """
+    after = _walked_foot(rows, index + 1, 1)
+    if after is None or after != JUMP_FOOT[rows[index].note_mask]:
+        return True
+    arrow = index + 1
+    while arrow < len(rows) and rows[arrow].note_mask in UP_DOWN_MASKS:
+        arrow += 1
+    return (arrow + 1 < len(rows) and rows[arrow].note_mask in SIDE_NOTE_MASKS
+            and rows[arrow + 1].note_mask == rows[arrow].note_mask and _gap(rows[arrow], rows[arrow + 1]) < FAST_GAP)
+
+
 def _mark_wanted_brackets(rows: list[Row]) -> bool:
     """Flag the adjacent jumps that their neighbours make brackets of the foot of their side.
 
     Two opposite jumps close enough for a footswitch are both brackets: the feet take turns.
-    So is a jump right after a bracket on the same side, even if that foot has to come back.
-    And so is a jump with a note on another arrow a stream's gap later, because a foot that
-    just landed on a jump can't leave in time: the other foot has to be free. Not when the foot
-    of that bracket has just played, which would be a double step: the jump then fixes the walk.
-    All this needs the feet of a first reading.
+    Further apart, the first one still is when the second is read as a bracket and the other
+    foot played last, since the feet keep taking turns. A jump right after a bracket on the
+    same side is one too, even if that foot has to come back. And so is a jump with a note on
+    another arrow a stream's gap later, because a foot that just landed on a jump can't leave
+    in time: the other foot has to be free. Not when the foot of that bracket has just played,
+    which would be a double step, nor when the bracket wouldn't spare one further on
+    (``_bracket_lands_right``): the jump then fixes the walk. All this needs the feet of a first reading.
 
     Returns whether it flagged anything, which calls for a second reading.
     """
@@ -976,13 +1053,17 @@ def _mark_wanted_brackets(rows: list[Row]) -> bool:
         if not is_jump(first) or second.new_start:
             continue
         gap = _gap(first, second)
-        if gap < FOOTSWITCH_CUTOFF and second.note_mask == OPPOSITE_JUMP[first.note_mask]:
-            want(first)
-            want(second)
         before = rows[index - 1] if index else None
+        other_foot_played = (before is not None and before.parity_notes == 1 and not first.new_start
+                             and (before.where[LEFT_HEEL] != INVALID) == (JUMP_FOOT[first.note_mask] == RIGHT_HEEL))
+        if second.note_mask == OPPOSITE_JUMP[first.note_mask]:
+            if gap < FOOTSWITCH_CUTOFF:
+                want(first)
+                want(second)
+            elif other_foot_played and _is_bracket(second) and not _starts_over(second):
+                want(first)
         if (gap < FAST_GAP and second.note_mask in SINGLE_NOTE_MASKS and not second.note_mask & first.note_mask
-                and before is not None and before.parity_notes == 1 and not first.new_start
-                and (before.where[LEFT_HEEL] != INVALID) == (JUMP_FOOT[first.note_mask] == RIGHT_HEEL)):
+                and other_foot_played and _bracket_lands_right(rows, index)):
             want(first)
     for first, second in zip(rows, rows[1:]):
         if (is_jump(first) and is_jump(second) and not second.new_start and _gap(first, second) < FOOTSWITCH_CUTOFF
@@ -1041,16 +1122,22 @@ def _mark_stream_repeats(rows: list[Row]) -> None:
 # ---------------------------------------------------------------------------
 # Graph search
 # ---------------------------------------------------------------------------
-def assign_feet(rows: list[Row], engine: bool = False) -> bool:
+def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleStepProfile] = None) -> bool:
     """Decide which foot hits each note. Fills ``columns`` and ``where``.
 
     ``engine=True`` uses the engine's costs as they are, without our corrections.
     Otherwise the sequences of jacks and the notes after a bracket depend on how the
     walk reaches them, so a first search reads the walk and a second one applies them.
+
+    A ``profile`` rules out what its player avoids in both searches, so that the walk the
+    second one relies on is already this player's.
     """
     if not engine:
         for row in rows:
             row.new_start = row.after_mines or (row.rest >= LONG_SILENCE and row.note_mask in SINGLE_NOTE_MASKS)
+        if profile is not None:
+            for previous, row in zip(rows, rows[1:]):
+                row.avoids_tech = not row.new_start and profile.avoids(_gap(previous, row))
     if not _search_feet(rows, engine):
         return False
     if engine:
@@ -1195,7 +1282,10 @@ def tech_counts(rows: list[Row]) -> tuple[dict[str, int], list[list[str]]]:
                     if elapsed < JACK_CUTOFF:
                         counts["jacks"] += 1
                         tech.append("JA")
-                elif elapsed < DOUBLESTEP_CUTOFF:
+                elif elapsed < DOUBLESTEP_CUTOFF or (row.avoids_tech and not row.hold_mask and not previous.hold_mask
+                                                     and not row.previous_hold_active):
+                    # At the speeds a profile avoids, this is what stands in place of a crossover, however slow.
+                    # Not around a hold, which leaves the free foot playing alone anyway.
                     counts["doublesteps"] += 1
                     tech.append("DS")
 
@@ -1218,6 +1308,7 @@ def tech_counts(rows: list[Row]) -> tuple[dict[str, int], list[list[str]]]:
                 counts["kickswitches"] += 1
                 tech.append("KS")
 
+        kind = ""
         lh, lt, rh, rt = (row.where[f] for f in FEET)
         plh, plt, prh, prt = (previous.where[f] for f in FEET)
         before2 = rows[i - 2] if i > 1 and not previous.new_start else None
@@ -1234,12 +1325,15 @@ def tech_counts(rows: list[Row]) -> tuple[dict[str, int], list[list[str]]]:
                     if earlier != INVALID and earlier != rh:
                         if COLUMNS[earlier][0] > left_pos[0]:
                             counts["full_crossovers"] += 1
+                            kind = "full_crossovers"
                         else:
                             counts["half_crossovers"] += 1
+                            kind = "half_crossovers"
                         counts["crossovers"] += 1
                         tech.append("XO")
                 else:
                     counts["half_crossovers"] += 1
+                    kind = "half_crossovers"
                     counts["crossovers"] += 1
                     tech.append("XO")
         elif lh != INVALID and prh != INVALID and plh == INVALID:
@@ -1251,25 +1345,36 @@ def tech_counts(rows: list[Row]) -> tuple[dict[str, int], list[list[str]]]:
                     if earlier != INVALID and earlier != lh:
                         if right_pos[0] > COLUMNS[earlier][0]:
                             counts["full_crossovers"] += 1
+                            kind = "full_crossovers"
                         else:
                             counts["half_crossovers"] += 1
+                            kind = "half_crossovers"
                         counts["crossovers"] += 1
                         tech.append("XO")
                 else:
                     counts["half_crossovers"] += 1
+                    kind = "half_crossovers"
                     counts["crossovers"] += 1
                     tech.append("XO")
+        if "SS" in tech and "XO" in tech:
+            # Players call it a sideswitch: the crossover is how the sideswitch starts, not a second technique.
+            # So it is not counted either: the sequence is one SS, not one SS and one XO.
+            tech = [name for name in tech if name != "XO"]
+            counts["crossovers"] -= 1
+            counts[kind] -= 1
         annotations.append(tech)
     return counts, annotations
 
 
-def analyze(chart: Chart, timing: Timing, engine: bool = False) -> tuple[dict[str, int], list[Row], list[list[str]]]:
+def analyze(chart: Chart, timing: Timing, engine: bool = False,
+            profile: Optional[DoubleStepProfile] = None) -> tuple[dict[str, int], list[Row], list[list[str]]]:
     """Return ``(tech counts, rows with feet assigned, per-row annotations)``.
 
     ``engine=True`` gives the game's own numbers instead of the corrected reading.
+    ``profile`` reads the chart for a player who avoids some of the technique.
     """
     rows = build_rows(chart, timing)
-    if not assign_feet(rows, engine):
+    if not assign_feet(rows, engine, profile):
         return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]
     counts, annotations = tech_counts(rows)
     return counts, rows, annotations
