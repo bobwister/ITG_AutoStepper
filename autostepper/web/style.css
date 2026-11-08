@@ -316,8 +316,6 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .profile-bpm input { flex: none; width: 52px; height: 24px; padding: 2px 5px; font-size: 12px; color: var(--text); background: rgba(5, 10, 22, 0.8); border: 1px solid var(--line); border-radius: 4px; outline: none; }
 .profile-bpm input:focus { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
 /* Room for two lines: the whole note is its title. Under Double step, the limits take its place. */
-.profile-note { margin: 0; font-size: 10px; line-height: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.profile-bpm:not([hidden]) + .profile-note { display: none; }
 .density { width: 100%; height: 88px; display: block; background: rgba(3, 7, 16, 0.65); }
 .breakdown { font-family: var(--mono); font-size: 11.5px; margin-top: 5px; color: var(--text); overflow-wrap: anywhere; line-height: 1.3; }
 .timing-box { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 4px; align-items: end; }

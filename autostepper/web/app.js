@@ -607,7 +607,7 @@ function drawDensityCurve(ctx, nps, timing, duration, width, height, color) {
   ctx.stroke();
 }
 
-function drawDensity(canvas, nps, color, cssHeight) {
+function drawDensity(canvas, nps, color, cssHeight, labelPeak = false) {
   const { ctx, width, height } = fitCanvas(canvas, cssHeight);
   if (!nps || !nps.length) return;
   const peak = Math.max(...nps, 0.1);
@@ -635,6 +635,18 @@ function drawDensity(canvas, nps, color, cssHeight) {
     ctx.lineTo((i + 1) * bar, y);
   });
   ctx.stroke();
+  // Top of the Y axis: the song's peak NPS, i.e. the curve's maximum amplitude.
+  if (labelPeak) {
+    ctx.save();
+    ctx.font = "10px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.shadowColor = "rgba(3, 7, 16, 0.95)";
+    ctx.shadowBlur = 3;
+    ctx.fillStyle = "rgba(220, 232, 245, 0.9)";
+    ctx.fillText(`${Number(peak.toFixed(1))} NPS`, 4, 2);
+    ctx.restore();
+  }
 }
 
 // ---------------------------------------------------------------- results
@@ -845,6 +857,7 @@ function setView(name) {
   $("view-edit").classList.toggle("hidden", name !== "edit");
   $("menu-title").textContent = name === "edit" ? "Prévisualisation & édition" : "Sélection des chansons";
   $("btn-return").hidden = name !== "edit";
+  $("btn-library").hidden = name === "edit";
   field.active = name === "edit";
   if (name !== "edit" && field.playing) field.pause();
   if (name === "edit") { field._resize(); drawTimeline(); }
@@ -1016,21 +1029,6 @@ function renderProfile() {
   // While typing, what is in the field may not be a value yet.
   if (document.activeElement !== $("profile-ds-min")) $("profile-ds-min").value = dsBpmMin ?? "";
   if (document.activeElement !== $("profile-ja-max")) $("profile-ja-max").value = jaBpmMax ?? "";
-  const doubleSteps = dsBpmMin !== null
-    ? `XO et SS remplacés par des DS en 16th à ${dsBpmMin} BPM ou moins, et à la même vitesse dans les autres rythmes.`
-    : "XO et SS joués à toute vitesse.";
-  const jacks = jaBpmMax !== null
-    ? `Rafales de trois en jacks plutôt qu'en double SS à ${jaBpmMax} BPM ou moins.`
-    : "Rafales de trois en double SS à toute vitesse, quand la chart les y appelle.";
-  const notes = {
-    tech: `Toute la technique, telle qu'analysée : c'est le marquage de référence. Rafales de trois en jacks plutôt qu'en double SS à ${TECH_JA_BPM_MAX} BPM ou moins.`,
-    double_step: `${doubleSteps} ${jacks}`,
-    engine: "Les pieds et les comptes du moteur d'ITGmania, tels quels : ceux de ses #TECHCOUNTS, sans nos corrections ni les KS.",
-  };
-  const note = notes[name];
-  $("profile-note").textContent = note;
-  $("profile-note").title = note;
-  $("profile-bpm").title = note;
   // The choice is made in the robot's panel, which can be hidden: the techniques say whose they are.
   $("tech-profile").textContent = PROFILE_NAMES[name];
   $("tech-source").textContent = name === "engine"
@@ -1109,9 +1107,10 @@ function renderEditorStats(report, data) {
     const themed = key in theme ? `<small>(${theme[key]})</small>` : "";
     return `<div style="--tc:${colors[label]}"><b>${report.tech[key]}${themed}</b>${label}</div>`;
   }).join("");
-  $("breakdown").textContent = stats.breakdown;
+  // A lone "1" says nothing: only show the breakdown when there is more to it.
+  $("breakdown").textContent = stats.breakdown.trim() === "1" ? "" : stats.breakdown;
   const hex = slotInfo(state.editSlot).hex;
-  drawDensity($("density"), report.nps, hex === "#f7f7f7" ? "#c7d4e4" : hex, 88);
+  drawDensity($("density"), report.nps, hex === "#f7f7f7" ? "#c7d4e4" : hex, 88, true);
   state.editNps = report.nps;
   drawTimeline();
 }

@@ -615,6 +615,70 @@ def test_slow_jump_sharing_an_arrow_is_not_forced_into_a_bracket():
     assert feet_of(chart, TIMING_90)[2] == "GD"
 
 
+# Measures 17 to 20 of Exquisite (Challenge 10, BXF BT SS), 140 BPM, as read by a player, in a chart written for
+# brackets: every jump is one, and the feet take turns on them even when they share an arrow a dotted 8th or a
+# quarter note apart, which makes a bracket and a footswitch. The [DR] of measure 18 is a bracket too: the right
+# foot is on Right and the left one on Up, so a jump would send the left foot across the pad.
+EXQUISITE_17_TO_20 = ((144, "1000"), (156, "0001"), (168, "0100"), (180, "0010"), (192, "2100"), (228, "3000"), (240, "0001"), (252, "0010"), (264, "0001"), (276, "0100"), (288, "0011"),
+                      (324, "1100"), (360, "0102"), (384, "0010"), (396, "0003"), (432, "0001"), (456, "0010"), (480, "0101"),
+                      (528, "1010"), (576, "0012"), (612, "0003"), (624, "1000"), (636, "0100"), (648, "0010"), (660, "0001"),
+                      (672, "1100"), (708, "0011"), (744, "2010"), (768, "0100"), (780, "3000"), (804, "0010"), (840, "0001"),
+                      (864, "1100"), (912, "0011"))
+# Opposite jumps in 16ths, all brackets, then a rest: before the excerpt, they make it a chart written for brackets.
+BRACKET_WALK = "R LD UR LU DR LD UR LU DR"
+
+
+def test_brackets_take_turns_at_any_speed_in_a_chart_written_for_them():
+    chart = walk_then(EXQUISITE_17_TO_20, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_140)
+    assert all(row.bracket_style for row in rows)
+    start = [row.row for row in rows].index(144 + 384)
+    assert feet_of(chart)[start:] == "G D".split() * 15
+    tech = {row.row - 384: annotations[i] for i, row in enumerate(rows) if row.row >= 576}
+    assert tech[360] == tech[576] == tech[744] == ["BR", "FS"]   # a dotted 8th, a quarter note, a dotted 8th
+    assert tech[480] == tech[528] == ["BR"]
+    assert sum(row.note_count == 2 and not parity._is_bracket(row) for row in rows[start:]) == 0
+
+
+def test_brackets_take_turns_at_any_speed_in_a_chart_written_for_them_when_mirrored():
+    chart = walk_then(mirrored_lines(EXQUISITE_17_TO_20), mirrored(BRACKET_WALK))
+    start = [row.row for row in parity.analyze(chart, TIMING_140)[1]].index(144 + 384)
+    assert feet_of(chart)[start:] == "D G".split() * 15
+
+
+def test_brackets_sharing_an_arrow_slowly_stay_jumps_in_a_chart_not_written_for_brackets():
+    # Slow opposite jumps first, read as jumps: the excerpt's brackets alone don't make a style.
+    chart = walk_then(EXQUISITE_17_TO_20, "LU . . . DR . . . LU . . . DR . . . LU . . . DR . . . LU . . . DR")
+    _, rows, annotations = parity.analyze(chart, TIMING_140)
+    assert not any(row.bracket_style for row in rows)
+    tech = {row.row - 384: annotations[i] for i, row in enumerate(rows) if row.row >= 576}
+    assert tech[360] == tech[744] == []
+
+
+def test_a_chart_is_written_for_brackets_from_half_of_its_jumps_and_enough_of_them():
+    def walk(brackets: int, jumps: int) -> list:
+        rows = []
+        for n in range(jumps):
+            row = parity.Row(0.2 * n, 0.0, 0, note_mask=0b0011, note_count=2, parity_notes=2)
+            row.where[parity.LEFT_HEEL], row.where[parity.LEFT_TOE if n < brackets else parity.RIGHT_HEEL] = 1, 0
+            rows.append(row)
+        return rows
+    assert parity._leans_on_brackets(walk(8, 16))
+    assert not parity._leans_on_brackets(walk(8, 17))
+    assert not parity._leans_on_brackets(walk(7, 8))
+
+
+def test_a_bracket_does_not_take_the_arrow_of_a_single_note_to_free_the_next_one():
+    # In a chart written for brackets, R U [UR] [LD]: the left foot stays on Up for the jump, rather than the right foot
+    # taking Up in a bracket only so that the opposite bracket after it costs nothing.
+    walk = " . . . . . . . R . U . UR . . . LD . . . R"
+    chart = chart_from(BRACKET_WALK + walk)
+    _, rows, annotations = parity.analyze(chart, TIMING_140)
+    assert all(row.bracket_style for row in rows)
+    assert feet_of(chart)[-3:-1] == ["GD", "GD"] and annotations[-3] == []
+    assert feet_of(chart_from(mirrored(BRACKET_WALK + walk)))[-3:-1] == ["GD", "GD"]
+
+
 def test_opposite_jump_is_a_bracket_after_a_four_panel_row_with_a_switched_hold():
     # Measures 42 and 43 of UFO-mie: Up+Right held, Left+Down on top, then the same again.
     chart = chart_of(((192, "0022"), (216, "2233"), (240, "3300"), (384, "0022"), (408, "2233"), (432, "3300")))
@@ -1121,8 +1185,54 @@ def test_a_bracket_that_lands_on_the_right_foot_needs_no_pair():
 
 
 def test_jump_with_a_note_on_its_own_arrow_after_it_is_left_alone():
-    _, rows, _ = parity.analyze(chart_from("R L UR U R"), TIMING_140)
+    # Unless its side arrow comes right after: that is a bracket and a footswitch (The Girl Who Glitched, below).
+    _, rows, _ = parity.analyze(chart_from("R L UR U L"), TIMING_140)
     assert not rows[2].bracket_wanted
+
+
+# Measures 42 and 43 of The Girl Who Glitched (Challenge 12, KS BRFS), 155 BPM, as read by a player: each jump is
+# a bracket, its Down a footswitch of the other foot, and its side arrow the foot of the bracket again. The feet
+# take turns all along, where jumps would make them land and leave at once. The author tagged it BRFS for that.
+GLITCHED_42_43 = ((312, "1000"), (324, "0100"), (336, "1000"), (360, "0001"), (384, "1100"), (396, "0100"), (408, "1000"),
+                  (432, "0101"), (444, "0100"), (456, "0001"), (480, "1100"), (492, "0100"), (504, "1000"), (528, "0101"),
+                  (540, "0100"), (552, "0001"), (576, "1100"), (588, "0100"), (600, "1000"), (624, "0101"), (636, "0100"),
+                  (648, "0001"), (672, "1000"), (684, "0100"), (696, "0010"))
+GLITCHED_42_43_FEET = "G D G D G D G D G D G D G D G D G D G D G D G D G".split()
+
+
+def test_jump_then_its_up_or_down_then_its_side_arrow_is_a_bracket_and_a_footswitch():
+    chart = chart_of(GLITCHED_42_43)
+    _, rows, annotations = parity.analyze(chart, TIMING_155)
+    assert feet_of(chart, TIMING_155) == GLITCHED_42_43_FEET
+    jumps = [i for i, row in enumerate(rows) if row.note_count == 2]
+    assert len(jumps) == 6 and all(annotations[i] == ["BR"] and annotations[i + 1] == ["FS"] for i in jumps)
+
+
+def test_jump_then_its_up_or_down_then_its_side_arrow_is_read_the_same_when_mirrored():
+    assert feet_of(chart_of(mirrored_lines(GLITCHED_42_43)), TIMING_155) == swapped(GLITCHED_42_43_FEET)
+
+
+def test_jump_then_its_up_or_down_stays_a_jump_when_its_foot_has_just_played():
+    # The left foot hit Left right before [LD]: a bracket would be its double step.
+    _, rows, _ = parity.analyze(chart_from("R L LD D L"), TIMING_155)
+    assert not rows[2].bracket_wanted
+
+
+# Measures 23 and 24 of The Girl Who Glitched, as read by a player: the right foot brackets Up+Right, the left foot
+# takes Down, and the same jump comes back where the right foot still stands, so it brackets it again. The jump
+# opposite it is then the left foot's bracket, and the Down after it a footswitch.
+GLITCHED_23_24 = ((192, "0100"), (204, "00M0"), (216, "0200"), (228, "0001"), (240, "0300"), (252, "0100"), (264, "1000"),
+                  (288, "0022"), (300, "0033"), (312, "0100"), (336, "0022"), (348, "0033"), (384, "1100"), (396, "00M0"),
+                  (408, "0200"), (420, "1000"), (432, "0300"), (444, "0100"), (456, "0001"))
+
+
+def test_a_jump_repeating_the_bracket_before_it_across_a_note_of_the_other_foot_is_the_same_bracket():
+    chart = chart_of(GLITCHED_23_24)
+    _, rows, annotations = parity.analyze(chart, TIMING_155)
+    start = [row.row for row in rows].index(288)
+    assert feet_of(chart, TIMING_155)[start:start + 5] == "D G D G D".split()
+    assert annotations[start:start + 5] == [["BR"], [], ["BR"], ["BR"], ["FS"]]
+    assert feet_of(chart_of(mirrored_lines(GLITCHED_23_24)), TIMING_155)[start:start + 5] == "G D G D G".split()
 
 
 def test_jump_with_a_note_too_late_after_it_is_left_alone():
