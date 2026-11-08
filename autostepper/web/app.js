@@ -28,6 +28,8 @@ const SETTINGS_KEY = "autostepper.settings.v1";
 const PIP_KEY = "autostepper.pip.v1";
 const PIP_3D_KEY = "autostepper.pip3d.v1";
 const PROFILE_KEY = "autostepper.profile.v1";
+// The JA BPM Max that the Tech profile uses, fixed (parity.JA_BPM_MAX): also Double step's default.
+const TECH_JA_BPM_MAX = 120;
 
 const $ = (id) => document.getElementById(id);
 const api = async (path, options = {}) => {
@@ -131,8 +133,15 @@ function saveSettings() {
 }
 
 function loadProfile() {
-  const profile = { name: "tech", minBpm: 120, maxBpm: 200 };
-  try { Object.assign(profile, JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}")); } catch { /* storage may be unavailable: defaults are fine */ }
+  const profile = { name: "tech", dsBpmMin: 120, jaBpmMax: TECH_JA_BPM_MAX };
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}");
+    // Saved before the two settings: the old minimum meant what DS BPM Min means, the maximum is gone.
+    if (!("dsBpmMin" in saved) && "minBpm" in saved) saved.dsBpmMin = saved.minBpm;
+    delete saved.minBpm;
+    delete saved.maxBpm;
+    Object.assign(profile, saved);
+  } catch { /* storage may be unavailable: defaults are fine */ }
   return profile;
 }
 
@@ -960,9 +969,9 @@ async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
   const reference = data.report;
   let report = reference;
   if (state.profile.name !== "tech") {
-    const { name, minBpm, maxBpm } = state.profile;
+    const { name, dsBpmMin, jaBpmMax } = state.profile;
     try {
-      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, min_bpm: minBpm, max_bpm: maxBpm });
+      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, ds_bpm_min: dsBpmMin, ja_bpm_max: jaBpmMax });
       report = { ...reference, ...reading };
     } catch (error) {
       if (request === readingRequest) toast(`Lecture du profil impossible : ${error.message}`, "error");
@@ -976,7 +985,7 @@ async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
 }
 
 function renderProfile() {
-  const { name, minBpm, maxBpm } = state.profile;
+  const { name, dsBpmMin, jaBpmMax } = state.profile;
   for (const option of document.querySelectorAll(".profile-option")) {
     const chosen = option.dataset.profile === name;
     option.classList.toggle("active", chosen);
@@ -984,14 +993,17 @@ function renderProfile() {
   }
   $("profile-bpm").hidden = name !== "double_step";
   // While typing, what is in the field may not be a value yet.
-  if (document.activeElement !== $("profile-min")) $("profile-min").value = minBpm ?? "";
-  if (document.activeElement !== $("profile-max")) $("profile-max").value = maxBpm ?? "";
-  const limits = [];
-  if (minBpm !== null) limits.push(`à ${minBpm} BPM ou moins`);
-  if (maxBpm !== null) limits.push(`à ${maxBpm} BPM ou plus`);
-  $("profile-note").textContent = name === "tech" ? "Toute la technique, telle qu'analysée : c'est le marquage de référence."
-    : limits.length ? `XO et SS remplacés par des DS en 16th ${limits.join(" et ")}, et à la même vitesse dans les autres rythmes.`
-      : "Aucune limite : même lecture que le profil Tech.";
+  if (document.activeElement !== $("profile-ds-min")) $("profile-ds-min").value = dsBpmMin ?? "";
+  if (document.activeElement !== $("profile-ja-max")) $("profile-ja-max").value = jaBpmMax ?? "";
+  const doubleSteps = dsBpmMin !== null
+    ? `XO et SS remplacés par des DS en 16th à ${dsBpmMin} BPM ou moins, et à la même vitesse dans les autres rythmes.`
+    : "XO et SS joués à toute vitesse.";
+  const jacks = jaBpmMax !== null
+    ? `Rafales de trois en jacks plutôt qu'en double SS à ${jaBpmMax} BPM ou moins.`
+    : "Rafales de trois en double SS à toute vitesse, quand la chart les y appelle.";
+  $("profile-note").textContent = name === "tech"
+    ? `Toute la technique, telle qu'analysée : c'est le marquage de référence. Rafales de trois en jacks plutôt qu'en double SS à ${TECH_JA_BPM_MAX} BPM ou moins.`
+    : `${doubleSteps} ${jacks}`;
 }
 
 function chooseProfile(changes) {
@@ -1014,8 +1026,8 @@ function bindProfile() {
     });
     $(id).addEventListener("blur", renderProfile);
   };
-  bindLimit("profile-min", "minBpm");
-  bindLimit("profile-max", "maxBpm");
+  bindLimit("profile-ds-min", "dsBpmMin");
+  bindLimit("profile-ja-max", "jaBpmMax");
   renderProfile();
 }
 

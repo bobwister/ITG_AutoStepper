@@ -278,16 +278,19 @@ SIDESWITCH_WALK = "L R D U R R L D U L L R " * 2
 WALKED = len(SIDESWITCH_WALK.split())
 # Measure 24 of SPIDER (ITL Online 2026 Unlocks, Expert 12, tagged SS+): Right in 8ths, then three 16ths.
 SPIDER_24 = "R . R . R . R R R . R . L . D"
+# A rest between them, or the walk's last Right and the measure's first one would be a pair jacked by
+# the right foot, which puts the stream in a logic of jacks.
+REST = ". . . . "
 
 
 def test_burst_of_three_alternates_in_a_chart_written_for_sideswitches():
     # As read by a player: the three 16ths are a double sideswitch, the 8ths around them stay on the right foot.
-    chart = chart_from(SIDESWITCH_WALK + SPIDER_24)
+    chart = chart_from(SIDESWITCH_WALK + REST + SPIDER_24)
     _, rows, annotations = parity.analyze(chart, TIMING_130)
     assert feet_of(chart, TIMING_130)[WALKED:] == "D D D D G D D G D".split()
-    assert [" ".join(tech) for tech in annotations[WALKED:]] == ["JA", "", "", "", "SS", "SS", "", "", ""]
+    assert [" ".join(tech) for tech in annotations[WALKED:]] == ["", "", "", "", "SS", "SS", "", "", ""]
     assert not any(row.jack_chain for row in rows)
-    mirror = chart_from(mirrored(SIDESWITCH_WALK + SPIDER_24))
+    mirror = chart_from(mirrored(SIDESWITCH_WALK + REST + SPIDER_24))
     assert feet_of(mirror, TIMING_130) == swapped(feet_of(chart, TIMING_130))
 
 
@@ -300,15 +303,21 @@ def test_burst_of_three_stays_a_jack_in_a_chart_without_sideswitches():
 def test_longer_bursts_stay_jacks_in_a_chart_written_for_sideswitches():
     # Four would end on the wrong foot. Five could alternate, but no chart tagged SS asks for it.
     for burst in ("R . R . R R R R . R . L . D", "R . R . R R R R R . R . L . D"):
-        chart = chart_from(SIDESWITCH_WALK + burst)
+        chart = chart_from(SIDESWITCH_WALK + REST + burst)
         assert set(feet_of(chart, TIMING_130)[WALKED:-2]) == {"D"}, burst
 
 
 def test_burst_of_three_stays_a_jack_at_a_speed_the_profile_avoids():
-    chart = chart_from(SIDESWITCH_WALK + SPIDER_24)
-    # 16ths at 130 BPM: avoided under a minimum of 140, played between 120 and 200.
+    chart = chart_from(SIDESWITCH_WALK + REST + SPIDER_24)
+    # 16ths at 130 BPM: avoided at a DS BPM min of 140, played above 120.
     assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(140, None))[WALKED:] == "D D D D D D D G D".split()
-    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(120, 200))[WALKED:] == "D D D D G D D G D".split()
+    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(120, None))[WALKED:] == "D D D D G D D G D".split()
+
+
+def test_burst_of_three_is_a_jack_up_to_the_ja_bpm_max_of_the_profile():
+    chart = chart_from(SIDESWITCH_WALK + REST + SPIDER_24)
+    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(None, 130))[WALKED:] == "D D D D D D D G D".split()
+    assert feet_of(chart, TIMING_130, profile=parity.DoubleStepProfile(None, 129))[WALKED:] == "D D D D G D D G D".split()
 
 
 def test_burst_in_sideswitches_makes_no_jacks_of_the_run_touching_it():
@@ -1260,7 +1269,7 @@ def test_a_jump_on_the_arrow_of_the_note_before_it_is_no_double_step_when_it_mus
 
 
 # Player profiles. "L U D L" alternates into a crossover on its last note.
-ALWAYS = parity.DoubleStepProfile(min_bpm=None, max_bpm=0.0)
+ALWAYS = parity.DoubleStepProfile(ds_bpm_min=float("inf"))
 CROSSOVERS = "L U D L U D L U D L"
 
 
@@ -1273,20 +1282,17 @@ def profile_counts(arrows: str, profile, bpm: float = 150.0, rows_per_step: int 
 
 
 @pytest.mark.parametrize("profile, bpm, beats, avoided", [
-    # As the settings are explained: 200 BPM max avoids 16ths at 200 BPM or more, and 32nds at 100 BPM.
-    (parity.DoubleStepProfile(None, 200.0), 200.0, 0.25, True),
-    (parity.DoubleStepProfile(None, 200.0), 240.0, 0.25, True),
-    (parity.DoubleStepProfile(None, 200.0), 100.0, 0.125, True),
-    (parity.DoubleStepProfile(None, 200.0), 199.0, 0.25, False),
-    # 100 BPM min avoids 16ths at 100 BPM or less, and 8ths at 200 BPM or less.
+    # As the setting is explained: a DS BPM min of 100 avoids 16ths at 100 BPM or less, 8ths at 200 BPM or less
+    # and 32nds at 50 BPM or less.
     (parity.DoubleStepProfile(100.0, None), 100.0, 0.25, True),
     (parity.DoubleStepProfile(100.0, None), 80.0, 0.25, True),
     (parity.DoubleStepProfile(100.0, None), 200.0, 0.5, True),
     (parity.DoubleStepProfile(100.0, None), 150.0, 0.5, True),
+    (parity.DoubleStepProfile(100.0, None), 50.0, 0.125, True),
     (parity.DoubleStepProfile(100.0, None), 101.0, 0.25, False),
     (parity.DoubleStepProfile(100.0, None), 201.0, 0.5, False),
-    # Between the two, the player plays the technique. No limit is no limit.
-    (parity.DoubleStepProfile(120.0, 200.0), 150.0, 0.25, False),
+    (parity.DoubleStepProfile(100.0, None), 400.0, 0.25, False),
+    # Above, the player plays the technique, however fast. No limit is no limit.
     (parity.DoubleStepProfile(None, None), 400.0, 0.25, False),
     (parity.DoubleStepProfile(None, None), 20.0, 0.25, False),
 ])
@@ -1298,10 +1304,9 @@ def test_the_speeds_of_a_profile_are_those_of_16ths(profile, bpm, beats, avoided
 def test_a_limit_counts_at_exactly_its_bpm_all_along_a_chart(bpm):
     # Gaps carry float noise that depends on their place in the chart.
     chart = chart_from(" ".join(["L D U R"] * 40))
-    _, rows, _ = parity.analyze(chart, timing_at(bpm), profile=parity.DoubleStepProfile(None, bpm))
-    assert all(row.avoids_tech for row in rows[1:])
     _, rows, _ = parity.analyze(chart, timing_at(bpm), profile=parity.DoubleStepProfile(bpm, None))
     assert all(row.avoids_tech for row in rows[1:])
+    assert all(parity._jacks_burst(parity._gap(a, b), bpm) for a, b in zip(rows, rows[1:]))
 
 
 def test_a_crossover_becomes_a_double_step_on_the_same_note():
@@ -1318,21 +1323,16 @@ def test_after_a_double_step_the_feet_alternate_again():
     assert feet_of(chart_from("D U L D R U L D R"), TIMING, profile=ALWAYS) == ["G", "D", "G", "D", "D", "G", "G", "D", "D"]
 
 
-def test_a_max_bpm_only_replaces_what_goes_at_least_that_fast():
-    limit = parity.DoubleStepProfile(None, 200.0)
-    assert profile_counts(CROSSOVERS, limit, bpm=200.0)["crossovers"] == 0
-    assert profile_counts(CROSSOVERS, limit, bpm=100.0, rows_per_step=6)["crossovers"] == 0
-    reference = counts_of(CROSSOVERS)
-    assert reference["crossovers"] > 0
-    assert profile_counts(CROSSOVERS, limit, bpm=150.0)["crossovers"] == reference["crossovers"]
-    assert profile_counts(CROSSOVERS, limit, bpm=199.0)["crossovers"] > 0
-
-
-def test_a_min_bpm_only_replaces_what_goes_at_most_that_fast():
+def test_a_ds_bpm_min_only_replaces_what_goes_at_most_that_fast():
     limit = parity.DoubleStepProfile(100.0, None)
     assert profile_counts(CROSSOVERS, limit, bpm=100.0)["crossovers"] == 0
     assert profile_counts(CROSSOVERS, limit, bpm=200.0, rows_per_step=24)["crossovers"] == 0
     assert profile_counts(CROSSOVERS, limit, bpm=101.0)["crossovers"] > 0
+    # However fast: there is no maximum any more.
+    reference = counts_of(CROSSOVERS)
+    assert reference["crossovers"] > 0
+    assert profile_counts(CROSSOVERS, limit, bpm=150.0)["crossovers"] == reference["crossovers"]
+    assert profile_counts(CROSSOVERS, limit, bpm=250.0)["crossovers"] > 0
 
 
 def test_a_sideswitch_stays_on_its_foot():
@@ -1362,12 +1362,13 @@ def test_a_new_start_is_not_avoided():
     assert rows[1].new_start and not rows[1].avoids_tech
 
 
-def test_no_limit_is_the_reference_reading():
-    for arrows in (CROSSOVERS, FOOTSWITCH_STREAM, "L D R R U L", "L UR D L L R"):
+def test_no_ds_bpm_min_and_the_ja_bpm_max_of_tech_is_the_reference_reading():
+    tech = parity.DoubleStepProfile(None, parity.JA_BPM_MAX)
+    for arrows in (CROSSOVERS, FOOTSWITCH_STREAM, "L D R R U L", "L UR D L L R", SIDESWITCH_WALK + REST + SPIDER_24):
         chart = chart_from(arrows)
-        assert feet_of(chart, TIMING, profile=parity.DoubleStepProfile(None, None)) == feet_of(chart, TIMING)
+        assert feet_of(chart, TIMING, profile=tech) == feet_of(chart, TIMING)
         reference = parity.analyze(chart, TIMING)
-        assert parity.analyze(chart, TIMING, profile=parity.DoubleStepProfile(None, None))[0] == reference[0]
+        assert parity.analyze(chart, TIMING, profile=tech)[0] == reference[0]
 
 
 @pytest.mark.parametrize("arrows", [CROSSOVERS, "R D L U R", "L D R R U L", "L UR D L L R", "D U L D R U L D R"])
@@ -1425,3 +1426,151 @@ def test_a_row_that_is_both_sideswitch_and_crossover_is_labelled_ss_only():
     assert counts["crossovers"] == counts["full_crossovers"] + counts["half_crossovers"]
     assert counts["crossovers"] == sum("XO" in tech for tech in annotations)
     assert annotations[[row.row for row in rows].index(7152)] == ["SS"]
+
+
+# Bursts of three in a chart written for sideswitches, as read by a player: they stay jacks when slow,
+# when they leave to the opposite side arrow at their own pace, and when a jacked pair set the stream's logic.
+TIMING_120 = simfile.Timing(offset=0.0, bpms=[(0.0, 120.0)])
+TIMING_121 = simfile.Timing(offset=0.0, bpms=[(0.0, 121.0)])
+
+
+def test_burst_of_three_is_a_jack_at_120_bpm_or_slower_in_tech():
+    # Heat Death (Eventual Ascension 4) and Vintage Circuit (ECFA 2021), 12ths at 150 BPM: 112.5 in 16ths.
+    chart = chart_from(SIDESWITCH_WALK + REST + SPIDER_24)
+    assert feet_of(chart, TIMING_120)[WALKED:] == "D D D D D D D G D".split()
+    assert feet_of(chart, TIMING_121)[WALKED:] == "D D D D G D D G D".split()
+
+
+def test_burst_of_three_leaving_to_the_opposite_side_at_its_pace_is_a_jack():
+    # Decadent Affliction m81 and Truth In Uncertainty m64: a sideswitch is left by Up or Down, by uncrossing.
+    for exit in ("L . D", "LD . U"):
+        chart = chart_from(SIDESWITCH_WALK + REST + "R . R . R . R R R " + exit)
+        assert feet_of(chart, TIMING_130)[WALKED + 3:WALKED + 6] == "D D D".split(), exit
+    # SPIDER m60: the Left comes an 8th later, which leaves the time to leave the sideswitch.
+    chart = chart_from(SIDESWITCH_WALK + REST + "R . R . R . R R R . L . D")
+    assert feet_of(chart, TIMING_130)[WALKED + 3:WALKED + 6] == "D G D".split()
+
+
+def test_burst_of_three_after_a_jacked_pair_in_the_stream_is_a_jack():
+    # Everlasting Eternity m37: the pair on Right just before puts the sequence in a logic of jacks.
+    chart = chart_from(SIDESWITCH_WALK + REST + "D R R U D L U D R R R U")
+    assert parity.analyze(chart, TIMING_130)[2][WALKED + 2] == ["JA"]
+    assert feet_of(chart, TIMING_130)[WALKED + 8:WALKED + 11] == "D D D".split()
+    # A silence of JACK_SILENCE ends the stream, and its logic with it.
+    chart = chart_from(SIDESWITCH_WALK + REST + "D R R U D L U . . . . D R R R U")
+    assert feet_of(chart, TIMING_130)[WALKED + 8:WALKED + 11] == "D G D".split()
+
+
+def test_burst_reached_with_the_wrong_foot_after_a_jump_goes_to_the_foot_of_its_side():
+    # After a jump both feet are free: the walk doesn't bring the left foot to Right, so no sideswitches.
+    jump = parity.Row(0.0, 0.0, 0, note_mask=0b0110, note_count=2, parity_notes=2)
+    jump.where[parity.LEFT_HEEL], jump.where[parity.RIGHT_HEEL] = 1, 2
+    burst = [parity.Row(0.4 + 0.133 * n, 0.0, 0, note_mask=0b1000, note_count=1, parity_notes=1) for n in range(3)]
+    for row in burst:
+        row.where[parity.LEFT_HEEL] = 3
+    parity._mark_jack_chains([jump] + burst)
+    assert burst[0].own_side_wanted and not any(row.side_switch for row in burst)
+    # After a single note of the other foot, it is the walk's: sideswitches.
+    note = parity.Row(0.0, 0.0, 0, note_mask=0b0100, note_count=1, parity_notes=1)
+    note.where[parity.RIGHT_HEEL] = 2
+    for row in burst:
+        row.own_side_wanted = row.jack_chain = False
+    assert parity._mark_jack_chains([note] + burst)
+    assert not burst[0].own_side_wanted and burst[1].side_switch and burst[2].side_switch
+
+
+# Measures 60 to 62 of SPIDER (control freak), Expert 12, as {row: line}.
+SPIDER_60_TO_62 = ((192, "0001"), (204, "0100"), (216, "0001"), (228, "0100"), (240, "0001"), (252, "0100"), (264, "0001"),
+                   (276, "0001"), (288, "0001"), (312, "1000"), (336, "0001"), (384, "1020"), (402, "000M"), (420, "1000"),
+                   (438, "0030"), (456, "1010"), (480, "0021"), (498, "M000"), (516, "0001"), (534, "0030"), (552, "0011"),
+                   (576, "1020"), (594, "000M"), (612, "1000"), (630, "0030"), (648, "1010"), (660, "0001"), (672, "1000"))
+
+
+def walk_then(lines, walk: str = SIDESWITCH_WALK, shift: int = 384) -> simfile.Chart:
+    """The walk in 16ths from row 192, then ``lines`` from a measure after it: a chart written for sideswitches."""
+    chart = chart_from(walk)
+    for row, line in lines:
+        chart.rows[row + shift] = line
+    return chart
+
+
+def test_jumps_on_a_held_arrow_around_a_tap_under_the_hold_are_brackets_in_a_sideswitch_chart():
+    # As read by a player, m61: [LU] is a bracket opposite the Right before it, the Left under the hold of Up a
+    # sideswitch, [LU] a bracket and a sideswitch, [UR] a bracket and a footswitch, and the same in the mirror.
+    chart = walk_then(SPIDER_60_TO_62)
+    _, rows, annotations = parity.analyze(chart, TIMING_130)
+    start = [row.row for row in rows].index(384 + 384)
+    assert [" ".join(tech) for tech in annotations[start:start + 9]] == [
+        "BR", "SS", "BR SS", "BR FS", "SS", "BR SS", "BR FS", "SS", "BR SS"]
+    assert feet_of(chart, TIMING_130)[start:start + 9] == "G D G D G D G D G".split()
+    # Elsewhere it's a jump, and the foot of its side taps Left under the hold of the other one.
+    _, rows, annotations = parity.analyze(chart_of(SPIDER_60_TO_62), TIMING_130)
+    start = [row.row for row in rows].index(384)
+    assert annotations[start] == [] and feet_of(chart_of(SPIDER_60_TO_62), TIMING_130)[start:start + 2] == ["GD", "G"]
+
+
+# Measures 27 and 28 of SPIDER (control freak): holds on Down end on the row of the next note of their foot.
+SPIDER_27_28 = ((192, "0101"), (204, "1000"), (228, "1000"), (240, "0011"), (264, "0100"), (288, "0001"), (300, "1100"),
+                (312, "0101"), (336, "0020"), (372, "0031"), (384, "0200"), (396, "0001"), (408, "1300"), (420, "0200"),
+                (432, "1000"), (444, "0301"), (456, "0200"), (468, "0001"), (480, "1300"), (492, "0001"), (504, "0010"),
+                (528, "0100"), (540, "1000"), (564, "0001"))
+
+
+def test_a_foot_leaves_its_hold_for_a_note_on_the_row_where_it_ends():
+    # As read by a player: plain alternation, no double step. The game lets go of a hold for a moment.
+    chart = chart_of(SPIDER_27_28)
+    counts, rows, _ = parity.analyze(chart, TIMING_130)
+    start = [row.row for row in rows].index(384)
+    assert feet_of(chart, TIMING_130)[start:] == "G D G D G D G D G D G D G D".split()
+    assert counts["doublesteps"] == 0 and parity.analyze(chart, TIMING_130, engine=True)[0]["doublesteps"] == 2
+    chart = chart_of(((192, "0200"), (204, "0001"), (216, "1300")))
+    assert feet_of(chart, TIMING) == ["G", "D", "G"] and feet_of(chart, TIMING, engine=True) == ["G", "D", "D"]
+
+
+def test_a_foot_does_not_leave_its_hold_to_cross_over():
+    chart = chart_of(((192, "2000"), (216, "0010"), (240, "3001")))
+    assert feet_of(chart, TIMING) == ["G", "D", "D"]
+
+
+# Measure 13 of Gokusai Tensou (ITL Online 2025 Unlocks, Expert 13), 156 BPM.
+GOKUSAI_13 = ((192, "0010"), (204, "0100"), (228, "0001"), (240, "0100"), (252, "0010"), (276, "1010"), (300, "1000"),
+              (312, "0001"), (324, "0010"), (336, "0100"), (348, "1000"), (360, "0001"), (372, "0100"))
+TIMING_156_01 = simfile.Timing(offset=0.0, bpms=[(0.0, 156.01)])
+
+
+def test_right_foot_jump_left_foot_is_a_jump_not_a_bracket_and_a_footswitch():
+    # As read by a player: the bracket would only make the left foot play Left again right after it.
+    chart = chart_of(GOKUSAI_13)
+    _, _, annotations = parity.analyze(chart, TIMING_156_01)
+    assert feet_of(chart, TIMING_156_01)[4:7] == ["D", "GD", "G"] and annotations[5] == []
+    _, _, engine = parity.analyze(chart, TIMING_156_01, engine=True)
+    assert engine[5] == ["BR", "FS"]
+
+
+# Measures 72 to 74 of Heat Death (Eventual Ascension 4, Expert 11), 150 BPM: four holds on Down a quarter note apart.
+HEAT_DEATH_72_TO_74 = ((192, "0200"), (224, "0301"), (240, "1000"), (256, "0001"), (272, "0010"), (288, "0101"), (320, "1000"),
+                       (336, "0100"), (352, "0010"), (368, "0001"), (384, "0200"), (416, "0300"), (432, "0200"), (464, "0300"),
+                       (480, "0200"), (512, "0300"), (528, "0200"), (560, "0300"), (576, "0210"), (608, "0300"), (624, "0001"),
+                       (640, "0001"), (656, "0001"), (672, "0040"))
+TIMING_150 = simfile.Timing(offset=0.0, bpms=[(0.0, 150.0)])
+
+
+def test_up_or_down_does_not_change_feet_on_quarter_notes():
+    # As read by a player: the same foot, the left one, on the four holds and on the jump after them.
+    chart = chart_of(HEAT_DEATH_72_TO_74)
+    rows = parity.analyze(chart, TIMING_150)[1]
+    start = [row.row for row in rows].index(384)
+    assert feet_of(chart, TIMING_150)[start:start + 5] == ["G", "G", "G", "G", "GD"]
+    assert rows[start + 4].columns[1] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+    assert feet_of(chart, TIMING_150, engine=True)[start:start + 4] == ["G", "G", "G", "D"]
+    # In a jump with a side arrow, that arrow settles the feet: no crossing to keep Down on its foot.
+    chart = chart_from("U L D . . . DR R")
+    assert feet_of(chart, TIMING_150) == ["D", "G", "D", "GD", "D"]
+
+
+def test_a_change_of_foot_on_a_dotted_8th_is_labelled_but_not_by_the_engine():
+    # SPIDER m61: the Left under the hold comes a dotted 8th after the jump, 0.346 s at 130 BPM.
+    _, rows, annotations = parity.analyze(walk_then(SPIDER_60_TO_62), TIMING_130)
+    start = [row.row for row in rows].index(384 + 384)
+    assert parity.FOOTSWITCH_CUTOFF < parity._gap(rows[start], rows[start + 1]) < parity.SWITCH_LABEL_CUTOFF
+    assert annotations[start + 1] == ["SS"]

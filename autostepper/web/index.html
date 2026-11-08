@@ -154,8 +154,8 @@
         <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
       </div>
       <div class="profile-bpm" id="profile-bpm" hidden>
-        <label class="field" title="Vide : pas de limite de ce côté"><span>BPM min</span><input id="profile-min" type="number" min="0" step="1"></label>
-        <label class="field" title="Vide : pas de limite de ce côté"><span>BPM max</span><input id="profile-max" type="number" min="0" step="1"></label>
+        <label class="field" title="À ce BPM ou moins, les XO et les SS deviennent des double steps. Vide : jamais"><span>DS BPM Min</span><input id="profile-ds-min" type="number" min="0" step="1"></label>
+        <label class="field" title="À ce BPM ou moins, une rafale de trois que la chart fait jouer en double SS devient un jack. Vide : jamais"><span>JA BPM Max</span><input id="profile-ja-max" type="number" min="0" step="1"></label>
       </div>
       <p class="tech-note" id="profile-note"></p>
       <h3>Techniques</h3>

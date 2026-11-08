@@ -406,14 +406,14 @@ def test_a_profile_reads_a_chart_without_touching_its_report(client, opened):
     assert reference["tech"]["crossovers"] == 1
 
     route = f"/api/songs/{song}/charts/Hard/reading"
-    tech = client.post(route, json={"profile": "tech", "min_bpm": 120, "max_bpm": 200}).json()
+    tech = client.post(route, json={"profile": "tech", "ds_bpm_min": 140, "ja_bpm_max": 120}).json()
     assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows")}
 
-    # 16ths at 140 BPM: between these two limits, the player plays the crossover.
-    between = client.post(route, json={"profile": "double_step", "min_bpm": 120, "max_bpm": 200}).json()
-    assert between == tech
+    # 16ths at 140 BPM: above this limit, the player plays the crossover.
+    above = client.post(route, json={"profile": "double_step", "ds_bpm_min": 120, "ja_bpm_max": 120}).json()
+    assert above == tech
 
-    double_step = client.post(route, json={"profile": "double_step", "min_bpm": 120, "max_bpm": 140}).json()
+    double_step = client.post(route, json={"profile": "double_step", "ds_bpm_min": 140, "ja_bpm_max": 120}).json()
     assert double_step["tech"]["crossovers"] == 0 and double_step["tech"]["doublesteps"] == 1
     assert double_step["feet"]["228"] == "l---" and tech["feet"]["228"] == "r---"
     assert double_step["tech_rows"]["228"] == ["DS"] and tech["tech_rows"]["228"] == ["XO"]
@@ -427,4 +427,4 @@ def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):
     song = opened["id"]
     assert client.post(f"/api/songs/{song}/charts/Beginner/reading", json={}).status_code == 404
     assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "jacks"}).status_code == 422
-    assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "double_step", "max_bpm": -1}).status_code == 422
+    assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "double_step", "ja_bpm_max": -1}).status_code == 422

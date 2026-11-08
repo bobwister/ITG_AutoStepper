@@ -235,8 +235,8 @@ class EstimatePayload(BaseModel):
 
 class ReadingPayload(BaseModel):
     profile: Literal["tech", "double_step"] = "tech"
-    min_bpm: Optional[float] = Field(default=None, ge=0)  # no limit on this side when absent
-    max_bpm: Optional[float] = Field(default=None, ge=0)
+    ds_bpm_min: Optional[float] = Field(default=None, ge=0)  # no limit when absent: the technique at any speed
+    ja_bpm_max: Optional[float] = Field(default=None, ge=0)  # no limit when absent: no burst jacked for its speed
 
 
 # ---------------------------------------------------------------------------
@@ -882,7 +882,7 @@ def chart_reading(song_id: str, slot: str, payload: ReadingPayload) -> dict:
     chart = entry.charts.get(slot)
     if chart is None or entry.analysis is None:
         raise HTTPException(status_code=404, detail="Chart inconnue")
-    profile = parity.DoubleStepProfile(payload.min_bpm, payload.max_bpm) if payload.profile == "double_step" else None
+    profile = parity.DoubleStepProfile(payload.ds_bpm_min, payload.ja_bpm_max) if payload.profile == "double_step" else None
     return _reading_dict(chart, _timing_of(entry, chart), profile)
 
 
