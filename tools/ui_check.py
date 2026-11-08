@@ -389,6 +389,8 @@ async def robot_on_keys(page: Page) -> dict:
 
     field = "window.__autostepper.field"
     robot = "window.__autostepper.robot3d"
+    # The robot takes the chart shown on the next frame of the page: until then, it dances the one before.
+    await page.wait(f"{robot}.steps === {field}.padSteps", 10, "robot on the chart shown")
     quads = [KEYS[name] for name in ("left", "down", "up", "right")]
     return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/dancer.js')]).then(([{{ isDown }}, {{ poseAt }}]) => {{
       const f = {field}, robot = {robot}, quads = {json.dumps(quads)};
@@ -475,6 +477,81 @@ async def robot_on_keys(page: Page) -> dict:
     }})""")
 
 
+async def robot_ankles(page: Page) -> dict:
+    """Whether the legs of the 3D robot, with its model, bring each ankle where dancer.js puts it, on each note."""
+    field = "window.__autostepper.field"
+    robot = "window.__autostepper.robot3d"
+    return await page.eval(f"""import('/static/dancer.js').then(({{ ankleOf }}) => {{
+      const f = {field}, robot = {robot};
+      const seen = {{ model: robot.modelName, notes: 0, worstMm: 0, off: [] }};
+      for (const row of f.sortedRows) {{
+        const line = f.rows.get(row), feet = f.report.feet[row] || '----';
+        for (let col = 0; col < 4; col++) {{
+          if (!'124'.includes(line[col]) || !'lr'.includes(feet[col])) continue;
+          robot.show(f.timing.beatToSec(row / 48) + 0.001, f.padSteps);
+          const pose = robot.pose.feet[feet[col]];
+          const want = ankleOf(robot.body, pose);
+          const m = robot.rig.bones.foot[feet[col]].matrixWorld.elements;
+          const error = 1000 * Math.hypot(m[12] - want[0], m[13] - want[1], m[14] - want[2]);
+          seen.notes++;
+          seen.worstMm = Math.max(seen.worstMm, +error.toFixed(2));
+          if (error > 2) seen.off.push({{ row, col, mm: +error.toFixed(1) }});
+        }}
+      }}
+      seen.off = seen.off.slice(0, 4);
+      return seen;
+    }})""")
+
+
+async def check_robot3d_v2(page: Page, out: Path) -> None:
+    """The v2 model: from v1 to v2 and back without the drawing between, its feet on the keys too."""
+    robot = "window.__autostepper.robot3d"
+    stored = "localStorage.getItem('autostepper.pip3d.v1')"
+    pressed = "['pip-3d', 'pip-3d-v2'].map((id) => document.getElementById(id).getAttribute('aria-pressed'))"
+    # Watched on every frame while v2 loads: the drawing must not come back, nor the canvas change.
+    await page.eval("""(() => {
+      const pip = document.getElementById('pip'), canvas = document.querySelector('.pip-3d-view');
+      const seen = window.__switch = { frames: 0, drawing: 0, canvas: 0, longestMs: 0, done: false };
+      let last = performance.now();
+      const watch = () => {
+        const now = performance.now();
+        seen.longestMs = Math.max(seen.longestMs, Math.round(now - last));
+        last = now;
+        seen.frames++;
+        if (!pip.classList.contains('is-3d')) seen.drawing++;
+        if (document.querySelectorAll('.pip-3d-view').length !== 1 || document.querySelector('.pip-3d-view') !== canvas) seen.canvas++;
+        if (!seen.done) requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+      return true;
+    })()""")
+    v1_body = await page.eval(f"JSON.stringify({robot}.body)")
+    await page.click("#pip-3d-v2")
+    expect(await page.eval(pressed) == ["false", "true"] and await page.eval(stored) == "3d-v2", "v2 pressed alone, choice remembered")
+    started = time.monotonic()
+    await page.wait(f"{robot}?.modelName === 'v2'", 60, "3D robot v2 loaded")
+    print(f"  v2 model in {time.monotonic() - started:.1f} s")
+    await asyncio.sleep(0.3)
+    seen = await page.eval("(() => { window.__switch.done = true; return window.__switch; })()")
+    print("  switch to v2:", seen)
+    expect(seen["frames"] > 0 and not seen["drawing"] and not seen["canvas"], f"from v1 to v2 without the drawing between, on the same canvas {seen}")
+    expect(await page.eval(f"JSON.stringify({robot}.body)") != v1_body, "the legs of v2 measured on v2")
+
+    found = await robot_on_keys(page)
+    print("  robot v2 on this chart:", found)
+    expect(found["samples"] > 1000 and not found["mismatches"], "v2: a key is lit when, and only when, a foot of the robot stands on it")
+    expect(found["notes"] > 100 and not found["offKey"], "v2: on each note, its foot is down on its key as painted")
+    ankles = await robot_ankles(page)
+    print("  robot v2 ankles:", ankles)
+    expect(ankles["notes"] > 100 and not ankles["off"], "v2: on each note, the legs bring the ankle where the foot needs it")
+    await shot(page, out / "04e_robot3d_v2.png")
+
+    # Back to v1 at once: it was kept.
+    await page.click("#pip-3d")
+    await page.wait(f"{robot}?.modelName === 'v1'", 1, "back to v1 at once")
+    expect(await page.eval(pressed) == ["true", "false"] and await page.eval(stored) == "3d", "v1 pressed alone, choice remembered")
+
+
 async def check_robot3d(page: Page, out: Path) -> None:
     """The 3D robot: shown on request, its feet on the lit keys, and only there, dancing in play."""
     field = "window.__autostepper.field"
@@ -495,6 +572,9 @@ async def check_robot3d(page: Page, out: Path) -> None:
     expect(found["samples"] > 1000 and not found["mismatches"], "a key is lit when, and only when, a foot of the robot stands on it")
     expect(found["notes"] > 100 and not found["offKey"], "on each note, its foot is down on its key as painted")
     expect(found["brackets"] > 0 or "BR" not in json.dumps(await page.eval(f"{field}.report.tech_rows")), "brackets checked on both keys")
+    ankles = await robot_ankles(page)
+    print("  robot ankles:", ankles)
+    expect(ankles["model"] == "v1" and ankles["notes"] > 100 and not ankles["off"], "on each note, the legs bring the ankle where the foot needs it")
 
     # In play, it dances.
     await page.click("#btn-play")
@@ -505,6 +585,7 @@ async def check_robot3d(page: Page, out: Path) -> None:
     await shot(page, out / "04d_robot3d_playing.png")
     await page.click("#btn-play")
     expect(after["second"] > before["second"] + 0.5 and after["feet"] != before["feet"], "the robot moves in play")
+    await check_robot3d_v2(page, out)
 
     await page.click("#pip-3d")
     await asyncio.sleep(0.3)

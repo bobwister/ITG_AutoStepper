@@ -7,12 +7,17 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { PANEL, ankleOf, planDance, poseAt } from "./dancer.js";
 
-const MODEL = "/static/pip/robot.glb";
+// The models it can dance with: the lite export of _assets/robot_itg, and _assets/robot_itg_v2. One rig for
+// both (bone names, hierarchy, rest orientations, bind pose at rest): the lengths and places of the bones
+// are read from each. `soleAhead`, the one thing the bones don't tell, is how far the middle of the sole is
+// ahead of the ankle, at rest: the middle, front to back, of the rubber under the foot.
+export const MODELS = {
+  v1: { url: "/static/pip/robot.glb", soleAhead: 0.071 },
+  v2: { url: "/static/pip/robot_v2.glb", soleAhead: 0.077 },
+};
 // tools/pip_camera.py: 4.8 px off the keys on average, 8.2 at most. In panel pitches and pad-image pixels.
 const PAD_CAMERA = { height: 5.4376, distance: 8.4740, pitch: 0.4499, focal: 1124.07, centre: [214.60, -35.26] };
 const PAD_IMAGE_WIDTH = 425;
-// The middle of the sole is this far ahead of the ankle (_assets/robot_itg/sources/build.py).
-const SOLE_AHEAD = 0.071;
 // Knees a little bent at rest, and legs never quite straight.
 const KNEE_BEND = 0.045;
 const STRETCH = 0.965;
@@ -53,19 +58,17 @@ function frame(direction, across) {
   return new THREE.Matrix4().makeBasis(a, b, new THREE.Vector3().crossVectors(a, b));
 }
 
-export class Robot3D {
-  /** Loads the model, then draws in `stage` over `pad`, the element holding the painted pad. */
-  static async create(stage, pad) {
-    const robot = new Robot3D(stage, pad);
-    try {
-      await robot._load();
-    } catch (error) {
-      robot.dispose();
-      throw error;
-    }
-    return robot;
-  }
+// Frees what an object of the scene holds on the GPU.
+function free(root) {
+  root.traverse((object) => {
+    if (object.geometry) object.geometry.dispose();
+    const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+    for (const material of materials) material.dispose();
+  });
+}
 
+export class Robot3D {
+  /** Draws in `stage` over `pad`, the element holding the painted pad: nothing until `use` has a model ready. */
   constructor(stage, pad) {
     this.stage = stage;
     this.pad = pad;
@@ -91,6 +94,43 @@ export class Robot3D {
     this.size = null;
     this.resizer = new ResizeObserver(() => { this.size = null; });
     this.resizer.observe(this.canvas);
+    // Each model, loaded once, kept to come back to it at once: name -> promise of its rig.
+    this.rigs = new Map();
+    this.loaded = [];
+    this.rig = null;
+    this.wanted = null;
+    this.disposed = false;
+  }
+
+  /** The legs and places of the model dancing, for dancer.js. */
+  get body() { return this.rig?.body; }
+
+  /** The name of the model dancing (a key of MODELS), null before the first is ready. */
+  get modelName() { return this.rig?.name ?? null; }
+
+  /**
+   * Dances with this model (a key of MODELS) as soon as it is ready: the one dancing goes on meanwhile, and
+   * the next picture is the same moment of the dance in the new one. False if another was asked for since,
+   * or the robot went away.
+   */
+  async use(name) {
+    this.wanted = name;
+    if (!this.rigs.has(name)) {
+      const loading = this._load(name);
+      this.rigs.set(name, loading);
+      // A failed load may be tried again.
+      loading.catch(() => { if (this.rigs.get(name) === loading) this.rigs.delete(name); });
+    }
+    const rig = await this.rigs.get(name);
+    if (this.disposed || this.wanted !== name) return false;
+    if (rig !== this.rig) {
+      if (this.rig) this.scene.remove(this.rig.group);
+      this.scene.add(rig.group);
+      this.rig = rig;
+      // The pose depends on the second and on the legs: drawn again on the next show.
+      this.second = null;
+    }
+    return true;
   }
 
   _light() {
@@ -122,58 +162,66 @@ export class Robot3D {
     this.scene.add(this.floor);
   }
 
-  async _load() {
-    const gltf = await new GLTFLoader().loadAsync(MODEL);
+  // A model and what its rig measures, out of the scene until `use` puts it there.
+  async _load(name) {
+    const model = MODELS[name];
+    if (!model) throw new Error(`modèle « ${name} » inconnu`);
+    const gltf = await new GLTFLoader().loadAsync(model.url);
     // The model faces +z: turned around, it faces the screen, its back to the camera.
-    this.model = new THREE.Group();
-    this.model.rotation.y = Math.PI;
-    this.model.add(gltf.scene);
-    this.scene.add(this.model);
+    const group = new THREE.Group();
+    group.rotation.y = Math.PI;
+    group.add(gltf.scene);
+    if (this.disposed) {
+      free(group);
+      throw new Error("robot 3D fermé");
+    }
     gltf.scene.traverse((object) => {
       if (!object.isMesh) return;
       object.castShadow = true;
       // Its bounds are those of the robot standing still: it would vanish while stepping out of them.
       object.frustumCulled = false;
     });
-    this.scene.updateMatrixWorld(true);
+    group.updateMatrixWorld(true);
     // Three.js drops the dots of node names: "thigh.L" is "thighL".
-    const find = (name) => {
-      const bone = gltf.scene.getObjectByName(name.replace(".", ""));
-      if (!bone) throw new Error(`os « ${name} » absent du modèle`);
-      return bone;
+    const find = (bone) => {
+      const found = gltf.scene.getObjectByName(bone.replace(".", ""));
+      if (!found) throw new Error(`os « ${bone} » absent du modèle ${name}`);
+      return found;
     };
-    const pair = (name) => ({ l: find(`${name}.L`), r: find(`${name}.R`) });
-    this.bones = {
+    const pair = (bone) => ({ l: find(`${bone}.L`), r: find(`${bone}.R`) });
+    const bones = {
       hips: find("hips"), spine: find("spine"), chest: find("chest"), neck: find("neck"), head: find("head"),
       upperArm: pair("upper_arm"), forearm: pair("forearm"), thigh: pair("thigh"), shin: pair("shin"), foot: pair("foot"),
     };
     // The bones at rest, in the scene: every pose is a rotation away from it.
-    this.rest = new Map();
+    const rest = new Map();
     gltf.scene.traverse((object) => {
-      if (object.isBone) this.rest.set(object, { q: object.getWorldQuaternion(new THREE.Quaternion()), p: object.getWorldPosition(new THREE.Vector3()) });
+      if (object.isBone) rest.set(object, { q: object.getWorldQuaternion(new THREE.Quaternion()), p: object.getWorldPosition(new THREE.Vector3()) });
     });
-    const at = (bone) => this.rest.get(bone).p;
-    const hips = at(this.bones.hips);
-    this.legs = {};
+    const at = (bone) => rest.get(bone).p;
+    const hips = at(bones.hips);
+    const legs = {};
     for (const foot of ["l", "r"]) {
-      const [hip, knee, ankle] = [this.bones.thigh[foot], this.bones.shin[foot], this.bones.foot[foot]].map(at);
+      const [hip, knee, ankle] = [bones.thigh[foot], bones.shin[foot], bones.foot[foot]].map(at);
       const thigh = knee.distanceTo(hip);
       const shin = ankle.distanceTo(knee);
       const restFrame = (from, to) => frame(new THREE.Vector3().subVectors(to, from), AHEAD).invert();
-      this.legs[foot] = { thigh, shin, thighFrame: restFrame(hip, knee), shinFrame: restFrame(knee, ankle) };
+      legs[foot] = { thigh, shin, thighFrame: restFrame(hip, knee), shinFrame: restFrame(knee, ankle) };
     }
-    const ankleHeight = at(this.bones.foot.l).y;
-    this.body = {
+    const body = {
       height: hips.y - KNEE_BEND,
-      hip: Object.fromEntries(["l", "r"].map((foot) => [foot, at(this.bones.thigh[foot]).clone().sub(hips).toArray()])),
-      reach: STRETCH * (this.legs.l.thigh + this.legs.l.shin),
-      ankle: [0, ankleHeight, SOLE_AHEAD],
+      hip: Object.fromEntries(["l", "r"].map((foot) => [foot, at(bones.thigh[foot]).clone().sub(hips).toArray()])),
+      reach: STRETCH * (legs.l.thigh + legs.l.shin),
+      ankle: [0, at(bones.foot.l).y, model.soleAhead],
     };
+    const rig = { name, group, bones, rest, legs, body };
+    this.loaded.push(rig);
+    return rig;
   }
 
   /** Draws the robot at this second of the chart. `steps`: where each foot stands (playfield's padSteps). */
   show(second, steps) {
-    if (!this.model) return;
+    if (!this.rig) return;
     if (steps !== this.steps) {
       this.steps = steps;
       this.plan = planDance(steps);
@@ -208,8 +256,8 @@ export class Robot3D {
   }
 
   _pose({ feet, hips, turn, weight }) {
-    const b = this.bones;
-    const restQ = (bone) => this.rest.get(bone).q;
+    const b = this.rig.bones;
+    const restQ = (bone) => this.rig.rest.get(bone).q;
     const set = (bone, rotation) => setWorldQuaternion(bone, rotation.multiply(restQ(bone)));
 
     setWorldPosition(b.hips, new THREE.Vector3(hips.x, hips.y, hips.z));
@@ -235,8 +283,8 @@ export class Robot3D {
 
   // Two-bone IK: the thigh and shin bring the ankle where the foot needs it, the knee toward the toes.
   _leg(foot, pose, facing, out) {
-    const b = this.bones;
-    const leg = this.legs[foot];
+    const { bones: b, rest, legs } = this.rig;
+    const leg = legs[foot];
     const toes = new THREE.Vector3(-Math.sin(pose.yaw), 0, -Math.cos(pose.yaw));
     const pole = toes.multiplyScalar(0.6).addScaledVector(facing, 0.4)
       .add(new THREE.Vector3(facing.z, 0, -facing.x).multiplyScalar(-0.15 * out)).normalize();
@@ -251,11 +299,11 @@ export class Robot3D {
     const knee = hip.clone().addScaledVector(along, leg.thigh * cos).addScaledVector(bendAxis, leg.thigh * Math.sqrt(Math.max(0, 1 - cos * cos)));
     const aim = (bone, restFrame, direction) => {
       const rotation = new THREE.Quaternion().setFromRotationMatrix(frame(direction, pole).multiply(restFrame));
-      setWorldQuaternion(bone, rotation.multiply(this.rest.get(bone).q));
+      setWorldQuaternion(bone, rotation.multiply(rest.get(bone).q));
     };
     aim(b.thigh[foot], leg.thighFrame, knee.clone().sub(hip));
     aim(b.shin[foot], leg.shinFrame, ankle.clone().sub(knee));
-    setWorldQuaternion(b.foot[foot], turned(pose.yaw, -pose.pitch).multiply(this.rest.get(b.foot[foot]).q));
+    setWorldQuaternion(b.foot[foot], turned(pose.yaw, -pose.pitch).multiply(rest.get(b.foot[foot]).q));
   }
 
   /** Where a point of the scene shows, in pixels of the pad image (425 wide): to check feet against keys. */
@@ -268,12 +316,11 @@ export class Robot3D {
   }
 
   dispose() {
+    this.disposed = true;
     this.resizer.disconnect();
-    this.scene.traverse((object) => {
-      if (object.geometry) object.geometry.dispose();
-      const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
-      for (const material of materials) material.dispose();
-    });
+    // The models out of the scene too: a model still loading frees itself (see _load).
+    free(this.scene);
+    for (const rig of this.loaded) free(rig.group);
     if (this.environment) this.environment.dispose();
     this.renderer.dispose();
     // A page gets a few WebGL contexts only: switching back and forth must not use them up.

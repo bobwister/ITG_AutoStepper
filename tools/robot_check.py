@@ -1,11 +1,12 @@
 """The 3D robot on every chart of a folder: its feet on the lit keys, and only there.
 
-    python tools/robot_check.py [--charts _example] [--only SPIDER]
+    python tools/robot_check.py [--charts _example] [--only SPIDER] [--model v2]
 
 Opens each .ssc or .sm of the folder in the app (headless Edge, as tools/ui_check.py), and each of its
 dance-single charts in the editor, with the 3D robot. On each chart, ``robot_on_keys`` checks every
 10 ms that a key is lit when, and only when, a foot of the robot stands on it, and that on each note its
-foot is down on its key as painted. Exit code 1 if a chart fails.
+foot is down on its key as painted, and ``robot_ankles`` that the legs of the model (``--model``, the
+v1 by default) bring its ankle there. Exit code 1 if a chart fails.
 
 Real charts have what a generated one rarely has: holds a foot pivots on, holds the analysis has a foot
 let go of, fakes, 32nds at speed. That is where pad.js and dancer.js went wrong before.
@@ -26,10 +27,12 @@ from pathlib import Path
 
 import websockets
 
-from ui_check import EDGE, OPENED_AND_READY, ROOT, Page, close_browser, free_port, robot_on_keys, send_files
+from ui_check import EDGE, OPENED_AND_READY, ROOT, Page, close_browser, free_port, robot_ankles, robot_on_keys, send_files
+
+BUTTONS = {"v1": "pip-3d", "v2": "pip-3d-v2"}
 
 
-async def check(page: Page, folder: Path, only: str | None) -> int:
+async def check(page: Page, folder: Path, only: str | None, model: str) -> int:
     failed = 0
     robot_on = False
     for song in sorted(path for path in folder.iterdir() if path.is_dir()):
@@ -47,21 +50,24 @@ async def check(page: Page, folder: Path, only: str | None) -> int:
             await page.eval(f"document.querySelectorAll('.result-card .open')[{index}].click(); true")
             await page.wait("window.__autostepper.field.active && !!window.__autostepper.field.report?.feet", 30, "editor")
             if not robot_on:
-                await page.eval("document.getElementById('pip-3d').click(); true")
-                await page.wait("!!window.__autostepper.robot3d", 30, "3D robot")
+                await page.eval(f"document.getElementById('{BUTTONS[model]}').click(); true")
+                await page.wait(f"window.__autostepper.robot3d?.modelName === '{model}'", 60, f"3D robot {model}")
                 robot_on = True
             await asyncio.sleep(0.3)
             slot = await page.eval("window.__autostepper.state.editSlot")
             found = await robot_on_keys(page)
-            bad = bool(found["mismatches"] or found["offKey"])
+            ankles = await robot_ankles(page)
+            bad = bool(found["mismatches"] or found["offKey"] or ankles["off"])
             failed += bad
             print(f"{'FAILED' if bad else 'ok'}: {song.name} / {slot}: {found['notes']} notes, {found['brackets']} on brackets, "
                   f"{found['samples']} samples, {found['holdsLetGo']} under holds let go, {found['unplayed']} under notes with no foot, "
-                  f"{found['msPerPicture']} ms per picture")
+                  f"{found['msPerPicture']} ms per picture, ankles {ankles['worstMm']} mm off at most")
             for miss in found["mismatches"]:
                 print("    lit without foot, or foot on an unlit key:", json.dumps(miss))
             for miss in found["offKey"]:
                 print("    note with its foot off its key:", json.dumps(miss))
+            for miss in ankles["off"]:
+                print("    note with the ankle away from where the foot needs it:", json.dumps(miss))
     if page.errors:
         print("page errors:", page.errors)
     return 1 if failed or page.errors else 0
@@ -101,7 +107,7 @@ async def run(args: argparse.Namespace) -> int:
             for domain in ("Page", "Runtime", "Log", "DOM"):
                 await page.send(f"{domain}.enable")
             await page.wait("document.readyState === 'complete' && !!window.__autostepper", 20, "app loaded")
-            code = await check(page, (ROOT / args.charts).resolve(), args.only)
+            code = await check(page, (ROOT / args.charts).resolve(), args.only, args.model)
             page.reader.cancel()
             return code
     finally:
@@ -117,6 +123,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--charts", default="_example", help="a folder of song folders, as a pack")
     parser.add_argument("--only", help="only the songs whose folder name holds this")
+    parser.add_argument("--model", choices=sorted(BUTTONS), default="v1", help="the model of the robot (robot3d.js's MODELS)")
     sys.exit(asyncio.run(run(parser.parse_args())))
 
 

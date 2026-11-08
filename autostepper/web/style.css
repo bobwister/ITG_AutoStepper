@@ -285,8 +285,8 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .pip-title { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pip-close { margin-left: auto; flex: none; width: 26px; height: 26px; padding: 0; line-height: 1; cursor: pointer; background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 6px; }
 .pip-close:hover { border-color: var(--cyan); color: var(--cyan-bright); box-shadow: 0 0 8px rgba(0, 200, 222, 0.5); }
-.pip-3d { margin-left: auto; flex: none; height: 26px; padding: 0 7px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; line-height: 1; cursor: pointer; color: var(--muted); background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 6px; }
-.pip-3d + .pip-close { margin-left: 0; }
+.pip-3d { margin-left: auto; flex: none; height: 26px; padding: 0 7px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; line-height: 1; white-space: nowrap; cursor: pointer; color: var(--muted); background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 6px; }
+.pip-3d + .pip-3d, .pip-3d + .pip-close { margin-left: 0; }
 .pip-3d:hover { border-color: var(--cyan); color: var(--cyan-bright); box-shadow: 0 0 8px rgba(0, 200, 222, 0.5); }
 .pip-3d[aria-pressed="true"] { color: var(--cyan-bright); background: rgba(0, 200, 222, 0.22); border-color: var(--cyan); }
 .pip-3d.loading { cursor: progress; opacity: 0.6; }

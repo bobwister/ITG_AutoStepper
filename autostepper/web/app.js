@@ -73,47 +73,66 @@ function bindPip() {
   $("pip-close").addEventListener("click", () => choose(false));
 }
 
-// The experimental 3D robot, instead of the drawing. Loaded on first use only: three.js and the model weigh 3.5 MB.
+// The experimental 3D robot, instead of the drawing, in one model or the other (robot3d.js's MODELS). Loaded on
+// first use only: three.js and the first model weigh 3.5 MB, the v2 model 15 MB. From one model to the other,
+// the robot keeps its canvas and its pose: the one shown dances on until the other is ready, kept to come back to.
+const ROBOT_STORED = { v1: "3d", v2: "3d-v2" };
+const ROBOT_LABELS = { v1: "3D", v2: "3D v2" };
 let robot3d = null;
 function bindRobot3d() {
-  const button = $("pip-3d");
-  let wanted = false;
-  const set = async (on, remember) => {
-    wanted = on;
-    button.setAttribute("aria-pressed", String(on));
+  const buttons = { v1: $("pip-3d"), v2: $("pip-3d-v2") };
+  // The model asked for, null for the drawing; the robot shown, or loading its first model.
+  let wanted = null;
+  let robot = null;
+  const press = (model) => {
+    for (const [name, button] of Object.entries(buttons)) button.setAttribute("aria-pressed", String(name === model));
+  };
+  const set = async (model, remember) => {
+    wanted = model;
+    press(model);
     if (remember) {
-      try { localStorage.setItem(PIP_3D_KEY, on ? "3d" : "2d"); } catch { /* per-viewer convenience only */ }
+      try { localStorage.setItem(PIP_3D_KEY, model ? ROBOT_STORED[model] : "2d"); } catch { /* per-viewer convenience only */ }
     }
-    if (!on) {
+    if (!model) {
       $("pip").classList.remove("is-3d");
-      if (robot3d) robot3d.dispose();
-      robot3d = null;
+      if (robot) robot.dispose();
+      robot = robot3d = null;
       return;
     }
-    if (robot3d || button.classList.contains("loading")) return;
+    const button = buttons[model];
     button.classList.add("loading");
     try {
       const { Robot3D } = await import("./robot3d.js");
-      const robot = await Robot3D.create(document.querySelector(".pip-stage"), document.querySelector(".pip-pad"));
-      // Switched back to the drawing while it loaded.
-      if (!wanted) robot.dispose();
-      else {
+      if (wanted !== model) return;
+      robot = robot || new Robot3D(document.querySelector(".pip-stage"), document.querySelector(".pip-pad"));
+      const mine = robot;
+      // False when another model, or the drawing, was asked for meanwhile: that choice has its own call.
+      if (await mine.use(model) && mine === robot) {
         robot3d = robot;
         $("pip").classList.add("is-3d");
       }
     } catch (error) {
+      if (wanted !== model) return;
       console.error(error);
-      toast(`Le robot 3D n'a pas pu s'afficher : ${error.message}`, "error");
-      wanted = false;
-      button.setAttribute("aria-pressed", "false");
+      toast(`Le robot ${ROBOT_LABELS[model]} n'a pas pu s'afficher : ${error.message}`, "error");
+      // Back to what shows: the other model if it dances, the drawing otherwise.
+      wanted = robot?.modelName || null;
+      press(wanted);
+      if (!wanted && robot) {
+        robot.dispose();
+        robot = robot3d = null;
+      }
     } finally {
       button.classList.remove("loading");
     }
   };
-  button.addEventListener("click", () => set(button.getAttribute("aria-pressed") !== "true", true));
+  for (const [model, button] of Object.entries(buttons)) {
+    button.addEventListener("click", () => set(button.getAttribute("aria-pressed") === "true" ? null : model, true));
+  }
   let stored = null;
   try { stored = localStorage.getItem(PIP_3D_KEY); } catch { /* storage may be unavailable: the drawing is fine */ }
-  if (stored === "3d") set(true, false);
+  const model = Object.keys(ROBOT_STORED).find((name) => ROBOT_STORED[name] === stored);
+  if (model) set(model, false);
 }
 
 function loadSettings() {
