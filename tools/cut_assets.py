@@ -37,6 +37,8 @@ HEADER = (18, 19, 420, 64)
 # A stretch of the header with nothing on it, and how far to blend back into the original.
 HEADER_CLEAN = (102, 272)
 HEADER_BLEND = 6
+# Rows added to the header band, which also holds the player profile: the stage below keeps its size.
+HEADER_EXTRA = 82
 
 
 def without_black(cut: Image.Image, solid: int, fill: bool = True, halo: int = 10) -> Image.Image:
@@ -76,6 +78,21 @@ def clean_frame(frame: Image.Image) -> Image.Image:
     return Image.fromarray(np.round(pixels).astype(np.uint8))
 
 
+def taller_header(frame: Image.Image, extra: int) -> Image.Image:
+    """The frame with its header band stretched by `extra` rows, rim included: it is straight there.
+
+    The page's border-image stretches its top slice whole, corners too, so the room must be in the picture.
+    """
+    _, top, _, bottom = HEADER
+    width, height = frame.size
+    band = frame.crop((0, top, width, bottom)).resize((width, bottom - top + extra), Image.Resampling.BICUBIC)
+    taller = Image.new(frame.mode, (width, height + extra))
+    taller.paste(frame.crop((0, 0, width, top)), (0, 0))
+    taller.paste(band, (0, top))
+    taller.paste(frame.crop((0, bottom, width, height)), (0, bottom + extra))
+    return taller
+
+
 def cut_key(pad: Image.Image, outline: list[tuple[int, int]]) -> Image.Image:
     """One key of the pad, on a canvas of the pad's size: the layers then stack with no placing."""
     shape = Image.new("L", pad.size, 0)
@@ -93,7 +110,8 @@ def main() -> None:
     sheet.crop(BACKGROUND).save(WEB / "background.png", optimize=True)
     sheet.crop(ROOM).save(WEB / "pip" / "room.png", optimize=True)
     without_black(sheet.crop(ROBOT), solid=30, halo=2).save(WEB / "pip" / "robot.png", optimize=True)
-    clean_frame(without_black(sheet.crop(FRAME), solid=40, fill=False)).save(WEB / "pip" / "frame.png", optimize=True)
+    frame = clean_frame(without_black(sheet.crop(FRAME), solid=40, fill=False))
+    taller_header(frame, HEADER_EXTRA).save(WEB / "pip" / "frame.png", optimize=True)
     pad = without_black(sheet.crop(PAD), solid=40)
     pad.save(WEB / "pip" / "pad.png", optimize=True)
     for key, outline in KEYS.items():

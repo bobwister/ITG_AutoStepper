@@ -677,6 +677,8 @@ async def check_player_profile(page: Page, out: Path) -> None:
     expect(await page.eval("window.__autostepper.state.profile.name") == "tech", "Tech by default")
     expect(await page.eval("document.querySelector('.profile-option.active').dataset.profile") == "tech", "Tech shown as chosen")
     expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no BPM limits for Tech")
+    expect(await page.eval("document.querySelectorAll('#pip .profile-option').length") == 3, "the three profiles, in the robot's panel")
+    expect(await page.eval("document.querySelector('.edit-left .profile-option') === null"), "and no more in the balance")
     reference, reference_tags, reference_spans = await page.eval(f"[{feet}, {tags}, {spans}]")
     expect("XO" in reference_tags, "this chart has crossovers to replace")
 
@@ -727,6 +729,24 @@ async def check_player_profile(page: Page, out: Path) -> None:
     expect(await page.eval(tags) == reference_tags, "with its techniques")
     expect(await page.eval(spans) == reference_spans, "and the pad")
     expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no more BPM limits")
+
+    # Engine: the game's own reading, as the server gives it for that profile.
+    engine = await page.eval("""(async () => {
+      const { state } = window.__autostepper;
+      const response = await fetch(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: "engine" }) });
+      return JSON.stringify((await response.json()).feet);
+    })()""")
+    await page.click('.profile-option[data-profile="engine"]')
+    await page.wait(f"{feet} === {json.dumps(engine)}", 15, "Engine shows the game's feet")
+    expect("KS" not in await page.eval(tags), "no kick switch: the game doesn't count them")
+    expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no BPM limits for Engine")
+    expect("ITGmania" in await page.eval("document.getElementById('profile-note').textContent"), "the note says whose reading it is")
+    expect(await page.eval("document.getElementById('tech-profile').textContent") == "Engine", "the techniques say whose they are")
+    await asyncio.sleep(0.4)
+    await page.screenshot(out / "08b_profile_engine.png")
+    await page.click('.profile-option[data-profile="tech"]')
+    await page.wait(f"{feet} === {json.dumps(reference)}", 15, "Tech again after Engine")
 
 
 async def check_opened_chart(page: Page, song: Path, out: Path) -> None:

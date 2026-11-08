@@ -76,7 +76,8 @@ what it answers is "how is this played":
 That corrected reading is the reference, the one of a player who plays all the technique.
 ``analyze(..., profile=DoubleStepProfile(...))`` reads the chart for a player who avoids
 crossovers and sideswitches at the slower speeds, and jacks some bursts the reference plays in
-sideswitches. ``engine=True`` ignores profiles.
+sideswitches. ``engine=True`` ignores profiles. ``analyze_as_the_game`` is the reading of the
+ENGINE profile: the faithful port, counted as the game counts.
 """
 from __future__ import annotations
 
@@ -1468,11 +1469,14 @@ def _is_kickswitch(c: int, current: Row, previous: Row, elapsed: float) -> bool:
     return elapsed < KICKSWITCH_CUTOFF and _foot_changed(c, current, previous)
 
 
-def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF) -> tuple[dict[str, int], list[list[str]]]:
+def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
+                as_the_game: bool = False) -> tuple[dict[str, int], list[list[str]]]:
     """Port of ``TechCounts::CalculateTechCountsFromRows``, plus the kick switches.
 
     ``footswitch_cutoff`` is the gap under which a change of foot on an arrow counts as a footswitch or a
     sideswitch: the engine's, or ``SWITCH_LABEL_CUTOFF`` for the corrected reading.
+    ``as_the_game`` counts exactly as the game does: no kick switches, and the crossover that starts a
+    sideswitch counts as one too.
     Returns the totals and, per row, the list of techniques it contains.
     """
     counts = dict.fromkeys(COUNT_KEYS, 0)
@@ -1523,7 +1527,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF) -
                 counts["sideswitches"] += 1
                 tech.append("SS")
         for c in range(N):
-            if _is_kickswitch(c, row, previous, elapsed):
+            if not as_the_game and _is_kickswitch(c, row, previous, elapsed):
                 counts["kickswitches"] += 1
                 tech.append("KS")
 
@@ -1575,7 +1579,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF) -
                     kind = "half_crossovers"
                     counts["crossovers"] += 1
                     tech.append("XO")
-        if "SS" in tech and "XO" in tech:
+        if "SS" in tech and "XO" in tech and not as_the_game:
             # Players call it a sideswitch: the crossover is how the sideswitch starts, not a second technique.
             # So it is not counted either: the sequence is one SS, not one SS and one XO.
             tech = [name for name in tech if name != "XO"]
@@ -1596,4 +1600,17 @@ def analyze(chart: Chart, timing: Timing, engine: bool = False,
     if not assign_feet(rows, engine, profile):
         return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]
     counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF if engine else SWITCH_LABEL_CUTOFF)
+    return counts, rows, annotations
+
+
+def analyze_as_the_game(chart: Chart, timing: Timing) -> tuple[dict[str, int], list[Row], list[list[str]]]:
+    """``analyze`` as ITGmania itself reads the chart: its feet, its costs and its counts, with none of ours.
+
+    ``analyze(engine=True)`` already has the game's feet, but still adds the kick switches and counts the
+    crossover that starts a sideswitch as part of it. The rating model is trained on those numbers, so they stay.
+    """
+    rows = build_rows(chart, timing)
+    if not assign_feet(rows, engine=True):
+        return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]
+    counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF, as_the_game=True)
     return counts, rows, annotations

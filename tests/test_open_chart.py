@@ -423,6 +423,17 @@ def test_a_profile_reads_a_chart_without_touching_its_report(client, opened):
     assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == reference
 
 
+def test_the_engine_profile_reads_a_chart_as_the_game_does(client, opened):
+    song = opened["id"]
+    route = f"/api/songs/{song}/charts/Hard/reading"
+    reference = client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"]
+    engine = client.post(route, json={"profile": "engine", "ds_bpm_min": 140}).json()
+    assert set(engine) == {"tech", "feet", "tech_rows"} and engine["tech"]["kickswitches"] == 0
+    assert not any("KS" in tags for tags in engine["tech_rows"].values())
+    assert engine["feet"].keys() == reference["feet"].keys()
+    assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == reference
+
+
 def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):
     song = opened["id"]
     assert client.post(f"/api/songs/{song}/charts/Beginner/reading", json={}).status_code == 404

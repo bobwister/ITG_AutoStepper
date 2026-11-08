@@ -234,7 +234,7 @@ class EstimatePayload(BaseModel):
 
 
 class ReadingPayload(BaseModel):
-    profile: Literal["tech", "double_step"] = "tech"
+    profile: Literal["tech", "double_step", "engine"] = "tech"
     ds_bpm_min: Optional[float] = Field(default=None, ge=0)  # no limit when absent: the technique at any speed
     ja_bpm_max: Optional[float] = Field(default=None, ge=0)  # no limit when absent: no burst jacked for its speed
 
@@ -268,9 +268,15 @@ def _summary(entry: SongEntry) -> dict:
     }
 
 
-def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleStepProfile] = None) -> dict:
-    """What depends on the player: the foot on each note, and the techniques that makes."""
-    counts, rows, annotations = parity.analyze(chart, timing, profile=profile)
+def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleStepProfile] = None,
+                  as_the_game: bool = False) -> dict:
+    """What depends on the player: the foot on each note, and the techniques that makes.
+
+    ``as_the_game`` is the reading of ITGmania itself, with none of our corrections (the ENGINE profile)."""
+    if as_the_game:
+        counts, rows, annotations = parity.analyze_as_the_game(chart, timing)
+    else:
+        counts, rows, annotations = parity.analyze(chart, timing, profile=profile)
     feet = {}
     tech_rows = {}
     for row, notes in zip(rows, annotations):
@@ -883,7 +889,7 @@ def chart_reading(song_id: str, slot: str, payload: ReadingPayload) -> dict:
     if chart is None or entry.analysis is None:
         raise HTTPException(status_code=404, detail="Chart inconnue")
     profile = parity.DoubleStepProfile(payload.ds_bpm_min, payload.ja_bpm_max) if payload.profile == "double_step" else None
-    return _reading_dict(chart, _timing_of(entry, chart), profile)
+    return _reading_dict(chart, _timing_of(entry, chart), profile, as_the_game=payload.profile == "engine")
 
 
 @app.delete("/api/songs/{song_id}/charts/{slot}")

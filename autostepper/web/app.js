@@ -30,6 +30,7 @@ const PIP_3D_KEY = "autostepper.pip3d.v1";
 const PROFILE_KEY = "autostepper.profile.v1";
 // The JA BPM Max that the Tech profile uses, fixed (parity.JA_BPM_MAX): also Double step's default.
 const TECH_JA_BPM_MAX = 120;
+const PROFILE_NAMES = { tech: "Tech", double_step: "Double step", engine: "Engine" };
 
 const $ = (id) => document.getElementById(id);
 const api = async (path, options = {}) => {
@@ -160,6 +161,7 @@ function loadProfile() {
     delete saved.minBpm;
     delete saved.maxBpm;
     Object.assign(profile, saved);
+    if (!(profile.name in PROFILE_NAMES)) profile.name = "tech";
   } catch { /* storage may be unavailable: defaults are fine */ }
   return profile;
 }
@@ -1020,9 +1022,20 @@ function renderProfile() {
   const jacks = jaBpmMax !== null
     ? `Rafales de trois en jacks plutôt qu'en double SS à ${jaBpmMax} BPM ou moins.`
     : "Rafales de trois en double SS à toute vitesse, quand la chart les y appelle.";
-  $("profile-note").textContent = name === "tech"
-    ? `Toute la technique, telle qu'analysée : c'est le marquage de référence. Rafales de trois en jacks plutôt qu'en double SS à ${TECH_JA_BPM_MAX} BPM ou moins.`
-    : `${doubleSteps} ${jacks}`;
+  const notes = {
+    tech: `Toute la technique, telle qu'analysée : c'est le marquage de référence. Rafales de trois en jacks plutôt qu'en double SS à ${TECH_JA_BPM_MAX} BPM ou moins.`,
+    double_step: `${doubleSteps} ${jacks}`,
+    engine: "Les pieds et les comptes du moteur d'ITGmania, tels quels : ceux de ses #TECHCOUNTS, sans nos corrections ni les KS.",
+  };
+  const note = notes[name];
+  $("profile-note").textContent = note;
+  $("profile-note").title = note;
+  $("profile-bpm").title = note;
+  // The choice is made in the robot's panel, which can be hidden: the techniques say whose they are.
+  $("tech-profile").textContent = PROFILE_NAMES[name];
+  $("tech-source").textContent = name === "engine"
+    ? "Analyse des pieds du moteur d'ITGmania, telle quelle. Entre parenthèses, l'affichage du thème Simply Love."
+    : "Analyse des pieds du moteur, corrigée sur les brackets et les footswitches. Entre parenthèses, l'affichage du thème Simply Love.";
 }
 
 function chooseProfile(changes) {

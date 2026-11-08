@@ -1574,3 +1574,21 @@ def test_a_change_of_foot_on_a_dotted_8th_is_labelled_but_not_by_the_engine():
     start = [row.row for row in rows].index(384 + 384)
     assert parity.FOOTSWITCH_CUTOFF < parity._gap(rows[start], rows[start + 1]) < parity.SWITCH_LABEL_CUTOFF
     assert annotations[start + 1] == ["SS"]
+
+
+@pytest.mark.parametrize("chart, timing", [
+    (chart_of(KICK_SWITCHES), TIMING_155),
+    (simfile.Chart(rows=dict(SPIDER_MEASURES_32_TO_37)), simfile.Timing(offset=-0.001, bpms=[(0.0, 130.0)])),
+])
+def test_the_engine_profile_is_the_game_reading_counted_as_the_game_counts(chart, timing):
+    # The feet of engine=True, with no kick switch and the crossover that starts a sideswitch counted too.
+    counts, rows, annotations = parity.analyze_as_the_game(chart, timing)
+    engine, engine_rows, engine_annotations = parity.analyze(chart, timing, engine=True)
+    assert [row.where for row in rows] == [row.where for row in engine_rows]
+    assert counts["kickswitches"] == 0 and not any("KS" in tech for tech in annotations)
+    both = sum("SS" in tech and "XO" in tech for tech in annotations)
+    assert counts["crossovers"] == engine["crossovers"] + both == sum("XO" in tech for tech in annotations)
+    assert {key: value for key, value in counts.items() if key not in ("kickswitches", "crossovers", "full_crossovers", "half_crossovers")} \
+        == {key: value for key, value in engine.items() if key not in ("kickswitches", "crossovers", "full_crossovers", "half_crossovers")}
+    assert [[t for t in tech if t != "KS"] for tech in engine_annotations] \
+        == [[t for t in tech if not (t == "XO" and "SS" in tech)] for tech in annotations]

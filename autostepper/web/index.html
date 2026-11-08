@@ -148,19 +148,9 @@
     <aside class="edit-left panel">
       <h3>Bilan <span class="rated" id="stat-rated"></span></h3>
       <div class="stat-grid" id="stat-grid"></div>
-      <h3>Profil de joueur</h3>
-      <div class="profile-options" role="radiogroup" aria-label="Profil de joueur">
-        <button class="profile-option" role="radio" data-profile="tech" title="Joue toute la technique telle qu'analysée : c'est le marquage de référence">Tech</button>
-        <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
-      </div>
-      <div class="profile-bpm" id="profile-bpm" hidden>
-        <label class="field" title="À ce BPM ou moins, les XO et les SS deviennent des double steps. Vide : jamais"><span>DS BPM Min</span><input id="profile-ds-min" type="number" min="0" step="1"></label>
-        <label class="field" title="À ce BPM ou moins, une rafale de trois que la chart fait jouer en double SS devient un jack. Vide : jamais"><span>JA BPM Max</span><input id="profile-ja-max" type="number" min="0" step="1"></label>
-      </div>
-      <p class="tech-note" id="profile-note"></p>
-      <h3>Techniques</h3>
+      <h3>Techniques <span class="rated" id="tech-profile" title="Profil de joueur, à choisir dans le panneau du robot"></span></h3>
       <div class="tech-grid" id="tech-grid"></div>
-      <p class="tech-note">Analyse des pieds du moteur, corrigée sur les brackets et les footswitches. Entre parenthèses, l'affichage du thème Simply Love.</p>
+      <p class="tech-note" id="tech-source"></p>
       <h3>Densité (NPS)</h3>
       <canvas id="density" class="density" height="88"></canvas>
       <div class="breakdown" id="breakdown"></div>
@@ -196,10 +186,24 @@
           <img class="pip-robot" src="/static/pip/robot.png" alt="Robot debout sur un pad de danse">
         </div>
         <div class="pip-head">
-          <span class="pip-title">Robot danseur</span>
-          <button class="pip-3d" id="pip-3d" aria-pressed="false" title="Robot 3D qui danse la chart (expérimental)" aria-label="Robot 3D animé, expérimental">3D</button>
-          <button class="pip-3d" id="pip-3d-v2" aria-pressed="false" title="Robot 3D v2 qui danse la chart (expérimental)" aria-label="Robot 3D v2 animé, expérimental">3D v2</button>
-          <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
+          <div class="pip-bar">
+            <span class="pip-title">Robot danseur</span>
+            <button class="pip-3d" id="pip-3d" aria-pressed="false" title="Robot 3D qui danse la chart (expérimental)" aria-label="Robot 3D animé, expérimental">3D</button>
+            <button class="pip-3d" id="pip-3d-v2" aria-pressed="false" title="Robot 3D v2 qui danse la chart (expérimental)" aria-label="Robot 3D v2 animé, expérimental">3D v2</button>
+            <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
+          </div>
+          <div class="profile-options" role="radiogroup" aria-label="Profil de joueur">
+            <button class="profile-option" role="radio" data-profile="tech" title="Joue toute la technique telle qu'analysée : c'est le marquage de référence">Tech</button>
+            <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
+            <button class="profile-option" role="radio" data-profile="engine" title="Joue exactement comme l'analyse le moteur d'ITGmania, sans nos corrections">Engine</button>
+          </div>
+          <div class="profile-detail">
+            <div class="profile-bpm" id="profile-bpm" hidden>
+              <label title="À ce BPM ou moins, les XO et les SS deviennent des double steps. Vide : jamais"><span>DS BPM Min</span><input id="profile-ds-min" type="number" min="0" step="1"></label>
+              <label title="À ce BPM ou moins, une rafale de trois que la chart fait jouer en double SS devient un jack. Vide : jamais"><span>JA BPM Max</span><input id="profile-ja-max" type="number" min="0" step="1"></label>
+            </div>
+            <p class="profile-note" id="profile-note"></p>
+          </div>
         </div>
       </aside>
     </div>
