@@ -1,9 +1,12 @@
 """Compare our port of the engine's analysis with the game's own song cache.
 
 The game stores ``#TECHCOUNTS``, ``#RADARVALUES``, ``#PEAKNPS``... for every chart
-in ``%APPDATA%/ITGmania/Cache/Songs``. These are the ground truth.
+in ``%APPDATA%/ITGmania/Cache/Songs``. These are the ground truth, compared with
+``parity.analyze_as_the_game``, the reading of the ENGINE profile.
 
-    python tools/validate_parity.py [--pack "ITL Online 2026"] [--limit 200]
+    python tools/validate_parity.py [--pack "ITL Online 2026"] [--limit 200] [--songs D:\\ITGmania\\Songs]
+
+``--pack ""`` takes every pack of the cache.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import os
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -38,21 +42,21 @@ def cached_chart_blocks(text: str):
         yield current
 
 
-def _song_file(block: dict[str, str]) -> Path | None:
+def _song_file(block: dict[str, str], songs_root: Path = SONGS_ROOT) -> Path | None:
     """Map the cache's ``/Songs/...`` path to the file on disk."""
     logical = block.get("STEPFILENAME", "").replace("\\", "")
     if not logical.startswith("/Songs/"):
         return None
-    path = SONGS_ROOT / logical[len("/Songs/"):]
+    path = songs_root / logical[len("/Songs/"):]
     return path if path.exists() else None
 
 
-def compare_file(cache_file: Path) -> list[tuple]:
+def compare_file(cache_file: Path, songs_root: Path = SONGS_ROOT) -> list[tuple]:
     results = []
     try:
         text = cache_file.read_text(encoding="utf-8", errors="replace")
         blocks = list(cached_chart_blocks(text))
-        source = next((_song_file(b) for b in blocks if _song_file(b)), None)
+        source = next((_song_file(b, songs_root) for b in blocks if _song_file(b, songs_root)), None)
         if source is None:
             return []
         song = simfile.load(source)
@@ -71,7 +75,7 @@ def compare_file(cache_file: Path) -> list[tuple]:
             continue
         expected = dict(zip(TECH_KEYS, (float(v) for v in values[:10])))
         timing = song.chart_timing(chart)
-        counts, _, _ = parity.analyze(chart, timing, engine=True)
+        counts, _, _ = parity.analyze_as_the_game(chart, timing)
         stats = metrics.chart_stats(chart, timing)
         peak = float(block.get("PEAKNPS", "0").split("|")[0] or 0)
         results.append(("ok", cache_file.name, chart.meter, counts, expected, stats.peak_nps, peak))
@@ -83,6 +87,7 @@ def main() -> None:
     parser.add_argument("--pack", default="ITL Online 2026")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--show", type=int, default=8)
+    parser.add_argument("--songs", type=Path, default=SONGS_ROOT, help="the game's Songs folder")
     args = parser.parse_args()
 
     cache_dir = Path(os.environ["APPDATA"]) / "ITGmania" / "Cache" / "Songs"
@@ -91,7 +96,7 @@ def main() -> None:
         files = files[:args.limit]
 
     with ProcessPoolExecutor() as pool:
-        batches = list(pool.map(compare_file, files, chunksize=4))
+        batches = list(pool.map(partial(compare_file, songs_root=args.songs), files, chunksize=4))
 
     total = exact = 0
     per_key_exact = Counter()

@@ -6,8 +6,10 @@ every possible foot state, which tells us which foot hits each arrow. Crossovers
 footswitches, sideswitches, jacks, brackets and doublesteps are all derived from
 that path. So are kick switches, which the engine doesn't count (``_is_kickswitch``).
 
-``analyze(..., engine=True)`` is the faithful port, validated against the
+``analyze(..., engine=True)`` is the faithful port of ITGmania 1.2.1, validated against the
 ``#TECHCOUNTS`` the game writes to its song cache (see ``tools/validate_parity.py``).
+It reproduces the engine's float arithmetic, which ``itgmania`` holds with everything else the game
+defines: many paths cost almost the same, and the last bit decides which one the engine keeps.
 The rating model is trained on those numbers.
 
 By default ``analyze`` corrects these errors of the engine's cost model, because
@@ -96,38 +98,18 @@ import threading
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
+from .itgmania import (
+    # The pad and its feet
+    NONE, LEFT_HEEL, LEFT_TOE, RIGHT_HEEL, RIGHT_TOE, FEET, OTHER_PART, FOOT_MASK, INVALID,
+    COLUMNS, UP_ARROWS, DOWN_ARROWS, SIDE_ARROWS, N, DIST, FACE_X, FACE_Y, average, bracketable, did_jack,
+    # Weights from StepParityCost.h and cutoffs from TechCounts.cpp
+    DOUBLESTEP, BRACKETJACK, JACK, SLOW_BRACKET, TWISTED_FOOT, BRACKETTAP, HOLDSWITCH, MINE, FOOTSWITCH,
+    MISSED_FOOTSWITCH, FACING, DISTANCE, SPIN, SIDESWITCH, JACK_THRESHOLD, SLOW_BRACKET_THRESHOLD,
+    SLOW_FOOTSWITCH_THRESHOLD, SLOW_FOOTSWITCH_IGNORE, JACK_CUTOFF, FOOTSWITCH_CUTOFF, DOUBLESTEP_CUTOFF,
+    # The engine's float arithmetic, for the reading of the game
+    f32, F_JACK_CUTOFF, F_FOOTSWITCH_CUTOFF, F_DOUBLESTEP_CUTOFF, engine_action_cost, set_engine_seconds,
+)
 from .simfile import Chart, ROWS_PER_BEAT, Timing
-
-NONE, LEFT_HEEL, LEFT_TOE, RIGHT_HEEL, RIGHT_TOE = 0, 1, 2, 3, 4
-FEET = (LEFT_HEEL, LEFT_TOE, RIGHT_HEEL, RIGHT_TOE)
-OTHER_PART = (NONE, LEFT_TOE, LEFT_HEEL, RIGHT_TOE, RIGHT_HEEL)
-FOOT_MASK = (0, 1, 2, 4, 8)
-INVALID = -1
-
-# Weights from StepParityCost.h
-DOUBLESTEP = 850.0
-BRACKETJACK = 20.0
-JACK = 30.0
-SLOW_BRACKET = 300.0
-TWISTED_FOOT = 100000.0
-BRACKETTAP = 400.0
-HOLDSWITCH = 55.0
-MINE = 10000.0
-FOOTSWITCH = 325.0
-MISSED_FOOTSWITCH = 500.0
-FACING = 2.0
-DISTANCE = 6.0
-SPIN = 1000.0
-SIDESWITCH = 130.0
-JACK_THRESHOLD = 0.1
-SLOW_BRACKET_THRESHOLD = 0.15
-SLOW_FOOTSWITCH_THRESHOLD = 0.2
-SLOW_FOOTSWITCH_IGNORE = 0.4
-
-# Cutoffs from TechCounts.cpp
-JACK_CUTOFF = 0.176
-FOOTSWITCH_CUTOFF = 0.3
-DOUBLESTEP_CUTOFF = 0.235
 
 # Not from the engine, measured on the charts tagged KS (see docs/ANALYSE.md). Just under
 # 0.4 s, a quarter note at 150 BPM, so that rounding doesn't decide that case.
@@ -172,12 +154,6 @@ AVOIDED_BRACKET_TAP = 1500.0  # more than a double step anywhere: a foot on a ho
 SIXTEENTH_BEATS = 0.25        # the note value the speeds of a profile are expressed in
 SPEED_DECIMALS = 1            # the gaps are rounded to the microsecond: 16ths at 200 BPM must not read 199.99
 
-# dance-single: Left, Down, Up, Right
-COLUMNS = ((0.0, 1.0), (1.0, 0.0), (1.0, 2.0), (2.0, 1.0))
-UP_ARROWS = (2,)
-DOWN_ARROWS = (1,)
-SIDE_ARROWS = (0, 3)
-N = 4
 SINGLE_NOTE_MASKS = tuple(1 << c for c in range(N))
 SIDE_NOTE_MASKS = tuple(1 << c for c in SIDE_ARROWS)
 UP_DOWN_MASKS = (1 << DOWN_ARROWS[0], 1 << UP_ARROWS[0])
@@ -186,7 +162,6 @@ SIDE_FOOT = {0b0001: LEFT_HEEL, 0b0011: LEFT_HEEL, 0b0101: LEFT_HEEL, 0b1000: RI
 OPPOSITE_JUMP = {0b0011: 0b1100, 0b1100: 0b0011, 0b0101: 0b1010, 0b1010: 0b0101}
 JUMP_FOOT = {mask: foot for mask, foot in SIDE_FOOT.items() if mask in OPPOSITE_JUMP}
 OPPOSITE_SIDE = {SIDE_NOTE_MASKS[0]: SIDE_NOTE_MASKS[1], SIDE_NOTE_MASKS[1]: SIDE_NOTE_MASKS[0]}
-
 
 def _speed(gap: float) -> float:
     """The BPM at which two notes ``gap`` seconds apart would be 16ths: 16ths at 200 BPM, 32nds at 100 BPM
@@ -215,45 +190,6 @@ class DoubleStepProfile:
         return self.ds_bpm_min is not None and gap > 0 and _speed(gap) <= self.ds_bpm_min
 
 
-def _distance(a: int, b: int) -> float:
-    if a == INVALID or b == INVALID:
-        return 0.0
-    return math.hypot(COLUMNS[a][0] - COLUMNS[b][0], COLUMNS[a][1] - COLUMNS[b][1])
-
-
-def _facing_penalty(value: float) -> float:
-    return (-min(value, 0.0)) ** 1.8 * 100.0
-
-
-def _axis_difference(left: int, right: int, axis: int) -> float:
-    if left == right:
-        return 0.0
-    delta = COLUMNS[right][axis] - COLUMNS[left][axis]
-    delta /= _distance(left, right)
-    negative = delta <= 0
-    delta = delta ** 4
-    return -delta if negative else delta
-
-
-_DIST = [[_distance(a, b) for b in range(N)] for a in range(N)]
-_FACE_X = [[max(0.0, _facing_penalty(_axis_difference(a, b, 0))) for b in range(N)] for a in range(N)]
-_FACE_Y = [[max(0.0, _facing_penalty(_axis_difference(a, b, 1))) for b in range(N)] for a in range(N)]
-
-
-def _bracketable(a: int, b: int) -> bool:
-    return _DIST[a][b] ** 2 <= 2.0 + 1e-6
-
-
-def _average(a: int, b: int) -> tuple[float, float]:
-    if a == INVALID and b == INVALID:
-        return (0.0, 0.0)
-    if a == INVALID:
-        return COLUMNS[b]
-    if b == INVALID:
-        return COLUMNS[a]
-    return ((COLUMNS[a][0] + COLUMNS[b][0]) / 2.0, (COLUMNS[a][1] + COLUMNS[b][1]) / 2.0)
-
-
 def _permute(mask: int, columns: list[int], column: int) -> list[tuple[int, ...]]:
     if column >= N:
         where = {foot: INVALID for foot in FEET}
@@ -263,7 +199,7 @@ def _permute(mask: int, columns: list[int], column: int) -> list[tuple[int, ...]
         for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)):
             if where[heel] == INVALID and where[toe] != INVALID:
                 return []
-            if where[heel] != INVALID and where[toe] != INVALID and not _bracketable(where[heel], where[toe]):
+            if where[heel] != INVALID and where[toe] != INVALID and not bracketable(where[heel], where[toe]):
                 return []
         return [tuple(columns)]
     if mask & (1 << column):
@@ -322,6 +258,7 @@ class Row:
     second: float
     beat: float
     row: int
+    engine_second: float = 0.0   # ``second`` as the engine computes it, in C floats: see ``itgmania.engine_seconds``
     note_mask: int = 0
     hold_mask: int = 0
     release_mask: int = 0        # holds of hold_mask whose tail is close enough for the foot to leave them here
@@ -430,19 +367,6 @@ def _result_state(initial: State, placement: tuple[int, ...], hold_mask: int) ->
     return result
 
 
-def _did_jack(initial: State, result: State, heel: int, toe: int, moved: bool, jumped: bool,
-              heel_part: int, toe_part: int) -> bool:
-    if jumped or not moved:
-        return False
-    active = (initial.moved[heel_part] and not initial.holding[heel_part]) or (
-        initial.moved[toe_part] and not initial.holding[toe_part])
-    if heel > INVALID and initial.combined[heel] == heel_part and not result.holding[heel_part] and active:
-        return True
-    if toe > INVALID and initial.combined[toe] == toe_part and not result.holding[toe_part] and active:
-        return True
-    return False
-
-
 def _opposite_bracket(initial: State, placement: tuple[int, ...], hold_mask: int) -> Optional[tuple[bool, bool]]:
     """On an adjacent jump on the other side of a bracket: whether the other foot brackets it,
     and whether the jump shares an arrow with that bracket.
@@ -450,7 +374,7 @@ def _opposite_bracket(initial: State, placement: tuple[int, ...], hold_mask: int
     None on any other row. Only the notes count: a hold can go on under the jump.
     """
     arrows = [c for c in range(N) if placement[c] != NONE and not hold_mask & (1 << c)]
-    if len(arrows) != 2 or not _bracketable(*arrows):
+    if len(arrows) != 2 or not bracketable(*arrows):
         return None
     for heel, toe, other_heel, other_toe, other_side in ((LEFT_HEEL, LEFT_TOE, RIGHT_HEEL, RIGHT_TOE, SIDE_ARROWS[1]),
                                                          (RIGHT_HEEL, RIGHT_TOE, LEFT_HEEL, LEFT_TOE, SIDE_ARROWS[0])):
@@ -488,7 +412,7 @@ def _one_foot_hits_the_notes(placement: tuple[int, ...], note_mask: int) -> bool
 def _brackets_opposite_a_hold(placement: tuple[int, ...], hold_mask: int) -> bool:
     """Whether the free foot brackets an adjacent jump opposite a held side arrow."""
     arrows = [c for c in range(N) if placement[c] != NONE and not hold_mask & (1 << c)]
-    if len(arrows) != 2 or not _bracketable(*arrows):
+    if len(arrows) != 2 or not bracketable(*arrows):
         return False
     for side, parts, free_parts in ((SIDE_ARROWS[0], (LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)),
                                     (SIDE_ARROWS[1], (RIGHT_HEEL, RIGHT_TOE), (LEFT_HEEL, LEFT_TOE))):
@@ -515,8 +439,8 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     right_active = (initial.moved[RIGHT_HEEL] and not initial.holding[RIGHT_HEEL]) or (
         initial.moved[RIGHT_TOE] and not initial.holding[RIGHT_TOE])
     did_jump = left_active and right_active
-    jacked_left = _did_jack(initial, result, lh, lt, moved_left, did_jump, LEFT_HEEL, LEFT_TOE)
-    jacked_right = _did_jack(initial, result, rh, rt, moved_right, did_jump, RIGHT_HEEL, RIGHT_TOE)
+    jacked_left = did_jack(initial, result, lh, lt, moved_left, did_jump, LEFT_HEEL, LEFT_TOE)
+    jacked_right = did_jack(initial, result, rh, rt, moved_right, did_jump, RIGHT_HEEL, RIGHT_TOE)
 
     static = 0.0
     tap_over_time = 0.0
@@ -545,7 +469,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 now in (RIGHT_HEEL, RIGHT_TOE) and before not in (RIGHT_HEEL, RIGHT_TOE)
             ):
                 previous_foot = initial.where[now]
-                static += HOLDSWITCH * (1.0 if previous_foot == INVALID else _DIST[c][previous_foot])
+                static += HOLDSWITCH * (1.0 if previous_foot == INVALID else DIST[c][previous_foot])
                 hold_switched = True
 
         # Bracket tap
@@ -587,8 +511,8 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     slow_bracket = moved_left != moved_right and row.note_count >= 2
 
     # Twisted foot
-    left_pos = _average(lh, lt)
-    right_pos = _average(rh, rt)
+    left_pos = average(lh, lt)
+    right_pos = average(rh, rt)
     crossed = right_pos[0] < left_pos[0]
     right_backwards = rh != INVALID and rt != INVALID and COLUMNS[rt][1] < COLUMNS[rh][1]
     left_backwards = lh != INVALID and lt != INVALID and COLUMNS[lt][1] < COLUMNS[lh][1]
@@ -602,20 +526,20 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     if end_rt == INVALID:
         end_rt = end_rh
     if end_lh != INVALID and end_rh != INVALID:
-        static += _FACE_X[end_lh][end_rh] * FACING
+        static += FACE_X[end_lh][end_rh] * FACING
     if end_lt != INVALID and end_rt != INVALID:
-        static += _FACE_X[end_lt][end_rt] * FACING
+        static += FACE_X[end_lt][end_rt] * FACING
     if end_lh != INVALID and end_lt != INVALID:
-        static += _FACE_Y[end_lh][end_lt] * FACING
+        static += FACE_Y[end_lh][end_lt] * FACING
     if end_rh != INVALID and end_rt != INVALID:
-        static += _FACE_Y[end_rh][end_rt] * FACING
+        static += FACE_Y[end_rh][end_rt] * FACING
 
     # Spin. A foot displaced by a footswitch has no position, which the engine reads as the
     # corner (0, 0). That can look like a spin, on one side of the pad only.
-    prev_left = _average(initial.where[LEFT_HEEL], initial.where[LEFT_TOE])
-    prev_right = _average(initial.where[RIGHT_HEEL], initial.where[RIGHT_TOE])
-    now_left = _average(end_lh, end_lt)
-    now_right = _average(end_rh, end_rt)
+    prev_left = average(initial.where[LEFT_HEEL], initial.where[LEFT_TOE])
+    prev_right = average(initial.where[RIGHT_HEEL], initial.where[RIGHT_TOE])
+    now_left = average(end_lh, end_lt)
+    now_right = average(end_rh, end_rt)
     spins = 0
     if now_right[0] < now_left[0] and prev_right[0] < prev_left[0]:
         if now_right[1] < now_left[1] and prev_right[1] > prev_left[1]:
@@ -682,7 +606,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             continue
         # A foot flagged as moved always hits a column here, except when the
         # mask comes from a part with no note, which the engine reads as -1.
-        dist = _DIST[start][end] if end != INVALID else 0.0
+        dist = DIST[start][end] if end != INVALID else 0.0
         distance += dist * DISTANCE * (0.2 if bracketing else 1.0)
 
     # A foot displaced by a footswitch has no position yet, so it can't be crossed.
@@ -692,7 +616,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     entered_crossover = (not row.hold_mask and moved_left != moved_right and end_lh != INVALID and end_rh != INVALID
                          and now_right[0] < now_left[0] and not was_crossed)
     adjacent_jump = (not row.hold_mask and lh != INVALID and rh != INVALID and lt == INVALID and rt == INVALID
-                     and _bracketable(lh, rh))
+                     and bracketable(lh, rh))
 
     # What a profile adds to the costs. A jump leaving a crossover changes the feet on its arrows as much
     # as a crossover or a sideswitch would, and is counted as one. Changing feet on a hold costs more than
@@ -1413,8 +1337,8 @@ def _crossed(state: State) -> bool:
     """Whether the right foot stands left of the left foot."""
     if state.where[LEFT_HEEL] == INVALID or state.where[RIGHT_HEEL] == INVALID:
         return False
-    return (_average(state.where[RIGHT_HEEL], state.where[RIGHT_TOE])[0]
-            < _average(state.where[LEFT_HEEL], state.where[LEFT_TOE])[0])
+    return (average(state.where[RIGHT_HEEL], state.where[RIGHT_TOE])[0]
+            < average(state.where[LEFT_HEEL], state.where[LEFT_TOE])[0])
 
 
 def _leaves_its_holds(initial: State, placement: tuple[int, ...], released: int) -> bool:
@@ -1457,6 +1381,10 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
     history: list[dict[int, tuple[float, int]]] = []
     previous_nodes: list[tuple[State, float]] = [(_INITIAL, 0.0)]
     previous_second = rows[0].second - NEW_START_GAP
+    if engine:
+        # The engine's seconds and costs are C floats: on paths that cost almost the same, their rounding
+        # decides which one it keeps, so its float arithmetic is reproduced here.
+        previous_second = f32(rows[0].engine_second - NEW_START_GAP)
     placements_of: list[dict[int, tuple[int, ...]]] = []
 
     previous: Optional[Row] = None
@@ -1478,9 +1406,8 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
                 released = replace(row, hold_mask=row.hold_mask & ~subset)
                 variants.append((released, _permutations_of(table, released), subset))
                 subset = (subset - 1) & row.release_mask
-        elapsed = row.second - previous_second
-        if not engine:
-            elapsed = round(elapsed, GAP_DECIMALS)
+        second = row.engine_second if engine else row.second
+        elapsed = f32(second - previous_second) if engine else round(second - previous_second, GAP_DECIMALS)
         best: dict[int, tuple[float, int]] = {}
         placed: dict[int, tuple[int, ...]] = {}
         nodes = previous_nodes
@@ -1500,7 +1427,10 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
                     result = _result_state(initial, placement, variant.hold_mask)
                     if released and (_crossed(initial) or _crossed(result)):
                         continue
-                    candidate = total + _action_cost(initial, result, placement, variant, elapsed, engine)
+                    if engine:
+                        candidate = f32(total + engine_action_cost(initial, result, placement, variant, elapsed))
+                    else:
+                        candidate = total + _action_cost(initial, result, placement, variant, elapsed, engine)
                     existing = best.get(result.index)
                     if existing is None or candidate < existing[0]:
                         origin = min(endings, key=lambda end: _same_foot_moves(end, result)) if endings else initial
@@ -1511,7 +1441,7 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
         history.append(best)
         placements_of.append(placed)
         previous_nodes = [(_state_list[i], v[0]) for i, v in best.items()]
-        previous_second = row.second
+        previous_second = second
 
     state_index = min(history[-1], key=lambda i: history[-1][i][0])
     for i in range(len(rows) - 1, -1, -1):
@@ -1555,20 +1485,25 @@ def _is_kickswitch(c: int, current: Row, previous: Row, elapsed: float) -> bool:
 
 
 def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
-                as_the_game: bool = False) -> tuple[dict[str, int], list[list[str]]]:
+                as_the_game: bool = False, engine: bool = False) -> tuple[dict[str, int], list[list[str]]]:
     """Port of ``TechCounts::CalculateTechCountsFromRows``, plus the kick switches.
 
     ``footswitch_cutoff`` is the gap under which a change of foot on an arrow counts as a footswitch or a
     sideswitch: the engine's, or ``SWITCH_LABEL_CUTOFF`` for the corrected reading.
     ``as_the_game`` counts exactly as the game does: no kick switches, and the crossover that starts a
     sideswitch counts as one too.
+    ``engine`` measures the gaps between rows with the engine's seconds, in C floats.
     Returns the totals and, per row, the list of techniques it contains.
     """
     counts = dict.fromkeys(COUNT_KEYS, 0)
     annotations: list[list[str]] = []
+    jack_cutoff, doublestep_cutoff = (F_JACK_CUTOFF, F_DOUBLESTEP_CUTOFF) if engine else (JACK_CUTOFF, DOUBLESTEP_CUTOFF)
+    if engine and footswitch_cutoff == FOOTSWITCH_CUTOFF:
+        footswitch_cutoff = F_FOOTSWITCH_CUTOFF
     for i, row in enumerate(rows):
         tech: list[str] = []
-        if row.parity_notes >= 2:
+        # ITGmania 1.2.1 starts its count at the second row: a bracket on the first one isn't counted.
+        if row.parity_notes >= 2 and not (engine and i == 0):
             if row.where[LEFT_HEEL] != INVALID and row.where[LEFT_TOE] != INVALID:
                 counts["brackets"] += 1
                 tech.append("BR")
@@ -1579,7 +1514,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             annotations.append(tech)
             continue
         previous = rows[i - 1]
-        elapsed = row.second - previous.second
+        elapsed = f32(row.engine_second - previous.engine_second) if engine else row.second - previous.second
 
         if row.parity_notes == 1 and previous.parity_notes == 1:
             for foot in FEET:
@@ -1587,10 +1522,10 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                 if now == INVALID or before == INVALID:
                     continue
                 if now == before:
-                    if elapsed < JACK_CUTOFF:
+                    if elapsed < jack_cutoff:
                         counts["jacks"] += 1
                         tech.append("JA")
-                elif elapsed < DOUBLESTEP_CUTOFF or (row.avoids_tech and not row.hold_mask and not previous.hold_mask
+                elif elapsed < doublestep_cutoff or (row.avoids_tech and not row.hold_mask and not previous.hold_mask
                                                      and not row.previous_hold_active):
                     # At the speeds a profile avoids, this is what stands in place of a crossover, however slow.
                     # Not around a hold, which leaves the free foot playing alone anyway.
@@ -1628,8 +1563,8 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             annotations.append(tech)
             continue
         if rh != INVALID and plh != INVALID and prh == INVALID:
-            left_pos = _average(plh, plt)
-            right_pos = _average(rh, rt)
+            left_pos = average(plh, plt)
+            right_pos = average(rh, rt)
             if right_pos[0] < left_pos[0]:
                 if before2 is not None:
                     earlier = before2.where[RIGHT_HEEL]
@@ -1648,8 +1583,8 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                     counts["crossovers"] += 1
                     tech.append("XO")
         elif lh != INVALID and prh != INVALID and plh == INVALID:
-            left_pos = _average(lh, lt)
-            right_pos = _average(prh, prt)
+            left_pos = average(lh, lt)
+            right_pos = average(prh, prt)
             if right_pos[0] < left_pos[0]:
                 if before2 is not None:
                     earlier = before2.where[LEFT_HEEL]
@@ -1685,9 +1620,11 @@ def analyze(chart: Chart, timing: Timing, engine: bool = False,
     ``profile`` reads the chart for a player who avoids some of the technique.
     """
     rows = build_rows(chart, timing)
+    if engine:
+        set_engine_seconds(rows, timing)
     if not assign_feet(rows, engine, profile):
         return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]
-    counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF if engine else SWITCH_LABEL_CUTOFF)
+    counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF if engine else SWITCH_LABEL_CUTOFF, engine=engine)
     return counts, rows, annotations
 
 
@@ -1698,7 +1635,9 @@ def analyze_as_the_game(chart: Chart, timing: Timing) -> tuple[dict[str, int], l
     crossover that starts a sideswitch as part of it. The rating model is trained on those numbers, so they stay.
     """
     rows = build_rows(chart, timing)
+    set_engine_seconds(rows, timing)
     if not assign_feet(rows, engine=True):
         return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]
-    counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF, as_the_game=True)
+    counts, annotations = tech_counts(rows, FOOTSWITCH_CUTOFF, as_the_game=True, engine=True)
     return counts, rows, annotations
+

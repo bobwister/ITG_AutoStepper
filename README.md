@@ -114,7 +114,7 @@ La version précédente tourne avec ses modèles livrés, qui connaissaient ces 
 | Placement par rapport à l'humain (F1, timing humain) | 0,77 (0,70 avec le timing détecté), contre 0,79 et 0,72 avant |
 | Écart au niveau demandé, selon le modèle de notation | 0,22 niveau en moyenne (0,26 avec le timing détecté) |
 | Modèle de notation, validation croisée sur des notes humaines | erreur de 0,43 niveau, 92 % à ±1 |
-| Portage du moteur, sur 400 charts du cache du jeu | 88 % identiques sur tous les compteurs, écart moyen ≤ 0,12 |
+| Portage du moteur (ITGmania 1.2.1), sur 2 233 charts du cache du jeu | 99,0 % identiques sur tous les compteurs, écart moyen ≤ 0,011 |
 
 Le modèle de notation est aussi celui qui guide la génération : ces « 0,22 niveau » montrent que la boucle fermée converge, pas qu'un joueur noterait la chart ainsi.
 
@@ -149,7 +149,7 @@ python tools/train_models.py       # densité, placement, sauts, holds, notation
 Évaluer :
 
 ```
-python tools/validate_parity.py    # portage du moteur contre le cache du jeu
+python tools/validate_parity.py --pack "" --songs <dossier Songs du jeu>   # portage du moteur contre le cache du jeu
 python tools/eval_tempo.py         # BPM et offset
 python tools/train_models.py --holdout && python tools/eval_generator.py && python tools/eval_musicality.py
 python -m pytest tests             # tests automatiques

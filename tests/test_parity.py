@@ -1672,7 +1672,10 @@ def test_up_or_down_does_not_change_feet_on_quarter_notes():
     start = [row.row for row in rows].index(384)
     assert feet_of(chart, TIMING_150)[start:start + 5] == ["G", "G", "G", "G", "GD"]
     assert rows[start + 4].columns[1] in (parity.LEFT_HEEL, parity.LEFT_TOE)
-    assert feet_of(chart, TIMING_150, engine=True)[start:start + 4] == ["G", "G", "G", "D"]
+    # The engine computes its seconds in floats: here the second hold comes 0.39999986 s after the first, under the
+    # 0.4 s from which it stops charging a footswitch, and the third 0.40000010 s after the second, over it. So the
+    # engine changes feet on the third hold.
+    assert feet_of(chart, TIMING_150, engine=True)[start:start + 4] == ["G", "G", "D", "D"]
     # In a jump with a side arrow, that arrow settles the feet: no crossing to keep Down on its foot.
     chart = chart_from("U L D . . . DR R")
     assert feet_of(chart, TIMING_150) == ["D", "G", "D", "GD", "D"]
