@@ -1166,12 +1166,20 @@ async function applyTiming(body) {
   } catch (error) { toast(error.message, "error"); }
 }
 
+/** Seconds the timeline spans: the audio, or the chart if it runs past the end of the audio. */
+function timelineSpan() {
+  const duration = state.detail.duration;
+  const nps = state.editNps;
+  if (!nps || !nps.length || !field.timing) return duration;
+  return Math.max(duration, field.timing.beatToSec(nps.length * 4));
+}
+
 function drawTimeline(second) {
   const canvas = $("timeline");
   const detail = state.detail;
   if (!detail || !detail.analysis || !field.active) return;
   const { ctx, width, height } = fitCanvas(canvas, 72);
-  const duration = detail.duration;
+  const duration = timelineSpan();
   const analysis = detail.analysis;
   const timing = field.timing;
   for (const section of analysis.sections) {
@@ -1181,7 +1189,7 @@ function drawTimeline(second) {
     ctx.fillRect(a, 0, Math.max(1, b - a - 1), 4);
   }
   // Neutral, for the density line to stand out in the colour of any difficulty.
-  drawWaveform(ctx, analysis.waveform, 0, 6, width, height - 6, "rgba(150, 170, 195, 0.4)");
+  drawWaveform(ctx, analysis.waveform, 0, 6, width * detail.duration / duration, height - 6, "rgba(150, 170, 195, 0.4)");
   const nps = state.editNps;
   if (nps && nps.length) {
     const hex = state.editSlot ? slotInfo(state.editSlot).hex : "#00c8de";
@@ -1291,7 +1299,7 @@ function bindEditor() {
   $("timeline").addEventListener("pointerdown", (e) => {
     const seek = (event) => {
       const rect = $("timeline").getBoundingClientRect();
-      field.seekSecond(((event.clientX - rect.left) / rect.width) * state.detail.duration);
+      field.seekSecond(((event.clientX - rect.left) / rect.width) * timelineSpan());
     };
     seek(e);
     $("timeline").setPointerCapture(e.pointerId);
