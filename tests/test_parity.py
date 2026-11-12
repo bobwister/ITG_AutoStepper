@@ -862,9 +862,16 @@ def test_taking_the_place_of_the_foot_on_a_hold_is_a_kick_switch():
     counts, rows, annotations = parity.analyze(chart, TIMING_155)
     assert feet_of(chart, TIMING_155) == "G D G D D G D G D D G".split()
     assert [row.row for row, tech in zip(rows, annotations) if "KS" in tech] == [252, 348]
-    assert annotations[4] == ["DS", "KS"]
+    assert annotations[4] == ["KS"]  # a double step onto the arrow the other foot rests on: the KS says it all
     assert annotations[2] == ["FS"]  # a tap followed by a hold head stays a plain footswitch
     assert counts["kickswitches"] == 2
+    assert counts["doublesteps"] == 0
+
+
+def test_the_engine_reading_keeps_the_double_step_of_a_kick_switch():
+    # The rating model is trained on the counts of engine=True.
+    counts, _, annotations = parity.analyze(chart_of(KICK_SWITCHES), TIMING_155, engine=True)
+    assert annotations[4] == ["DS", "KS"]
     assert counts["doublesteps"] == 2
 
 
@@ -885,7 +892,66 @@ def test_kick_switch_on_up_with_a_mine_on_the_tail_row():
     _, rows, annotations = parity.analyze(chart, timing)
     assert feet_of(chart, timing) == "G D G G D G D G D D G".split()
     assert [row.row for row, tech in zip(rows, annotations) if "KS" in tech] == [240, 336]
-    assert annotations[3] == annotations[9] == ["DS", "KS"]
+    assert annotations[3] == annotations[9] == ["KS"]
+
+
+# Measures 46 to 48 of Levitation Minneapolis (Challenge 13, B+XF BT+ KS+), 145 BPM, as read by a player, in a chart
+# written for brackets. [U R] with Right held is a bracket of the right foot, which keeps Right with its heel or its toe
+# until measure 48. Under that hold, the feet keep taking turns: the left foot plays Left and the Up or Down of its
+# turn, the right foot brackets the Up or Down of its own, rather than the left foot crossing the pad alone. A mine on
+# Left tells the left foot to leave it for the arrow the right foot just held: a double step and a kick switch, written KS.
+LEVITATION_46_TO_48 = ((0, "0001"), (12, "0010"), (24, "0101"), (36, "1000"), (48, "0001"), (60, "1100"), (72, "0001"),
+                       (84, "0010"), (96, "0101"), (108, "1000"), (120, "0001"), (132, "0100"), (144, "0010"),
+                       (168, "1000"), (180, "0012"), (216, "0100"), (240, "0020"), (264, "1000"), (276, "0030"),
+                       (282, "M000"), (288, "0010"), (312, "0100"), (324, "1000"), (336, "0100"), (360, "0010"),
+                       (384, "0200"), (408, "1000"), (420, "0300"), (426, "M000"), (432, "0100"), (456, "0010"),
+                       (468, "0103"), (480, "0001"))
+LEVITATION_FEET = "G D G D G G D G D G D G G D G D".split()
+LEVITATION_TECH = {180: ["BR"], 240: ["BR"], 288: ["KS"], 312: ["BR"], 336: ["BR"], 384: ["BR"], 432: ["KS"], 456: ["BR"]}
+
+
+def test_the_foot_holding_a_side_arrow_brackets_under_it_in_a_chart_written_for_brackets():
+    chart = walk_then(LEVITATION_46_TO_48, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_145)
+    assert all(row.bracket_style for row in rows)
+    start = [row.row for row in rows].index(168 + 384)
+    assert feet_of(chart, TIMING_145)[start:] == LEVITATION_FEET
+    assert {row.row - 384: annotations[i] for i, row in enumerate(rows[start:], start) if annotations[i]} == LEVITATION_TECH
+
+
+def test_the_foot_holding_a_side_arrow_brackets_under_it_when_mirrored():
+    chart = walk_then(mirrored_lines(LEVITATION_46_TO_48), mirrored(BRACKET_WALK))
+    _, rows, annotations = parity.analyze(chart, TIMING_145)
+    start = [row.row for row in rows].index(168 + 384)
+    assert feet_of(chart, TIMING_145)[start:] == swapped(LEVITATION_FEET)
+    assert {row.row - 384: annotations[i] for i, row in enumerate(rows[start:], start) if annotations[i]} == LEVITATION_TECH
+
+
+# Measures 95 and 96 of Jump (Wister MEGAPACK 2, Expert 12), 169 BPM, as read by its author: Right held by the right
+# foot, Down held by the left one, then Left and Up held on top, all four at once. The right foot, which just played,
+# doesn't take Down with its other part while the left one is free, and neither foot takes the hold of the other: each
+# foot puts its toe on the new arrow next to the one its heel holds, two brackets, where the game once meant hands.
+TIMING_169 = simfile.Timing(offset=0.0, bpms=[(0.0, 169.0)])
+JUMP_95_TO_96 = ((240, "0310"), (252, "1000"), (264, "0010"), (276, "0100"), (288, "0001"), (300, "0010"), (312, "0100"),
+                 (324, "1000"), (336, "0010"), (348, "1000"), (360, "0001"), (372, "0010"), (384, "0001"), (396, "0010"),
+                 (408, "0001"), (420, "0100"), (432, "0010"), (444, "1000"), (456, "0002"), (504, "0200"), (552, "2020"),
+                 (588, "3333"))
+
+
+def test_four_held_arrows_are_two_brackets_one_per_foot():
+    chart = chart_of(JUMP_95_TO_96)
+    _, rows, annotations = parity.analyze(chart, TIMING_169)
+    assert feet_of(chart, TIMING_169)[-3:] == ["D", "G", "GD"]
+    assert rows[-1].columns == (parity.LEFT_TOE, parity.LEFT_HEEL, parity.RIGHT_TOE, parity.RIGHT_HEEL)
+    assert annotations[-1] == ["BR", "BR"]
+
+
+def test_four_held_arrows_are_two_brackets_one_per_foot_when_mirrored():
+    chart = chart_of(mirrored_lines(JUMP_95_TO_96))
+    _, rows, annotations = parity.analyze(chart, TIMING_169)
+    assert feet_of(chart, TIMING_169)[-3:] == ["G", "D", "GD"]
+    assert rows[-1].columns == (parity.LEFT_HEEL, parity.RIGHT_HEEL, parity.LEFT_TOE, parity.RIGHT_TOE)
+    assert annotations[-1] == ["BR", "BR"]
 
 
 def test_the_foot_that_held_the_arrow_can_hit_it_again():

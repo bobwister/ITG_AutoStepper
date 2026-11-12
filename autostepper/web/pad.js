@@ -73,6 +73,11 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
   // it keeps (a hold it pivots on) it never leaves: then it never lifts, it only turns onto its new keys.
   const settle = (foot, leaving, place, second) => {
     let on = placed[foot]?.cols || [];
+    // Back on the very keys it left (the arrow next to its hold, tapped again): the foot lifts and lands in place,
+    // rather than turn onto its hold and back.
+    if (leaving.size && on.length === place.length && on.every((col, i) => col === place[i])) {
+      return move(foot, Math.min(...leaving.values()), place, second);
+    }
     for (const [col, at] of [...leaving].sort((a, b) => a[1] - b[1])) {
       on = on.filter((key) => key !== col);
       if (!on.length) return move(foot, at, place, second);

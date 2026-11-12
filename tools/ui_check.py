@@ -223,6 +223,10 @@ async def check_pad_feet(page: Page) -> None:
         ("hold let go: its foot taps a key out of its reach, the hold stays lit to its end",
          [(0, "1200", "lr--"), (24, "0010", "--r-"), (48, "0301", "---r")], [(1, 0, 48)],
          [[[0, 2]], [[0, 1]], [[0.5, 0.92]], [[1, 2]]]),
+        # Levitation Minneapolis, measure 49: the left foot holds Left, its toe on Up, and taps Up again.
+        ("tap next to its hold, again: the foot lifts and lands in place",
+         [(0, "2010", "l-l-"), (24, "0100", "-r--"), (48, "0010", "--l-"), (96, "3000", "----")], [(0, 0, 96)],
+         [[[0, 2]], [[0.5, 3]], [[0, 0.94], [1, 3]], []]),
         ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (48, "1000", "l---")], [],
          [[[0, 0.65], [1, 2]], [], [], []]),
         ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
@@ -261,6 +265,7 @@ async def check_pad_feet(page: Page) -> None:
         "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.94), ("3", 0.94, 2)]},
         "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
         "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.42), ("2", 0.5, 0.92), ("3", 1, 2)]},
+        "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
         "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
         "silence: both feet lift one beat after the last arrow": {"l": [("0", 0, 1.5), ("1", 4, 5)], "r": [("3", 0.5, 1.5)]},
         "no analysis: the keys follow the notes": {"l": [], "r": []},

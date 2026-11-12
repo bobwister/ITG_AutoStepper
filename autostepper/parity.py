@@ -73,6 +73,18 @@ what it answers is "how is this played":
   sideswitches, mines keep calling for them: neither exemption holds there.
 * From 0.15 s to 0.2 s, a footswitch the engine doesn't charge costs ``STAYING_FOOT``, which only settles ties:
   ``[LD] D [DU]`` keeps the right foot on Down.
+* The engine charges no double step when a hold is involved, since the free foot often plays alone under it. But a
+  foot that holds an arrow and plays again right after its own step, with its other part or by taking the other
+  foot's hold, does make one: ``R``-hold then ``D``-hold goes to the left foot. A foot holding an arrow never takes
+  another hold from the other foot (``HELD_HOLDSWITCH``): with four arrows held, each foot brackets two.
+* In a chart written for brackets, the foot holding a side arrow taps Up or Down with its other part when it's its
+  turn: such a tap costs what any bracket does, and a hold switch costs a double step, unless it uncrosses the feet.
+  The free foot crossing the pad from Up to Down or back right after its own step pays its move twice
+  (``CROSSING_MOVE``). A part that taps again the arrow it held until then, while its other part still holds one, is
+  a jack, which a mine asks to switch: the free foot comes onto it, a kick switch.
+* The heel and the toe of a foot are put the right way round, the toe toward Up, once the feet are found
+  (``_untwist``): the engine weighs each part on its own, and its check for a twisted foot misses one whenever the
+  right foot hits nothing on the row. Double steps and jacks are counted per foot, whichever part hits.
 
 That corrected reading is the reference, the one of a player who plays all the technique.
 ``analyze(..., profile=DoubleStepProfile(...))`` reads the chart for a player who avoids
@@ -140,6 +152,8 @@ LIFTED_MINE = 600.0          # a foot lifting for a mine after its step: under a
                             # enough that a double step a mine marks stays cheaper than rearranging the stream around it
 HOLD_RELEASE = 0.0          # how close to its tail the foot can leave a hold: on its row only. The game allows 0.32 s, but
                             # that much lets the search escape brackets and jumps (see docs/ANALYSE.md)
+HELD_HOLDSWITCH = 100000.0   # a foot holding an arrow can't take another hold from the other foot: never
+CROSSING_MOVE = DISTANCE * 2.0  # the engine's cost of a move from Up to Down, over time: charged twice to a foot that just played
 GAP_DECIMALS = 6            # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
 
 # Player profiles (see ``DoubleStepProfile``).
@@ -258,6 +272,7 @@ class Row:
     hold_mask: int = 0
     release_mask: int = 0        # holds of hold_mask whose tail is close enough for the foot to leave them here
     mine_mask: int = 0
+    head_mask: int = 0           # the notes of note_mask that start a hold or a roll
     note_count: int = 0          # non-empty notes on this row, lifts included
     previous_hold_active: bool = False
     columns: tuple[int, ...] = (NONE, NONE, NONE, NONE)
@@ -448,9 +463,13 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     Returns ``(static, bracket_tap_over_time, slow_bracket, footswitch, jack, distance,
     entered_crossover, adjacent_jump, same_foot_sideswitches, displaced_spins, opposite_bracket,
     lifted_mine, shares_bracket_arrow, own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again,
-    switched_mask, feet_placed, missed_elsewhere, crossing_lift)``. ``opposite_bracket`` is None away from a jump opposite a bracket, else
-    whether the other foot brackets it (see ``_opposite_bracket``). ``feet_placed`` is whether both feet stand
-    somewhere before the row, none of them knocked off its arrow by a footswitch.
+    switched_mask, feet_placed, missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep,
+    crossing_doublestep, kept_tap_static, kept_tap_over_time, held_jack, hold_switched)``, the last one only when the
+    switch doesn't uncross the feet. ``opposite_bracket`` is None
+    away from a jump opposite a bracket, else whether the other foot brackets it (see ``_opposite_bracket``).
+    ``feet_placed`` is whether both feet stand somewhere before the row, none of them knocked off its arrow by a
+    footswitch. ``kept_tap_static`` and ``kept_tap_over_time`` are the share of the bracket tap costs under holds that go
+    on past this row, or that end here under a tap.
     """
     lh, lt, rh, rt = (result.hitting[f] for f in FEET)
     moved_left = result.moved[LEFT_HEEL] or result.moved[LEFT_TOE]
@@ -486,7 +505,8 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                     static += MINE
 
     # Hold switch
-    hold_switched = bracket_tapped = False
+    hold_switched = bracket_tapped = holding_foot_takes_hold = False
+    kept_tap_static = kept_tap_over_time = 0.0  # the part of the bracket taps under a hold the foot keeps
     if row.hold_mask:
         for c in range(N):
             if not row.hold_mask & (1 << c):
@@ -498,6 +518,11 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 previous_foot = initial.where[now]
                 static += HOLDSWITCH * (1.0 if previous_foot == INVALID else DIST[c][previous_foot])
                 hold_switched = True
+                # The foot taking the hold keeps holding another arrow: it would have to slide onto this one.
+                parts = (LEFT_HEEL, LEFT_TOE) if now in (LEFT_HEEL, LEFT_TOE) else (RIGHT_HEEL, RIGHT_TOE)
+                holding_foot_takes_hold = holding_foot_takes_hold or any(
+                    d != c and row.hold_mask & (1 << d) and result.combined[d] in parts and initial.combined[d] in parts
+                    for d in range(N))
 
         # Bracket tap
         for heel, toe, heel_part, toe_part in ((lh, lt, LEFT_HEEL, LEFT_TOE), (rh, rt, RIGHT_HEEL, RIGHT_TOE)):
@@ -510,10 +535,17 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 count += 1
             if count:
                 bracket_tapped = True
+                # Under a hold that goes on past this row, the foot keeps it: on its turn, the tap is a bracket like
+                # any other. So is a tap where it ends, but not a new hold, which the other foot takes in turn.
+                its_turn = not (left_active if heel_part == LEFT_HEEL else right_active)
+                kept_hold = its_turn and bool(row.hold_mask & ~row.release_mask & ((1 << heel) | (1 << toe))
+                                              or not row.head_mask & ((1 << heel) | (1 << toe)))
                 if initial.moved[heel_part] or initial.moved[toe_part]:
                     tap_over_time += BRACKETTAP * count
+                    kept_tap_over_time += BRACKETTAP * count if kept_hold else 0.0
                 else:
                     static += BRACKETTAP * count
+                    kept_tap_static += BRACKETTAP * count if kept_hold else 0.0
 
     # Bracket jack and doublestep
     part_swap_doublestep = False
@@ -534,6 +566,27 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             else:
                 static += DOUBLESTEP
                 off_side_doublestep = placement[SIDE_ARROWS[0]] == NONE and placement[SIDE_ARROWS[1]] == NONE
+
+    # The engine charges no double step when a hold is involved. On a single note, a foot that played the row before
+    # and moves again, to the note or onto a hold the other foot leaves, makes one when it holds an arrow that goes on
+    # past this row (``holding_doublestep``). When the other foot does and the free one goes from Up to Down or back,
+    # across the pad, it has half the time taking turns would give it (``crossing_doublestep``): see ``_action_cost``.
+    holding_doublestep = crossing_doublestep = False
+    if row.note_count == 1 and not did_jump and (result.holding_mask or row.previous_hold_active):
+        kept = row.hold_mask & ~row.release_mask
+        for parts, others, jacked, active in (
+                ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE), jacked_left, left_active),
+                ((RIGHT_HEEL, RIGHT_TOE), (LEFT_HEEL, LEFT_TOE), jacked_right, right_active)):
+            # Changing parts on the arrow it holds isn't a move.
+            moves = any(placement[c] in parts and (not row.hold_mask & (1 << c) or initial.combined[c] not in parts)
+                        for c in range(N))
+            if not moves or not active or jacked:
+                continue
+            if any(result.combined[c] in parts and kept & (1 << c) for c in range(N)):
+                holding_doublestep = True
+            elif any(result.combined[c] in others and kept & (1 << c) for c in SIDE_ARROWS):
+                ends = {initial.where[f] for f in parts} | {result.hitting[f] for f in parts}
+                crossing_doublestep = UP_ARROWS[0] in ends and DOWN_ARROWS[0] in ends
 
     slow_bracket = moved_left != moved_right and row.note_count >= 2
 
@@ -625,6 +678,12 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
         else:
             static += MISSED_FOOTSWITCH
 
+    # A part tapping the arrow it held until this row is a jack too, which a mine asks to switch. The engine doesn't
+    # see it: that foot was holding, not playing.
+    held_jack = bool(row.mine_mask) and row.note_count == 1 and not jacked_left and not jacked_right and any(
+        placement[c] != NONE and not row.hold_mask & (1 << c) and initial.combined[c] == placement[c]
+        and initial.holding[placement[c]] and result.holding[OTHER_PART[placement[c]]] for c in UP_ARROWS + DOWN_ARROWS)
+
     jack = moved_left != moved_right and (jacked_left or jacked_right)
     own_side_note = placement.count(NONE) == N - 1 and (
         placement[SIDE_ARROWS[0]] in (LEFT_HEEL, LEFT_TOE) or placement[SIDE_ARROWS[1]] in (RIGHT_HEEL, RIGHT_TOE))
@@ -673,13 +732,15 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             same_foot_sideswitches, displaced_spins, opposite_bracket, lifted_mine,
             shares_bracket_arrow, own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again, switched_mask,
             all(initial.where[heel] != INVALID or initial.where[toe] != INVALID
-                for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE))), missed_elsewhere, crossing_lift)
+                for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE))), missed_elsewhere, crossing_lift,
+            holding_foot_takes_hold, holding_doublestep, crossing_doublestep, kept_tap_static, kept_tap_over_time, held_jack,
+            hold_switched and not (_crossed(initial) and not _crossed(result)))
 
 
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
                  engine: bool = False) -> float:
     key = (initial.index, result.index, placement, row.hold_mask, row.mine_mask,
-           row.note_count >= 2, row.previous_hold_active)
+           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask)
     terms = _cost_cache.get(key)
     if terms is None:
         terms = _cost_terms(initial, result, placement, row)
@@ -687,7 +748,8 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
     (static, tap_over_time, slow_bracket, footswitch, jack, distance, entered_crossover, adjacent_jump,
      same_foot_sideswitches, displaced_spins, opposite_bracket, lifted_mine, shares_bracket_arrow,
      own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again, switched_mask, feet_placed,
-     missed_elsewhere, crossing_lift) = terms
+     missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep, crossing_doublestep, kept_tap_static,
+     kept_tap_over_time, held_jack, hold_switched) = terms
     # A shared arrow makes it a bracket and a footswitch, which only exists under the cutoff, except in a
     # chart written for brackets, where the feet take turns on them at any speed.
     opposite_rule = opposite_bracket is not None and (
@@ -695,6 +757,19 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
     cost = static
     if row.avoids_tech:
         cost += profile_cost
+    if not engine:
+        if holding_foot_takes_hold:
+            cost += HELD_HOLDSWITCH
+        if held_jack:
+            cost += MISSED_FOOTSWITCH
+        if holding_doublestep:
+            cost += DOUBLESTEP
+        if row.bracket_style:
+            # A chart written for brackets brackets under its holds too: the foot holding a side arrow taps Up or Down
+            # with its other part when it's its turn, at the cost of any bracket, rather than leave the free foot to
+            # cross the pad from one to the other, or give its hold to the other foot, unless that uncrosses the feet.
+            cost += DOUBLESTEP * int(hold_switched) - kept_tap_static
+            tap_over_time -= kept_tap_over_time - CROSSING_MOVE * int(crossing_doublestep)
     if part_swap_doublestep:
         if engine or not (row.bracket_wanted or row.stays_on_bracket):
             cost += DOUBLESTEP
@@ -831,6 +906,7 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
                 if ch in "124":
                     current.note_mask |= 1 << c
                 if ch in "24":
+                    current.head_mask |= 1 << c
                     tail = hold_tails.get((row_index, c), row_index)
                     active[c] = (row_index, tail)
                     busy_until = max(busy_until, timing.row_to_sec(tail))
@@ -1414,10 +1490,34 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     # Each of these can flag something, so all of them must run.
     marks = [_mark_jack_chains(rows, sideswitching, ja_bpm_max), _mark_bracket_runs(rows), _mark_long_runs(rows),
              _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows)]
-    if not any(marks):
-        return True
-    _mark_stream_repeats(rows)
-    return _search_feet(rows, engine)
+    if any(marks):
+        _mark_stream_repeats(rows)
+        if not _search_feet(rows, engine):
+            return False
+    _untwist(rows)
+    return True
+
+
+def _untwist(rows: list[Row]) -> None:
+    """Put the heel and the toe of each foot the right way round: the toe toward Up, as a player stands.
+
+    The engine weighs each part on its own: its moves, its jacks. A foot on the same two arrows then costs more or
+    less depending on which part is where, and the search may keep a heel on Left with the toe on Down. Which foot plays
+    each arrow stays as the search found it: only the names of its parts change.
+    """
+    for row in rows:
+        columns = list(row.columns)
+        for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)):
+            if heel in columns and toe in columns:
+                h, t = columns.index(heel), columns.index(toe)
+                if COLUMNS[t][1] < COLUMNS[h][1]:
+                    columns[h], columns[t] = toe, heel
+        if tuple(columns) != row.columns:
+            row.columns = tuple(columns)
+            row.where = [INVALID] * 5
+            for c in range(N):
+                if row.note_mask & (1 << c):
+                    row.where[columns[c]] = c
 
 
 def _leans_on_sideswitches(rows: list[Row]) -> bool:
@@ -1639,6 +1739,15 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             if row.where[RIGHT_HEEL] != INVALID and row.where[RIGHT_TOE] != INVALID:
                 counts["brackets"] += 1
                 tech.append("BR")
+        if not engine and row.hold_mask:
+            # A foot that holds an arrow and hits a note with its other part brackets them too.
+            for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)):
+                for part in (heel, toe):
+                    other = OTHER_PART[part]
+                    if (row.where[part] != INVALID and row.where[other] == INVALID
+                            and any(row.hold_mask & (1 << c) and row.columns[c] == other for c in range(N))):
+                        counts["brackets"] += 1
+                        tech.append("BR")
         if i == 0 or row.new_start:
             annotations.append(tech)
             continue
@@ -1646,14 +1755,21 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
         elapsed = f32(row.engine_second - previous.engine_second) if engine else row.second - previous.second
 
         if row.parity_notes == 1 and previous.parity_notes == 1:
-            for foot in FEET:
-                now, before = row.where[foot], previous.where[foot]
+            # The engine compares each part of a foot. The corrected reading compares the foot, whichever part hits:
+            # its heel and toe are only named by their place (see ``_untwist``).
+            pairs = ([(row.where[part], previous.where[part], part) for part in FEET] if engine else
+                     [(max(row.where[heel], row.where[toe]), max(previous.where[heel], previous.where[toe]), heel)
+                      for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE))])
+            for now, before, foot in pairs:
                 if now == INVALID or before == INVALID:
                     continue
                 if now == before:
                     if elapsed < jack_cutoff:
                         counts["jacks"] += 1
                         tech.append("JA")
+                elif not engine and previous.columns[now] in (foot, OTHER_PART[foot]):
+                    # The foot never left that arrow: its other part stood there, holding it or tapping beside it.
+                    continue
                 elif elapsed < doublestep_cutoff or (row.avoids_tech and not row.hold_mask and not previous.hold_mask
                                                      and not row.previous_hold_active):
                     # At the speeds a profile avoids, this is what stands in place of a crossover, however slow.
@@ -1731,6 +1847,10 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                     kind = "half_crossovers"
                     counts["crossovers"] += 1
                     tech.append("XO")
+        if "KS" in tech and "DS" in tech and not engine:
+            # A kick switch is a double step onto the arrow the other foot rests on: the DS is part of it.
+            tech.remove("DS")
+            counts["doublesteps"] -= 1
         if "SS" in tech and "XO" in tech and not as_the_game:
             # Players call it a sideswitch: the crossover is how the sideswitch starts, not a second technique.
             # So it is not counted either: the sequence is one SS, not one SS and one XO.
