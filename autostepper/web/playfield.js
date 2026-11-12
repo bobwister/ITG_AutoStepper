@@ -101,7 +101,7 @@ export const snapColor = (snap) => quantColor(snap);
 const withAlpha = (hex, alpha) => `${hex}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 const DIGIT_CODES = ["Digit1", "Digit2", "Digit3", "Digit4"];
 const ARROW_ROTATION = [-Math.PI / 2, Math.PI, 0, Math.PI / 2]; // left, down, up, right
-const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff", KS: "#c08cff" };
+const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", BT: "#2ec4b6", DS: "#7fb3ff", KS: "#c08cff" };
 const FOOT_COLORS = { l: "#5ec8ff", r: "#ffa35e" };
 
 function arrowPath(ctx, size) {

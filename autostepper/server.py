@@ -286,7 +286,7 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
     return {
         "tech": {key: counts[key] for key in
                  ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
-                  "kickswitches", "jacks", "brackets", "doublesteps")},
+                  "kickswitches", "jacks", "brackets", "bracket_taps", "doublesteps")},
         "feet": feet,
         "tech_rows": tech_rows,
     }

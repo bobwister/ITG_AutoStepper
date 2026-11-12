@@ -650,7 +650,7 @@ function drawDensity(canvas, nps, color, cssHeight, labelPeak = false) {
 }
 
 // ---------------------------------------------------------------- results
-const TECH_LABELS = [["crossovers", "XO"], ["footswitches", "FS"], ["sideswitches", "SS"], ["jacks", "JA"], ["brackets", "BR"], ["doublesteps", "DS"], ["kickswitches", "KS"]];
+const TECH_LABELS = [["crossovers", "XO"], ["footswitches", "FS"], ["sideswitches", "SS"], ["jacks", "JA"], ["brackets", "BR"], ["bracket_taps", "BT"], ["doublesteps", "DS"], ["kickswitches", "KS"]];
 
 function renderResults() {
   const panel = $("results");
@@ -1101,7 +1101,7 @@ function renderEditorStats(report, data) {
     ["sauts", stats.jumps], ["mains", stats.hands], ["holds", stats.holds],
     ["rolls", stats.rolls], ["mines", stats.mines], ["stream", Math.round(stats.stream_measures)],
   ].map(([label, value]) => `<div><b>${value}</b>${label}</div>`).join("");
-  const colors = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", DS: "#7fb3ff", KS: "#c08cff" };
+  const colors = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", BT: "#2ec4b6", DS: "#7fb3ff", KS: "#c08cff" };
   const theme = report.theme_tech || {};
   $("tech-grid").innerHTML = TECH_LABELS.map(([key, label]) => {
     const themed = key in theme ? `<small>(${theme[key]})</small>` : "";
