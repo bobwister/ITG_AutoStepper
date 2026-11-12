@@ -484,6 +484,94 @@ def test_slow_pairs_are_left_to_the_engine():
     assert feet_of(chart, TIMING_90) == feet_of(chart, TIMING_90, engine=True)
 
 
+def test_slow_run_that_a_jack_lands_right_is_a_jack():
+    # Measure 35 of What Is Light Where Is Laughter (Wister MEGAPACK), 8ths at 174 BPM: the four Up arrows are a jack.
+    # The engine read them G D G G D G D, mixing footswitches and a jack to spare the distance of the next move.
+    chart = chart_from("L U U U U D R", 24)
+    assert feet_of(chart, TIMING_174, engine=True) == "G D G G D G D".split()
+    assert feet_of(chart, TIMING_174) == "G D D D D G D".split()
+    assert feet_of(chart_from("R D D D D U L", 24), TIMING_174) == "D G G G G D G".split()
+    assert feet_of(chart_from("L U U U U L", 24), TIMING_174) == "G D D D D G".split()
+
+
+def test_slow_runs_that_only_alternating_lands_right_are_left_to_the_costs():
+    chart = chart_from("L U U R", 24)
+    _, rows, _ = parity.analyze(chart, TIMING_174)
+    assert not any(row.slow_jack for row in rows)
+    assert feet_of(chart, TIMING_174) == "G D G D".split()
+
+
+def test_slow_runs_that_both_readings_land_right_are_jacks_unless_the_chart_is_written_for_footswitches():
+    # R U U D D L goes D G G D D G as well as D G D G D G: the style of the chart decides.
+    tail = " . . . . R . U . U . D . D . L"
+    _, rows, _ = parity.analyze(chart_from("L D U R L D U R L D U R L D U R" + tail), TIMING_140)
+    assert [row.slow_jack for row in rows[-6:]] == [False, False, True, False, True, False]
+    assert feet_of(chart_from("L D U R L D U R L D U R L D U R" + tail))[-6:] == "D G G D D G".split()
+    _, rows, _ = parity.analyze(chart_from(FOOTSWITCH_STREAM + tail), TIMING_140)
+    assert not any(row.slow_jack for row in rows)
+
+
+def chart_of_lines(lines, rows_per_step: int = 24) -> simfile.Chart:
+    chart = simfile.Chart()
+    for index, line in enumerate(lines):
+        chart.rows[192 + rows_per_step * index] = line
+    return chart
+
+
+def test_a_foot_lifts_for_a_mine_on_the_arrow_it_just_played():
+    # Measures 21 and 22 of What Is Light Where Is Laughter (Hard), 8ths at 174 BPM: each mine falls on the arrow
+    # just played, and the feet simply take turns. The engine kept the foot off every mined arrow, in five DS.
+    chart = chart_of_lines(["0001", "0010", "0010", "01M0", "1M00", "M001", "010M", "0M10", "1000"])
+    assert feet_of(chart, TIMING_174, engine=True) == "D G D D D D D D G".split()
+    counts, _, _ = parity.analyze(chart, TIMING_174)
+    assert counts["doublesteps"] == 0
+    assert feet_of(chart, TIMING_174) == "D G G D G D G D G".split()
+
+
+def test_a_mine_still_marks_the_double_step_that_spares_a_crossover():
+    # Left, Down, then Right with a mine on Down: taking turns would cross the feet, the mine says to double step.
+    chart = chart_of_lines(["0001", "1000", "0100", "0M01", "1000"])
+    assert feet_of(chart, TIMING_174) == "D G D D G".split()
+
+
+def test_a_foot_stays_put_rather_than_switching_for_nothing():
+    # Measure 23 of What Is Light Where Is Laughter (Hard): [LD] D [DU], each time one foot stays where it was.
+    # Both readings cost the same to the engine, which kept the footswitch it found first.
+    chart = chart_of_lines([], 24)
+    chart.rows = {192: "1000", 216: "0100", 240: "1001", 288: "1100", 312: "0100", 336: "0110", 384: "0001", 408: "1000"}
+    assert feet_of(chart, TIMING_174, engine=True)[4] == "G"
+    counts, _, _ = parity.analyze(chart, TIMING_174)
+    assert counts["footswitches"] == 0
+    assert feet_of(chart, TIMING_174) == "G D GD GD D GD D G".split()
+
+
+# Measures 86 and 87 of What Is Light Where Is Laughter (Hard), after a plain walk long enough that the chart isn't one
+# written for sideswitches. The mines fall where no foot stands, or under a foot that can only lift.
+PLAIN_WALK = {192 + 24 * i: "1000 0100 0001 0010".split()[i % 4] for i in range(640)}
+MEASURES_86_87 = ((96, "1000"), (120, "0100"), (144, "0200"), (192, "0310"), (216, "0001"), (240, "0M01"), (264, "1000"),
+                  (288, "100M"), (312, "0100"), (336, "1000"), (360, "1M00"), (384, "0010"), (408, "1000"))
+
+
+def test_a_mine_does_not_turn_a_jack_of_a_side_arrow_by_its_own_foot_into_a_sideswitch():
+    # The player: Up with the left foot, two Right in a jack of the right foot, then two Left in a jack of the left foot.
+    # The engine charges a jack for a mine anywhere on its row, and crossed the feet into three sideswitches.
+    chart = simfile.Chart(rows={**PLAIN_WALK, **{192 + 24 * 640 + row: line for row, line in MEASURES_86_87}})
+    _, _, engine_annotations = parity.analyze(chart, TIMING_174, engine=True)
+    assert sum("SS" in tech for tech in engine_annotations[640:]) == 3
+    _, _, annotations = parity.analyze(chart, TIMING_174)
+    assert not any({"SS", "XO", "FS"} & set(tech) for tech in annotations[640:])
+    assert feet_of(chart, TIMING_174)[640:] == "G D D G D D G G D G G D G".split()
+
+
+def test_a_foot_lifts_for_a_mine_after_a_jump():
+    # Measure 17 of the same chart: [LR] with a mine on Up, then Right with a mine on Left. The left foot lifts.
+    chart = chart_of_lines(["0010", "00M0", "1001", "M001", "1000", "0001", "0001", "1000"])
+    assert "SS" in sum(parity.analyze(chart, TIMING_174, engine=True)[2], [])
+    assert feet_of(chart, TIMING_174)[1:4] == "GD D G".split()
+    counts, _, _ = parity.analyze(chart, TIMING_174)
+    assert counts["sideswitches"] == counts["crossovers"] == 0
+
+
 def test_adjacent_jump_in_a_stream_is_a_bracket():
     assert feet_of(chart_from("R D D D UR U U U R"))[4] == "D"
     assert feet_of(chart_from("L D D D LU U U U L"))[4] == "G"
@@ -1536,6 +1624,18 @@ def test_a_row_that_is_both_sideswitch_and_crossover_is_labelled_ss_only():
     assert counts["crossovers"] == counts["full_crossovers"] + counts["half_crossovers"]
     assert counts["crossovers"] == sum("XO" in tech for tech in annotations)
     assert annotations[[row.row for row in rows].index(7152)] == ["SS"]
+
+
+def test_the_bracket_after_a_sideswitch_under_it_is_the_same_bracket_again():
+    # Measures 37 and 38 of SPIDER (control freak), Expert 12 (rows from 6912 on): [LD], Left taken by the right foot,
+    # then [LD] again, a bracket of the left foot taking Left back. In measure 37 the opposite [UR] that follows
+    # already called for it; in measure 38 a single Right follows, and the second [LD] was read as a jump.
+    chart = simfile.Chart(rows=dict(SPIDER_MEASURES_32_TO_37))
+    _, rows, annotations = parity.analyze(chart, simfile.Timing(offset=-0.001, bpms=[(0.0, 130.0)]))
+    for row_number in (6984, 7080, 7176):
+        index = [row.row for row in rows].index(row_number)
+        assert annotations[index] == ["BR", "SS"], row_number
+        assert {rows[index].columns[0], rows[index].columns[1]} <= {parity.LEFT_HEEL, parity.LEFT_TOE}
 
 
 # Bursts of three in a chart written for sideswitches, as read by a player: they stay jacks when slow,
