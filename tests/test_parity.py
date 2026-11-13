@@ -743,7 +743,7 @@ def test_brackets_sharing_an_arrow_slowly_stay_jumps_in_a_chart_not_written_for_
     assert tech[360] == tech[744] == []
 
 
-def test_a_chart_is_written_for_brackets_from_half_of_its_jumps_and_enough_of_them():
+def test_a_chart_is_written_for_brackets_from_45_percent_of_its_jumps_and_enough_of_them():
     def walk(brackets: int, jumps: int) -> list:
         rows = []
         for n in range(jumps):
@@ -751,8 +751,8 @@ def test_a_chart_is_written_for_brackets_from_half_of_its_jumps_and_enough_of_th
             row.where[parity.LEFT_HEEL], row.where[parity.LEFT_TOE if n < brackets else parity.RIGHT_HEEL] = 1, 0
             rows.append(row)
         return rows
-    assert parity._leans_on_brackets(walk(8, 16))
-    assert not parity._leans_on_brackets(walk(8, 17))
+    assert parity._leans_on_brackets(walk(9, 20))
+    assert not parity._leans_on_brackets(walk(9, 21))
     assert not parity._leans_on_brackets(walk(7, 8))
 
 
@@ -781,10 +781,12 @@ def test_opposite_jump_is_a_bracket_while_the_foot_of_the_first_one_keeps_a_hold
     assert feet_of(chart_of(mirrored_lines(lines)), TIMING_145) == ["D", "G", "D"]
 
 
-def test_adjacent_jump_on_the_same_side_stays_with_the_same_foot():
-    # Left+Up then Left+Down: both belong to the left foot, the rule has nothing to say.
+def test_adjacent_jumps_in_a_row_on_the_same_side_are_jumps():
+    # Left+Up then Left+Down, as at measure 119 of All Of Your Love (Wister MEGAPACK), read by its author: brackets would
+    # only move the left foot from one pair of arrows to the other. Two plain jumps.
     chart = chart_of(((192, "0001"), (216, "1010"), (240, "1100"), (264, "0001")))
-    assert feet_of(chart, TIMING) == "D G G D".split()
+    assert feet_of(chart, TIMING) == "D GD GD D".split()
+    assert feet_of(chart_of(mirrored_lines(((192, "0001"), (216, "1010"), (240, "1100"), (264, "0001")))), TIMING) == "G GD GD G".split()
 
 
 def _bracket_then_notes(first_where: dict, count: int, gap: float = 0.2) -> list:
@@ -960,6 +962,76 @@ def test_the_double_step_profile_keeps_the_bracket_taps():
     assert feet_of(chart, TIMING_145, profile=parity.DoubleStepProfile()) == feet_of(chart, TIMING_145)
 
 
+# Measures 30 to 32 of Levitation Minneapolis. In m31, the left foot brackets [L U] held, and after a mine on Down,
+# [L U R] with Up and Right held goes to the right foot, which brackets [U R] and takes Up from the left one (BR, FS),
+# while the left foot taps Left: the feet take turns, as in m35, its mirror. The left foot came to [L U] from Up, which
+# it played with its heel: keeping that heel on Up and the toe on Left, the search then saw no jack in the left foot
+# bracketing [L U] again with its heel on Left, so the mine asked for nothing. No foot ever brackets that way round.
+LEVITATION_30_TO_32 = ((0, "0010"), (12, "1000"), (36, "1000"), (48, "0101"), (72, "1000"), (84, "0010"), (96, "1100"),
+                       (108, "0001"), (120, "1000"), (132, "0001"), (144, "0010"), (156, "0100"), (168, "0010"),
+                       (180, "0101"), (204, "2020"), (228, "3030"), (234, "0M00"), (240, "1022"), (264, "0133"),
+                       (276, "0010"), (300, "1000"), (312, "0010"), (324, "1000"), (336, "0100"), (360, "0010"),
+                       (372, "0100"), (384, "0010"), (396, "0001"), (420, "0100"), (432, "0010"), (456, "1000"),
+                       (468, "0010"), (480, "1000"), (492, "0001"), (504, "0010"), (516, "0001"), (528, "0100"),
+                       (540, "0010"), (564, "1100"))
+
+
+@pytest.mark.parametrize("profile", [None, parity.DoubleStepProfile()])
+def test_a_foot_never_brackets_with_its_heel_on_up(profile):
+    for lines, walk, feet in ((LEVITATION_30_TO_32, BRACKET_WALK, ["G", "GD", "G"]),
+                              (mirrored_lines(LEVITATION_30_TO_32), mirrored(BRACKET_WALK), ["D", "GD", "D"])):
+        chart = walk_then(lines, walk)
+        _, rows, annotations = parity.analyze(chart, TIMING_145, profile=profile)
+        bracket = next(i for i, row in enumerate(rows) if row.row == 204 + 384)
+        assert [annotations[i] for i in range(bracket, bracket + 2)] == [["BR"], ["BR", "FS"]]
+        assert feet_of(chart, TIMING_145, profile=profile)[bracket:bracket + 3] == feet
+        # Nor during the search: a twisted foot would weigh its jacks and moves differently.
+        assert not any(parity._twisted_foot(placement) for placement in
+                       (placement for placements in parity.PERMUTATIONS.values() for placement in placements))
+
+
+# Measures 23 and 24 of Girls On the Dance Floor (Wister MEGAPACK, Challenge), 170.4 BPM, as read by its author: [L D]
+# held is a plain jump, the left foot keeping Left, then Up held is a bracket tap of the left foot, its toe beside the
+# heel that holds Left, and Right goes to the right foot without a double step. Not a bracket of the left foot right
+# after its Left, nor the feet crossing to spare it: a jump, where both feet just landed, doesn't make the tap hasty.
+GIRLS_ON_THE_DANCE_FLOOR_23_TO_24 = ((0, "0010"), (24, "10M0"), (48, "0200"), (72, "0310"), (96, "0002"), (120, "1003"),
+                                     (144, "M010"), (168, "01M0"), (192, "0002"), (240, "1003"), (264, "2200"),
+                                     (312, "0020"), (324, "3330"), (336, "0002"), (360, "0013"), (372, "0001"))
+TIMING_170 = simfile.Timing(offset=0.0, bpms=[(0.0, 170.4)])
+
+
+def test_a_bracket_tap_right_after_a_jump_is_not_hasty():
+    for lines, feet in ((GIRLS_ON_THE_DANCE_FLOOR_23_TO_24, "D G D G D G D G D G GD G D".split()),
+                        (mirrored_lines(GIRLS_ON_THE_DANCE_FLOOR_23_TO_24), "G D G D G D G D G D GD D G".split())):
+        chart = chart_of(lines)
+        _, rows, annotations = parity.analyze(chart, TIMING_170)
+        assert feet_of(chart, TIMING_170)[:13] == feet
+        assert [annotations[i] for i in range(10, 13)] == [[], ["BT"], []]
+        assert not any("XO" in tech or "SS" in tech for tech in annotations)
+
+
+# Measures 212 and 213 of We Can Bounce (Club Fantastic Season 2, Challenge), 195 BPM, in a chart written for brackets:
+# under Left held, Down is a bracket tap of the left foot rather than a double step of the right one, as a player reads
+# it. The toe keeps Left and the heel taps Down: never a toe on Down.
+WE_CAN_BOUNCE_212_TO_213 = ((0, "0023"), (24, "0001"), (48, "1030"), (72, "0010"), (80, "0100"), (88, "0010"),
+                            (96, "0001"), (120, "0200"), (144, "1000"), (168, "0302"), (192, "0100"), (216, "2003"),
+                            (240, "0001"), (264, "3100"), (272, "0010"), (280, "0100"), (288, "2000"), (312, "0001"),
+                            (336, "0100"), (360, "3001"), (384, "2000"), (408, "0100"), (432, "3001"))
+TIMING_195 = simfile.Timing(offset=0.0, bpms=[(0.0, 195.0)])
+
+
+def test_a_bracket_tap_on_down_under_a_held_side_arrow_keeps_the_toe_on_it():
+    for lines, walk, side_toe, down_heel in (
+            (WE_CAN_BOUNCE_212_TO_213, BRACKET_WALK, parity.LEFT_TOE, parity.LEFT_HEEL),
+            (mirrored_lines(WE_CAN_BOUNCE_212_TO_213), mirrored(BRACKET_WALK), parity.RIGHT_TOE, parity.RIGHT_HEEL)):
+        chart = walk_then(lines, walk)
+        _, rows, annotations = parity.analyze(chart, TIMING_195)
+        tap = next(i for i, row in enumerate(rows) if row.row == 336 + 384)
+        assert annotations[tap] == ["BT"]
+        side = 0 if side_toe == parity.LEFT_TOE else 3
+        assert rows[tap].columns[side] == side_toe and rows[tap].columns[1] == down_heel
+
+
 # Measures 22 and 23 of Levitation Minneapolis: [U R] after Right, with a mine on Down. The engine could land the left
 # foot on Right and the right foot on Up, feet crossed: a heel on Up, the back to the screen, just before a Left of the
 # left foot. Nobody jumps that way: the right foot brackets Up and Right, taking Up from the left foot (BR, KS), in every
@@ -981,11 +1053,41 @@ def test_a_jump_never_hits_up_with_a_heel(profile):
         assert annotations[jump] == ["BR", "KS"]
 
 
+# Measures 38 to 40 of My Name Is Skrillex (Wister MEGAPACK, Challenge 11), 117 BPM, as read by its author. From the
+# Down hold of the right foot, measure 39 beat 2.50: Up with the left foot, which already stood there, while the right
+# one ends its hold, Right, Left, Up in turns, then Right again with the right foot, a double step in an 8th, the left
+# foot lifting for the mine on Left. Then in turns again up to the Up of measure 40 beat 1.75, and the double step on
+# the Left in an 8th. The engine let the feet swap arrows as the hold ended and crossed them twice; and since it charges
+# a double step the same at any speed, it put the one of measure 40 in a 16th, Down to Up with the right foot.
+SKRILLEX_38_TO_40 = ((0, "0M00"), (12, "0001"), (24, "0100"), (36, "0010"), (48, "0M00"), (60, "1000"), (72, "0001"),
+                     (84, "0010"), (96, "000M"), (108, "0100"), (120, "1000"), (132, "0100"), (144, "M000"),
+                     (156, "0010"), (168, "0001"), (174, "1000"), (180, "0001"), (192, "M000"), (204, "0100"),
+                     (216, "0010"), (228, "1000"), (240, "0001"), (252, "0010"), (264, "0200"), (276, "M000"),
+                     (288, "0310"), (300, "0001"), (312, "1000"), (324, "0010"), (336, "M000"), (348, "0001"),
+                     (360, "0100"), (372, "0001"), (384, "0M00"), (396, "1000"), (408, "0100"), (420, "0010"),
+                     (432, "0M00"), (444, "1000"), (456, "0010"), (468, "1000"), (480, "00M0"), (492, "0001"),
+                     (504, "0100"), (516, "0010"), (528, "0M00"), (540, "1000"), (552, "0100"), (564, "0010"),
+                     (570, "0100"), (576, "0010"), (588, "0001"), (600, "1000"), (612, "0010"), (624, "0100"),
+                     (636, "0001"), (648, "0020"), (672, "0M31"), (684, "1000"), (696, "0100"), (708, "0010"),
+                     (720, "0M00"), (732, "0001"), (744, "1000"), (756, "0001"))
+SKRILLEX_FEET = "G D G D D G D G D G G D G".split()  # from measure 39 beat 3, Up
+
+
+def test_double_steps_go_where_the_notes_are_slower_and_feet_do_not_swap_arrows_as_a_hold_ends():
+    for lines, feet in ((SKRILLEX_38_TO_40, SKRILLEX_FEET), (mirrored_lines(SKRILLEX_38_TO_40), swapped(SKRILLEX_FEET))):
+        chart = chart_of((row + 192, line) for row, line in lines)
+        _, rows, annotations = parity.analyze(chart, TIMING_117)
+        start = [row.row for row in rows].index(288 + 192)
+        assert feet_of(chart, TIMING_117)[start:start + len(feet)] == feet
+        assert not any("XO" in tech for tech in annotations[start:start + len(feet)])
+
+
 # Measures 95 and 96 of Jump (Wister MEGAPACK 2, Expert 12), 169 BPM, as read by its author: Right held by the right
 # foot, Down held by the left one, then Left and Up held on top, all four at once. The right foot, which just played,
 # doesn't take Down with its other part while the left one is free, and neither foot takes the hold of the other: each
 # foot puts its toe on the new arrow next to the one its heel holds, two bracket taps, where the game once meant hands.
 TIMING_169 = simfile.Timing(offset=0.0, bpms=[(0.0, 169.0)])
+TIMING_117 = simfile.Timing(offset=0.0, bpms=[(0.0, 117.0)])
 JUMP_95_TO_96 = ((240, "0310"), (252, "1000"), (264, "0010"), (276, "0100"), (288, "0001"), (300, "0010"), (312, "0100"),
                  (324, "1000"), (336, "0010"), (348, "1000"), (360, "0001"), (372, "0010"), (384, "0001"), (396, "0010"),
                  (408, "0001"), (420, "0100"), (432, "0010"), (444, "1000"), (456, "0002"), (504, "0200"), (552, "2020"),
