@@ -1,5 +1,6 @@
 // Interface logic: queue, settings, generation, results and editor panels.
 import { Playfield, ROWS_PER_BEAT, Timing, formatTime, snapColor } from "./playfield.js";
+import { TECH_COLORS, TECH_LABELS, techTitle } from "./techniques.js";
 
 const SLOTS = [
   { slot: "Beginner", name: "Débutant", color: "var(--d-beginner)", hex: "#a355b8", on: true, level: 2 },
@@ -743,7 +744,8 @@ function drawDensity(canvas, nps, color, cssHeight, labelPeak = false) {
 }
 
 // ---------------------------------------------------------------- results
-const TECH_LABELS = [["crossovers", "XO"], ["footswitches", "FS"], ["sideswitches", "SS"], ["jacks", "JA"], ["brackets", "BR"], ["bracket_taps", "BT"], ["doublesteps", "DS"], ["kickswitches", "KS"]];
+/** A technique's definition, ready for a title attribute. */
+const techAttribute = (label) => techTitle(label).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 function renderResults() {
   const panel = $("results");
@@ -784,7 +786,7 @@ function renderResults() {
         <div><b>${stats.rolls}</b>rolls</div>
         <div><b>${stats.mines}</b>mines</div>
       </div>
-      <div class="result-tech">${TECH_LABELS.map(([key, label]) => `<div title="${key}"><b>${report.tech[key]}</b>${label}</div>`).join("")}</div>
+      <div class="result-tech">${TECH_LABELS.map(([key, label]) => `<div title="${techAttribute(label)}"><b>${report.tech[key] ?? 0}</b>${label}</div>`).join("")}</div>
       <div class="result-breakdown" title="${stats.breakdown}">${stats.breakdown}</div>
       ${report.voice_share ? `<div class="result-voices" title="Part des pas qui tombent sur une attaque de chaque voix. Un pas peut en suivre plusieurs.">
         <span style="--v:#ffb65c"><b>${report.voice_share.drums} %</b>percussions</span>
@@ -1194,11 +1196,10 @@ function renderEditorStats(report, data) {
     ["sauts", stats.jumps], ["mains", stats.hands], ["holds", stats.holds],
     ["rolls", stats.rolls], ["mines", stats.mines], ["stream", Math.round(stats.stream_measures)],
   ].map(([label, value]) => `<div><b>${value}</b>${label}</div>`).join("");
-  const colors = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", BT: "#2ec4b6", DS: "#7fb3ff", KS: "#c08cff" };
   const theme = report.theme_tech || {};
   $("tech-grid").innerHTML = TECH_LABELS.map(([key, label]) => {
     const themed = key in theme ? `<small>(${theme[key]})</small>` : "";
-    return `<div style="--tc:${colors[label]}"><b>${report.tech[key]}${themed}</b>${label}</div>`;
+    return `<div style="--tc:${TECH_COLORS[label]}" title="${techAttribute(label)}"><b>${report.tech[key] ?? 0}${themed}</b>${label}</div>`;
   }).join("");
   // A lone "1" says nothing: only show the breakdown when there is more to it.
   $("breakdown").textContent = stats.breakdown.trim() === "1" ? "" : stats.breakdown;
@@ -1313,6 +1314,24 @@ function bindEditor() {
       box.timer = setTimeout(() => { box.hidden = true; }, 1800);
     },
     onPlayState: (playing) => { $("btn-play").textContent = playing ? "❚❚ Pause" : "▶ Lecture"; },
+    onTechHover: (tag, box) => {
+      // The definition of the technique label under the pointer, beside it, kept inside the field.
+      const tip = $("tech-tip");
+      if (!tag) { tip.hidden = true; return; }
+      const [name, ...definition] = techTitle(tag).split("\n");
+      tip.innerHTML = "";
+      const title = document.createElement("b");
+      title.textContent = name;
+      title.style.color = TECH_COLORS[tag] || "";
+      tip.append(title, document.createTextNode(definition.join(" ")));
+      tip.hidden = false;
+      // Beside the label, on its right, or on its left when the field has no room there: never over the label.
+      const zone = tip.parentElement.getBoundingClientRect();
+      const right = box.x + box.width + 8;
+      const left = right + tip.offsetWidth + 8 <= zone.width ? right : box.x - tip.offsetWidth - 8;
+      tip.style.left = `${Math.max(8, left)}px`;
+      tip.style.top = `${Math.max(8, Math.min(box.y - 4, zone.height - tip.offsetHeight - 8))}px`;
+    },
     onSnap: (value) => {
       const select = $("snap");
       select.value = String(value);

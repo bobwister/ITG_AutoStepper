@@ -41,8 +41,10 @@ const UNKNOWN_FOOT = "?";
  * lifting (on a hold, off a bracket's key for a mine). A note the analysis has no foot for moves no foot.
  *
  * `feet` gives, per row, one character per column (l, r or -). `secondOf` converts a row.
+ * `stepsBack` lists the hold switches, `[row, col, foot]`: on that row, which has no note, the foot steps back onto
+ * the held key `col`, which the other foot let go of for a note. The key stays lit with its hold all along.
  */
-export function padMotion(sortedRows, rows, holds, feet, secondOf) {
+export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = []) {
   const spans = [[], [], [], []];
   const downSince = [null, null, null, null];
   const holdEnd = [-Infinity, -Infinity, -Infinity, -Infinity];
@@ -128,8 +130,15 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
     restAt = Infinity;
   };
 
-  for (const row of sortedRows) {
-    const line = rows.get(row);
+  const backAt = new Map();
+  for (const [row, col, foot] of stepsBack || []) {
+    if (!backAt.has(row)) backAt.set(row, []);
+    backAt.get(row).push([col, foot]);
+  }
+  const allRows = backAt.size ? [...new Set([...sortedRows, ...backAt.keys()])].sort((a, b) => a - b) : sortedRows;
+
+  for (const row of allRows) {
+    const line = rows.get(row) ?? "0000";
     const second = secondOf(row);
     endHolds(second, true);
 
@@ -150,6 +159,12 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
       if (!"124".includes(line[col])) continue;
       const foot = feet?.[row]?.[col];
       landing[foot in standing ? foot : UNKNOWN_FOOT].push(col);
+    }
+    const backOn = new Set();
+    for (const [col, foot] of backAt.get(row) || []) {
+      if (!(foot in placed) || holdEnd[col] <= second || standing[foot].has(col)) continue;
+      landing[foot].push(col);
+      backOn.add(col);
     }
     for (const [foot, cols] of Object.entries(landing)) {
       if (!cols.length) continue;
@@ -192,6 +207,13 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
           given = otherLifted;
           move(other, otherLifted, footing(other, otherLifted), otherLifted);
           endHolds(second, false, [other]);
+        }
+        if (backOn.has(col)) {
+          // Back onto a held key: it stays lit with its hold, which goes on under this foot.
+          standing[foot].add(col);
+          if (downSince[col] === null) downSince[col] = second;
+          holder[col] = foot;
+          continue;
         }
         if (downSince[col] !== null) {
           const off = given ?? offBefore(col, second, RELANDING);

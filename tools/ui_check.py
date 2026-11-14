@@ -295,25 +295,38 @@ async def check_pad_feet(page: Page) -> None:
             {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.773), ("3", 0.833, 1.167)]},
         "no analysis: the keys follow the notes": {"l": [], "r": []},
     }
-    for name, rows, holds, expected, *tempo in cases:
+    async def motion_of(rows, holds, tempo, steps_back=()):
         feet = {row: foot for row, _, foot in rows if foot}
         config = {"offset": 0, "bpms": tempo[0] if tempo else [(0, 60)], "stops": [], "delays": [], "warps": []}
-        result = await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padMotion }}, {{ Timing }}]) => {{
+        return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padMotion }}, {{ Timing }}]) => {{
           const rows = new Map({json.dumps([[row, line] for row, line, _ in rows])});
           const holds = {json.dumps([{"col": col, "head": head, "tail": tail} for col, head, tail in holds])};
           const timing = new Timing({json.dumps(config)});
-          const motion = padMotion([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48));
+          const motion = padMotion([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48),
+            {json.dumps([list(step) for step in steps_back])});
           const round = (second) => +second.toFixed(3);
           return {{
             spans: motion.spans.map((spans) => spans.map((span) => span.map(round))),
             steps: Object.fromEntries(Object.entries(motion.steps).map(([foot, list]) => [foot, list.map((s) => [s.cols.join(''), round(s.down), round(s.up)])])),
           }};
         }})""")
+
+    for name, rows, holds, expected, *tempo in cases:
+        result = await motion_of(rows, holds, tempo)
         expect(result["spans"] == expected, f"{name} {result['spans']}")
         if name in steps:
             wanted = {foot: [list(step) for step in list_] for foot, list_ in steps[name].items()}
             expect(result["steps"] == wanted, f"  and the feet: {result['steps']}")
     expect(not set(steps) - {case[0] for case in cases}, "every foot case is a case")
+
+    # TECHNOPHOBIA, measure 58: Up held by the right foot, Left, then Down with the right foot, which lets go of Up, and
+    # the left foot steps back onto it a 16th later, with no note (a hold switch). The Up key stays lit all along.
+    result = await motion_of([(0, "0020", "--r-"), (24, "1000", "l---"), (36, "0100", "-r--"), (72, "0001", "---r"),
+                              (96, "0030", "----")], [(2, 0, 96)], (), [(48, 2, "l")])
+    expect(result["spans"] == [[[0.5, 0.809]], [[0.75, 1.309]], [[0, 2], [1, 3]], [[1.5, 3]]],
+           f"hold switch: the key stays lit {result['spans']}")
+    expect(result["steps"] == {"l": [["0", 0.5, 0.809], ["2", 1, 3]], "r": [["2", 0, 0.53], ["1", 0.75, 1.309], ["3", 1.5, 3]]},
+           f"  and the free foot steps back onto the hold: {result['steps']}")
 
 
 async def check_pad_lights(page: Page, out: Path) -> None:
@@ -881,6 +894,26 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     field = "window.__autostepper.field"
     expect(await page.eval(f"Object.keys({field}.report.feet).length > 0"), "feet on the notes")
     expect(await page.eval(f"Object.keys({field}.report.tech_rows).length > 0"), "techniques on the rows")
+    # Hovering a technique's label shows what it means, beside it; leaving the field hides it. Each counter of the
+    # panel tells it too.
+    await page.eval(f"(() => {{ const f = {field}; f.cursorBeat = Math.min(...Object.keys(f.report.tech_rows).map(Number)) / 48; f.dirty = true; return true; }})()")
+    await asyncio.sleep(0.3)
+    box = await page.eval(f"""(() => {{
+      const f = {field}, b = (f.tagBoxes || [])[0];
+      if (!b) return null;
+      const r = f.canvas.getBoundingClientRect();
+      return {{ tag: b.tag, x: r.left + b.x + b.width / 2, y: r.top + b.y + b.height / 2 }};
+    }})()""")
+    expect(box is not None, "technique labels on screen")
+    if box:
+        await page.mouse("mouseMoved", box["x"], box["y"], button="none")
+        await page.wait("!document.getElementById('tech-tip').hidden", 5, "a definition when hovering a technique's label")
+        expect((await page.eval("document.getElementById('tech-tip').textContent")).startswith(box["tag"]), "the definition of that label")
+        await page.screenshot(out / "08b_technique_definition.png")
+        await page.mouse("mouseMoved", 5, 5, button="none")
+        await page.wait("document.getElementById('tech-tip').hidden", 5, "hidden once the pointer leaves the field")
+    expect(await page.eval("[...document.querySelectorAll('#tech-grid div')].every((d) => d.title.includes('\\n'))")
+           and await page.eval("document.querySelectorAll('#tech-grid div').length") == 9, "each counter, HS included, tells what it counts")
     # The voices come after the charts, and show up by themselves.
     print("  voices when the editor opens:", await page.eval(f"{SELECTED}.voices"), await page.eval("document.getElementById('voices-state').textContent"))
     await page.wait(f"{SELECTED}.voices === 'ready' && !!{field}.voices && !document.getElementById('show-voices').disabled", 60,

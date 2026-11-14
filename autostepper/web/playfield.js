@@ -4,6 +4,7 @@
 // from vector shapes here and cached as sprites.
 
 import { isDown, padMotion } from "./pad.js";
+import { TECH_COLORS } from "./techniques.js";
 
 export const ROWS_PER_BEAT = 48;
 export const ROWS_PER_MEASURE = 192;
@@ -101,7 +102,6 @@ export const snapColor = (snap) => quantColor(snap);
 const withAlpha = (hex, alpha) => `${hex}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 const DIGIT_CODES = ["Digit1", "Digit2", "Digit3", "Digit4"];
 const ARROW_ROTATION = [-Math.PI / 2, Math.PI, 0, Math.PI / 2]; // left, down, up, right
-const TECH_COLORS = { XO: "#ff5fd2", FS: "#ffd60a", SS: "#ff8c1a", JA: "#ff5a6e", BR: "#3ddc84", BT: "#2ec4b6", DS: "#7fb3ff", KS: "#c08cff" };
 const FOOT_COLORS = { l: "#5ec8ff", r: "#ffa35e" };
 
 function arrowPath(ctx, size) {
@@ -262,9 +262,21 @@ export class Playfield {
     this.dirty = true;
   }
 
+  /** Tell which technique label is under the pointer, if any, at rest: its definition is shown beside it. */
+  _hoverTag() {
+    const at = this.pointer;
+    const box = at && !this.playing && (this.tagBoxes || []).find((b) => at.x >= b.x && at.x <= b.x + b.width
+      && at.y >= b.y && at.y <= b.y + b.height);
+    const key = box ? `${box.tag}:${box.x}:${box.y}` : null;
+    if (key === this.hoveredTag) return;
+    this.hoveredTag = key;
+    if (this.callbacks.onTechHover) this.callbacks.onTechHover(box ? box.tag : null, box);
+  }
+
   _placeFeet() {
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
-    const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf);
+    const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
+      this.report && this.report.hold_switches);
     this.padSpans = motion.spans;
     this.padSteps = motion.steps;
   }
@@ -650,10 +662,15 @@ export class Playfield {
     };
 
     canvas.addEventListener("pointermove", (e) => {
+      this.pointer = position(e);
       if (this.playing) return;
-      const { y } = position(e);
+      const { y } = this.pointer;
       if (this.drag && this.drag.kind === "selection") this.selection.end = this._rowOfY(y);
       this.dirty = true;
+    });
+    canvas.addEventListener("pointerleave", () => {
+      this.pointer = null;
+      this._hoverTag();
     });
 
     canvas.addEventListener("pointerdown", (e) => {
@@ -1058,6 +1075,46 @@ export class Playfield {
     const firstIndex = lowerBound(rows, firstBeat * ROWS_PER_BEAT);
     const feet = this.report && this.report.feet;
     const techRows = this.report && this.report.tech_rows;
+    // Where each technique label is drawn, for the definition shown when hovering it.
+    this.tagBoxes = [];
+    const drawTags = (tags, y) => {
+      ctx.font = "bold 12px Bahnschrift, Segoe UI, sans-serif";
+      ctx.textAlign = "left";
+      let tagX = left + fieldWidth + 8;
+      for (const tag of new Set(tags)) {
+        const width = ctx.measureText(tag).width + 8;
+        ctx.fillStyle = TECH_COLORS[tag] || "#ffffff";
+        ctx.fillRect(tagX, y - 8, width, 16);
+        ctx.fillStyle = "#06101c";
+        ctx.fillText(tag, tagX + 4, y + 0.5);
+        this.tagBoxes.push({ tag, x: tagX, y: y - 8, width, height: 16 });
+        tagX += width + 3;
+      }
+    };
+    // A hold switch: the foot that steps back onto the hold, with no note, drawn hollow on the hold, then its labels.
+    for (const [row, col, foot, tags] of (this.report && this.report.hold_switches) || []) {
+      const beat = row / ROWS_PER_BEAT;
+      if (beat < firstBeat || beat > lastBeat || (this.playing && row < nowRow - 2)) continue;
+      const y = this._yOfBeat(beat, nowBeat);
+      if (this.showFeet) {
+        const x = left + lane * (col + 0.5);
+        const badge = Math.max(6, lane * 0.13);
+        ctx.fillStyle = "rgba(4, 8, 18, 0.85)";
+        ctx.beginPath();
+        ctx.arc(x, y, badge, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = FOOT_COLORS[foot];
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([2, 2]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = FOOT_COLORS[foot];
+        ctx.font = `bold ${Math.round(badge * 1.3)}px Bahnschrift, Segoe UI, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.fillText(foot === "l" ? "G" : "D", x, y + 0.5);
+      }
+      if (this.showTech) drawTags(tags, y);
+    }
     for (let i = firstIndex; i < rows.length; i++) {
       const row = rows[i];
       const beat = row / ROWS_PER_BEAT;
@@ -1089,20 +1146,9 @@ export class Playfield {
           }
         }
       }
-      if (any && this.showTech && techRows && techRows[row]) {
-        ctx.font = "bold 12px Bahnschrift, Segoe UI, sans-serif";
-        ctx.textAlign = "left";
-        let tagX = left + fieldWidth + 8;
-        for (const tag of new Set(techRows[row])) {
-          const width = ctx.measureText(tag).width + 8;
-          ctx.fillStyle = TECH_COLORS[tag] || "#ffffff";
-          ctx.fillRect(tagX, y - 8, width, 16);
-          ctx.fillStyle = "#06101c";
-          ctx.fillText(tag, tagX + 4, y + 0.5);
-          tagX += width + 3;
-        }
-      }
+      if (any && this.showTech && techRows && techRows[row]) drawTags(techRows[row], y);
     }
+    this._hoverTag();
 
     // Hover ghost and hold being drawn
     if (!this.playing) {

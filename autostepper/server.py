@@ -279,16 +279,23 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
         counts, rows, annotations = parity.analyze(chart, timing, profile=profile)
     feet = {}
     tech_rows = {}
+    hold_switches = []
     for row, notes in zip(rows, annotations):
         feet[row.row] = _feet_of(row)
         if notes:
             tech_rows[row.row] = notes
+        if row.ghost_tech:
+            # The step back onto the hold, which has no note: its chart row, the held arrow, the foot and its techniques.
+            held = next(c for c in range(4) if row.hold_mask & (1 << c))
+            foot = "l" if row.columns[held] in (parity.LEFT_HEEL, parity.LEFT_TOE) else "r"
+            hold_switches.append([row.ghost_row, held, foot, row.ghost_tech])
     return {
         "tech": {key: counts[key] for key in
                  ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
-                  "kickswitches", "jacks", "brackets", "bracket_taps", "doublesteps")},
+                  "kickswitches", "jacks", "brackets", "bracket_taps", "doublesteps", "holdswitches")},
         "feet": feet,
         "tech_rows": tech_rows,
+        "hold_switches": hold_switches,
     }
 
 

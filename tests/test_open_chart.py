@@ -407,7 +407,7 @@ def test_a_profile_reads_a_chart_without_touching_its_report(client, opened):
 
     route = f"/api/songs/{song}/charts/Hard/reading"
     tech = client.post(route, json={"profile": "tech", "ds_bpm_min": 140, "ja_bpm_max": 120}).json()
-    assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows")}
+    assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows", "hold_switches")}
 
     # 16ths at 140 BPM: above this limit, the player plays the crossover.
     above = client.post(route, json={"profile": "double_step", "ds_bpm_min": 120, "ja_bpm_max": 120}).json()
@@ -428,7 +428,8 @@ def test_the_engine_profile_reads_a_chart_as_the_game_does(client, opened):
     route = f"/api/songs/{song}/charts/Hard/reading"
     reference = client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"]
     engine = client.post(route, json={"profile": "engine", "ds_bpm_min": 140}).json()
-    assert set(engine) == {"tech", "feet", "tech_rows"} and engine["tech"]["kickswitches"] == 0
+    assert set(engine) == {"tech", "feet", "tech_rows", "hold_switches"} and engine["tech"]["kickswitches"] == 0
+    assert engine["tech"]["holdswitches"] == 0 and engine["hold_switches"] == []
     assert not any("KS" in tags for tags in engine["tech_rows"].values())
     assert engine["feet"].keys() == reference["feet"].keys()
     assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == reference

@@ -2169,3 +2169,186 @@ def test_the_engine_profile_is_the_game_reading_counted_as_the_game_counts(chart
         == {key: value for key, value in engine.items() if key not in ("kickswitches", "crossovers", "full_crossovers", "half_crossovers")}
     assert [[t for t in tech if t != "KS"] for tech in engine_annotations] \
         == [[t for t in tech if not (t == "XO" and "SS" in tech)] for tech in annotations]
+
+
+# Measures 57 to 62 of TECHNOPHOBIA (ITL Online 2026 Unlocks, Challenge 12, 152 BPM), from row 0, as read by a player.
+# From measure 58, each measure holds Up or Down from beat 1, and under it come pairs of 16ths: Left and the other one
+# of Up or Down, Right and that arrow, Left and that arrow. The free foot plays the first note of each pair, the foot
+# on the hold lets go of it for the second, and the free foot steps back onto the hold a 16th later: three hold
+# switches per hold, the mines on Left and Right telling the foot to leave its arrow for the hold. The feet alternate
+# all along. The free foot playing every note under the hold made double steps in 16ths, and crossovers on Right.
+TECHNOPHOBIA_57_TO_62 = ((0, "1000"), (12, "0010"), (24, "0100"), (36, "0010"), (48, "1000"), (60, "0100"), (72, "0010"),
+                         (84, "0100"), (96, "1000"), (108, "0010"), (120, "0100"), (132, "0001"), (144, "0020"),
+                         (162, "0030"), (168, "0001"), (180, "1000"), (192, "0020"), (216, "1000"), (228, "0100"),
+                         (240, "M000"), (264, "0001"), (276, "0100"), (288, "000M"), (312, "1000"), (324, "0100"),
+                         (336, "M000"), (360, "0031"), (372, "1000"), (384, "0200"), (408, "1000"), (420, "0010"),
+                         (432, "M000"), (456, "0001"), (468, "0010"), (480, "000M"), (504, "1000"), (516, "0010"),
+                         (528, "M000"), (552, "0301"), (564, "1000"), (576, "0020"), (600, "1000"), (612, "0100"),
+                         (624, "M000"), (648, "0001"), (660, "0100"), (672, "000M"), (696, "1000"), (708, "0100"),
+                         (720, "M000"), (744, "0031"), (756, "1000"), (768, "0200"), (792, "1000"), (804, "0010"),
+                         (816, "M000"), (840, "0001"), (852, "0010"), (864, "000M"), (888, "1000"), (900, "0010"),
+                         (912, "M000"), (936, "0302"), (954, "0003"), (960, "1000"), (984, "0001"), (1008, "0010"),
+                         (1032, "0100"), (1056, "1000"), (1080, "0010"), (1104, "0100"))
+# Measures 58 to 61, from their first note: the hold head, then the pairs and what ends the hold.
+TECHNOPHOBIA_FEET = "D G D D G G D D G".split() * 3 + "D G D D G G D D".split()
+# The step back of each hold switch: its row, the held arrow and the foot.
+TECHNOPHOBIA_STEPS_BACK = [(240, 2, "G"), (288, 2, "D"), (336, 2, "G"), (432, 1, "G"), (480, 1, "D"), (528, 1, "G"),
+                           (624, 2, "G"), (672, 2, "D"), (720, 2, "G"), (816, 1, "G"), (864, 1, "D"), (912, 1, "G")]
+
+
+def steps_back(rows) -> list[tuple[int, int, str]]:
+    """The hold switches of a reading: the row of each step back onto the hold, the held arrow and the foot."""
+    found = []
+    for row in rows:
+        if "HS" in row.ghost_tech:
+            held = next(c for c in range(4) if row.hold_mask & (1 << c))
+            found.append((row.ghost_row, held, "G" if row.columns[held] in (parity.LEFT_HEEL, parity.LEFT_TOE) else "D"))
+    return found
+
+
+@pytest.mark.parametrize("profile", [None, parity.DoubleStepProfile()])
+def test_pairs_under_a_hold_are_hold_switches(profile):
+    chart = chart_of(TECHNOPHOBIA_57_TO_62)
+    counts, rows, annotations = parity.analyze(chart, TIMING_152, profile=profile)
+    start = [row.row for row in rows].index(192)
+    end = [row.row for row in rows].index(960)
+    assert feet_of(chart, TIMING_152, profile=profile)[start:end] == TECHNOPHOBIA_FEET
+    assert steps_back(rows) == TECHNOPHOBIA_STEPS_BACK
+    assert counts["holdswitches"] == 12
+    # No double step, crossover or bracket tap left under the holds.
+    assert not any(annotations[start:end])
+    assert all(row.ghost_tech == ["HS"] for row in rows if row.ghost_tech)
+
+
+def test_pairs_under_a_hold_are_hold_switches_when_mirrored():
+    chart = chart_of(mirrored_lines(TECHNOPHOBIA_57_TO_62))
+    _, rows, annotations = parity.analyze(chart, TIMING_152)
+    start = [row.row for row in rows].index(192)
+    end = [row.row for row in rows].index(960)
+    assert feet_of(chart, TIMING_152)[start:end] == swapped(TECHNOPHOBIA_FEET)
+    assert steps_back(rows) == [(row, col, "D" if foot == "G" else "G") for row, col, foot in TECHNOPHOBIA_STEPS_BACK]
+    assert not any(annotations[start:end])
+
+
+def test_the_engine_never_reads_a_hold_switch():
+    counts, rows, _ = parity.analyze(chart_of(TECHNOPHOBIA_57_TO_62), TIMING_152, engine=True)
+    assert counts["holdswitches"] == 0 and not any(row.ghost_tech for row in rows)
+    counts, rows, _ = parity.analyze_as_the_game(chart_of(TECHNOPHOBIA_57_TO_62), TIMING_152)
+    assert counts["holdswitches"] == 0 and not any(row.ghost_tech for row in rows)
+
+
+# Measures 56 to 62 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), from row 0, as read by a
+# player. In measure 57, Up held from beat 1: Left, then Right with the right foot, which lets go of Up instead of a
+# bracket tap, the left foot stepping back onto Up; Right again with the right foot, a plain step, then Left with the
+# left foot, which lets go of Up, the right foot stepping back onto it; then Left, and Right with the right foot,
+# which lets go of Up as it ends, and Up with the left foot. Measure 58 is the same from the left foot. In measure 61,
+# Right held: Up, then Down with the right foot, which lets go of Right, the left foot stepping back onto it in a
+# crossover (HS and XO); Down, then Up with the left foot, which lets go of Right as it ends, then Right.
+PARADIAL_56_TO_62 = ((0, "0100"), (12, "1000"), (24, "0010"), (36, "1000"), (48, "0001"), (60, "0100"), (72, "0001"),
+                     (84, "0010"), (96, "0001"), (108, "0100"), (120, "0010"), (132, "1000"), (144, "0001"),
+                     (156, "0010"), (168, "0100"), (180, "1000"), (192, "0020"), (216, "1000"), (228, "0001"),
+                     (264, "0001"), (276, "1000"), (312, "1000"), (324, "0001"), (330, "0030"), (336, "0010"),
+                     (348, "0100"), (360, "1000"), (372, "0001"), (384, "0020"), (408, "0001"), (420, "1000"),
+                     (456, "1000"), (468, "0001"), (474, "0030"), (480, "0010"), (504, "0101"), (540, "1010"),
+                     (576, "0011"), (588, "1000"), (600, "0100"), (612, "0010"), (624, "0001"), (636, "1000"),
+                     (648, "0001"), (660, "0010"), (672, "0001"), (684, "0100"), (696, "0010"), (708, "1000"),
+                     (720, "0100"), (732, "1000"), (744, "0001"), (756, "0100"), (768, "0010"), (780, "1000"),
+                     (792, "0100"), (804, "1000"), (816, "0001"), (828, "0010"), (840, "0001"), (852, "0100"),
+                     (864, "0001"), (876, "0010"), (888, "0100"), (900, "1000"), (912, "0010"), (924, "0001"),
+                     (936, "0010"), (948, "0100"), (960, "0002"), (984, "0010"), (996, "0100"), (1032, "0100"),
+                     (1044, "0010"), (1050, "0003"), (1056, "0001"), (1068, "1000"), (1080, "0100"), (1092, "0010"),
+                     (1104, "0001"), (1112, "1000"), (1120, "0010"), (1128, "0100"), (1136, "0001"), (1144, "1000"),
+                     (1152, "0011"), (1176, "1100"), (1212, "0011"), (1248, "1010"), (1260, "0101"), (1284, "1010"),
+                     (1296, "0002"))
+
+
+def feet_between(chart, timing, first: int, last: int, profile=None) -> list[str]:
+    _, rows, _ = parity.analyze(chart, timing, profile=profile)
+    return [feet for row, feet in zip(rows, feet_of(chart, timing, profile=profile)) if first <= row.row <= last]
+
+
+def test_the_foot_on_the_hold_lets_go_of_it_for_a_pair_rather_than_tap_beside_it():
+    chart = chart_of(PARADIAL_56_TO_62)
+    _, rows, annotations = parity.analyze(chart, TIMING_156)
+    assert feet_between(chart, TIMING_156, 192, 480) == "D G D D G G D G D G D G D G G D G".split()
+    assert [step for step in steps_back(rows) if step[0] < 960] == [(240, 2, "G"), (288, 2, "D"), (432, 2, "D")]
+    # Nothing in its place: no bracket tap, sideswitch or double step, and the Up after the hold is no kick switch.
+    assert not any(tech for row, tech in zip(rows, annotations) if 192 <= row.row <= 480)
+
+
+def test_a_hold_switch_onto_a_side_arrow_is_a_crossover():
+    chart = chart_of(PARADIAL_56_TO_62)
+    _, rows, annotations = parity.analyze(chart, TIMING_156)
+    assert feet_between(chart, TIMING_156, 960, 1056) == "D G D D G D".split()
+    assert [row.ghost_tech for row in rows if row.row == 996] == [["HS", "XO"]]
+    assert [step for step in steps_back(rows) if step[0] >= 960] == [(1008, 3, "G")]
+    assert not any(tech for row, tech in zip(rows, annotations) if 960 <= row.row <= 1056)
+
+
+def test_the_double_step_profile_taps_beside_a_side_hold_rather_than_cross_onto_it():
+    # Measure 61 for a player who avoids crossovers: Down tapped twice beside Right by the right foot, then Up with
+    # the left foot and Right with the right one. Not Down with the left foot, then Up and Right with the right one:
+    # a double step that went unlabelled.
+    chart = chart_of(PARADIAL_56_TO_62)
+    profile = parity.DoubleStepProfile()
+    _, rows, annotations = parity.analyze(chart, TIMING_156, profile=profile)
+    assert feet_between(chart, TIMING_156, 960, 1056, profile=profile) == "D G D D G D".split()
+    assert [tech for row, tech in zip(rows, annotations) if 960 <= row.row <= 1056] == [[], [], ["BT"], ["BT"], [], []]
+    assert not any(row.ghost_tech for row in rows if 960 <= row.row <= 1056)
+
+
+def test_hitting_again_the_arrow_a_foot_held_right_after_tapping_beside_it_is_a_double_step():
+    # The right heel held Right while its toe tapped Up; the hold is over, and the heel hits Right again. In a stream
+    # that's two notes in a row of the same foot. Slower, the heel simply stays on its arrow, as after a bracket.
+    right, toe = parity.RIGHT_HEEL, parity.RIGHT_TOE
+    tapped = parity.Row(1.0, 0.0, 0, note_mask=0b0100, hold_mask=0b1000, columns=(0, 0, toe, right))
+    tapped.parity_notes = 1
+    tapped.where[toe] = 2
+    for gap, labels in ((0.096, ["DS"]), (0.234, [])):
+        again = parity.Row(1.0 + gap, 0.0, 12, note_mask=0b1000, columns=(0, 0, 0, right))
+        again.parity_notes = 1
+        again.where[right] = 3
+        start = parity.Row(0.5, 0.0, -12)  # the count starts at the second row
+        assert parity.tech_counts([start, tapped, again], parity.SWITCH_LABEL_CUTOFF)[1][2] == labels
+
+
+# Measures 54 to 56 of Levitation Minneapolis, from row 0. In measure 55, Up as Down and Right held end, Down, Right held,
+# Down, Right as it ends, a mine on Down, then Right. The player who avoids crossovers plays it in turns from the right
+# foot, which lets go of its holds for Up: right, left, right, left, right. The search had the left foot cross onto
+# Right, then the right foot take that hold from it while hitting Down, a bracket tap that hid the switch onto Right.
+LEVITATION_54_TO_56 = ((12, "0010"), (24, "0200"), (48, "1000"), (60, "0300"), (66, "M000"), (72, "0100"), (84, "0013"),
+                       (96, "1000"), (108, "0011"), (132, "2200"), (168, "3300"), (174, "00M0"), (180, "1202"),
+                       (204, "0313"), (216, "0100"), (228, "0002"), (240, "0100"), (252, "0003"), (258, "0M00"),
+                       (264, "0001"), (276, "0010"), (288, "0001"), (300, "0200"), (312, "0010"), (324, "0300"),
+                       (330, "00M0"), (336, "0100"), (348, "1000"), (360, "0100"), (372, "0020"), (384, "0001"),
+                       (396, "0030"), (402, "000M"), (408, "0010"), (420, "1000"), (432, "0010"), (444, "0200"),
+                       (456, "0001"), (468, "0300"), (474, "000M"), (480, "0100"), (492, "1000"), (504, "0100"),
+                       (516, "0010"), (528, "0001"), (540, "1000"), (552, "0010"), (564, "1100"))
+
+
+def test_the_double_step_profile_takes_turns_rather_than_cross_onto_a_hold():
+    chart = chart_of(LEVITATION_54_TO_56)
+    profile = parity.DoubleStepProfile()
+    _, rows, annotations = parity.analyze(chart, TIMING_145, profile=profile)
+    assert feet_between(chart, TIMING_145, 204, 288, profile=profile) == "D G D G D G D".split()
+    assert not any(tech for row, tech in zip(rows, annotations) if 204 <= row.row <= 288)
+
+
+def test_a_crossover_onto_a_hold_dodges_the_mine_after_it_with_a_kick_switch():
+    # Measure 55 for the player who plays all the technique, as read by a player: the left foot crosses onto Right
+    # held, the right foot plays Down, then leaves it before the mine on Down for Right, which the left foot held: XO,
+    # then KS. Taking turns would leave the left foot on Down under that mine, and a jump to get off it.
+    chart = chart_of(LEVITATION_54_TO_56)
+    _, rows, annotations = parity.analyze(chart, TIMING_145)
+    assert feet_between(chart, TIMING_145, 204, 288) == "G D G D D G D".split()
+    assert [tech for row, tech in zip(rows, annotations) if 204 <= row.row <= 288] == [[], [], ["XO"], [], ["KS"], [], []]
+
+
+@pytest.mark.parametrize("profile", [None, parity.DoubleStepProfile()])
+def test_a_foot_never_takes_a_hold_from_the_other_one_while_hitting_a_note(profile):
+    # Right held from row 228: on the Down of row 240, it stays with the foot that hit its head.
+    chart = chart_of(LEVITATION_54_TO_56)
+    _, rows, annotations = parity.analyze(chart, TIMING_145, profile=profile)
+    head, down = (next(row for row in rows if row.row == r) for r in (228, 240))
+    assert (head.columns[3] in (parity.LEFT_HEEL, parity.LEFT_TOE)) == (down.columns[3] in (parity.LEFT_HEEL, parity.LEFT_TOE))
+    assert "BT" not in annotations[rows.index(down)]
