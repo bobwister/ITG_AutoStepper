@@ -2352,3 +2352,58 @@ def test_a_foot_never_takes_a_hold_from_the_other_one_while_hitting_a_note(profi
     head, down = (next(row for row in rows if row.row == r) for r in (228, 240))
     assert (head.columns[3] in (parity.LEFT_HEEL, parity.LEFT_TOE)) == (down.columns[3] in (parity.LEFT_HEEL, parity.LEFT_TOE))
     assert "BT" not in annotations[rows.index(down)]
+
+
+# Measures 32 to 34 of Temporal Veil (ITL Online 2026 Unlocks, Expert 13, B+XF, 180 BPM), from row 0, with the row
+# that ends the last hold at the start of measure 35. The reading as it stands, feet and labels (TECH profile): a
+# crossover in 32 and a BR SS, footswitches on the Up stream in 33, and bracket taps under the holds of 34.
+TEMPORAL_VEIL_32_TO_34 = ((0, "1002"), (48, "0103"), (60, "0010"), (72, "0001"), (84, "M000"), (96, "0011"),
+                          (120, "1100"), (144, "0011"), (168, "1000"), (216, "0100"), (228, "0100"), (240, "0100"),
+                          (252, "0100"), (264, "0100"), (288, "0110"), (312, "1000"), (336, "0002"), (384, "2203"),
+                          (408, "0300"), (432, "0010"), (456, "0100"), (480, "0011"), (492, "0100"), (504, "0001"),
+                          (528, "0100"), (552, "0010"), (576, "3100"))
+TEMPORAL_VEIL_FEET = "GD G D G D G D G D G D G D GD G D G D G D G D G D".split()
+TEMPORAL_VEIL_TECH = {72: ["XO"], 96: ["BR", "SS"], 120: ["BR"], 144: ["BR"], 228: ["FS"], 240: ["FS"], 252: ["FS"],
+                      264: ["FS"], 384: ["BR"], 456: ["BT"], 480: ["BR"], 492: ["BT"], 528: ["BT"]}
+
+
+def test_temporal_veil_32_to_34_is_read_as_the_player_does():
+    chart = walk_then(TEMPORAL_VEIL_32_TO_34, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_180)
+    start = [row.row for row in rows].index(384)
+    end = [row.row for row in rows].index(384 + 576)
+    assert all(row.bracket_style for row in rows)
+    assert feet_of(chart, TIMING_180)[start:end] == TEMPORAL_VEIL_FEET
+    assert {row.row - 384: tech for row, tech in zip(rows[start:end], annotations[start:end]) if tech} == TEMPORAL_VEIL_TECH
+    assert not any(row.ghost_tech for row in rows[start:end])
+
+
+# Measures 57 to 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), from row 0. The reading as
+# it stands, feet and labels (TECH profile): brackets in 59 (the last with a footswitch), a crossover in 61, and the
+# hold switches (HS) that the foot on a hold makes to tap, listed apart as ghost labels.
+PARADIAL_57_TO_61 = ((0, "0020"), (24, "1000"), (36, "0001"), (72, "0001"), (84, "1000"), (120, "1000"), (132, "0001"),
+                     (138, "0030"), (144, "0010"), (156, "0100"), (168, "1000"), (180, "0001"), (192, "0020"),
+                     (216, "0001"), (228, "1000"), (264, "1000"), (276, "0001"), (282, "0030"), (288, "0010"),
+                     (312, "0101"), (348, "1010"), (384, "0011"), (396, "1000"), (408, "0100"), (420, "0010"),
+                     (432, "0001"), (444, "1000"), (456, "0001"), (468, "0010"), (480, "0001"), (492, "0100"),
+                     (504, "0010"), (516, "1000"), (528, "0100"), (540, "1000"), (552, "0001"), (564, "0100"),
+                     (576, "0010"), (588, "1000"), (600, "0100"), (612, "1000"), (624, "0001"), (636, "0010"),
+                     (648, "0001"), (660, "0100"), (672, "0001"), (684, "0010"), (696, "0100"), (708, "1000"),
+                     (720, "0010"), (732, "0001"), (744, "0010"), (756, "0100"), (768, "0002"), (792, "0010"),
+                     (804, "0100"), (840, "0100"), (852, "0010"), (858, "0003"), (864, "0001"), (876, "1000"),
+                     (888, "0100"), (900, "0010"), (912, "0001"), (920, "1000"), (928, "0010"), (936, "0100"),
+                     (944, "0001"), (952, "1000"))
+PARADIAL_57_FEET = ("D G D D G G D G D G D G D G G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D "
+                    "G D D G D G D G D G D G D G").split()
+PARADIAL_57_TECH = {312: ["BR"], 348: ["BR"], 384: ["BR", "FS"], 732: ["XO"]}
+PARADIAL_57_GHOST = {36: ["HS"], 84: ["HS"], 228: ["HS"], 804: ["HS", "XO"]}
+
+
+def test_paradial_resonator_57_to_61_is_read_as_the_player_does():
+    chart = walk_then(PARADIAL_57_TO_61, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_156)
+    start = [row.row for row in rows].index(384)
+    assert all(row.bracket_style for row in rows)
+    assert feet_of(chart, TIMING_156)[start:] == PARADIAL_57_FEET
+    assert {row.row - 384: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == PARADIAL_57_TECH
+    assert {row.row - 384: row.ghost_tech for row in rows[start:] if row.ghost_tech} == PARADIAL_57_GHOST
