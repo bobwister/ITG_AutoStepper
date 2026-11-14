@@ -1033,4 +1033,19 @@ def set_config(payload: ConfigPayload) -> dict:
     return session.config
 
 
-app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+class _RevalidatedStaticFiles(StaticFiles):
+    """The interface's files, which the browser must check with the server before each use.
+
+    Without a Cache-Control header the browser guesses how long a file stays fresh from its age, and the app
+    window keeps its profile from one launch to the next: after an edit, an old module could be reused next to
+    a new one that imports a name the old one lacks (robot3d.js's STYLE from dancer.js). With ``no-cache``, an
+    unchanged file costs a 304.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", _RevalidatedStaticFiles(directory=str(WEB_DIR)), name="static")

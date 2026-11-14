@@ -237,8 +237,15 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 0.92], [2, 3]], [[1, 1.92]], [], [[2, 3]]]),
         ("one arrow per beat is no silence: the feet stay", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "l---")], [],
          [[[0, 1.94], [2, 3]], [], [], [[1, 3]]]),
-        ("just past one beat: a silence, feet up as that beat ends", [(0, "1000", "l---"), (49, "0001", "---r")], [],
-         [[[0, 1]], [], [], [[1.021, 2.021]]]),
+        # Temporal Veil, Challenge, measure 11: Right, Left a beat and a half later, then a jump. The right foot stays
+        # on Right to jump from both feet: no time to rest at 180 BPM.
+        ("a beat and a half is no silence: the foot stays on its key, to jump from there",
+         [(0, "0001", "---r"), (72, "1000", "l---"), (120, "1001", "l--r")], [],
+         [[[0.5, 0.773], [0.833, 1.167]], [], [], [[0, 0.773], [0.833, 1.167]]], [(0, 180)]),
+        ("just past two beats: a silence, feet up as its first beat ends", [(0, "1000", "l---"), (97, "0001", "---r")], [],
+         [[[0, 1]], [], [], [[2.021, 3.021]]]),
+        ("past two beats, but no time to rest: no silence", [(0, "1000", "l---"), (144, "0001", "---r"), (192, "1000", "l---")], [],
+         [[[0, 0.94], [1, 1.25]], [], [], [[0.75, 1.25]]], [(0, 240)]),
         ("silence: both feet lift one beat after the last arrow", [(0, "1000", "l---"), (24, "0001", "---r"), (192, "0100", "-l--")], [],
          [[[0, 1.5]], [[4, 5]], [], [[0.5, 1.5]]]),
         ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
@@ -249,10 +256,10 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 1], [4, 5]], [], [], []]),
         ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (48, "M000", "----"), (192, "1000", "l---")], [],
          [[[0, 0.9], [4, 5]], [], [], []]),
-        ("slow tempo: two seconds per beat are still one beat", [(0, "1000", "l---"), (48, "0001", "---r"), (120, "0100", "-l--")], [],
-         [[[0, 4]], [[5, 7]], [], [[2, 4]]], [(0, 30)]),
-        ("fast tempo: the same chart, the same beats", [(0, "1000", "l---"), (48, "0001", "---r"), (120, "0100", "-l--")], [],
-         [[[0, 0.5]], [[0.625, 0.875]], [], [[0.25, 0.5]]], [(0, 240)]),
+        ("slow tempo: two seconds per beat are still one beat", [(0, "1000", "l---"), (48, "0001", "---r"), (168, "0100", "-l--")], [],
+         [[[0, 4]], [[7, 9]], [], [[2, 4]]], [(0, 30)]),
+        ("fast tempo: the same chart, no time to rest", [(0, "1000", "l---"), (48, "0001", "---r"), (168, "0100", "-l--")], [],
+         [[[0, 0.795]], [[0.875, 1.125]], [], [[0.25, 1.125]]], [(0, 240)]),
         ("tempo change: the beat is that of the moment", [(0, "1000", "l---"), (120, "0100", "-l--")], [],
          [[[0, 0.5]], [[2, 3]], [], []], [(0, 120), (1, 60)]),
     ]
@@ -268,6 +275,8 @@ async def check_pad_feet(page: Page) -> None:
         "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
         "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
         "silence: both feet lift one beat after the last arrow": {"l": [("0", 0, 1.5), ("1", 4, 5)], "r": [("3", 0.5, 1.5)]},
+        "a beat and a half is no silence: the foot stays on its key, to jump from there":
+            {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.773), ("3", 0.833, 1.167)]},
         "no analysis: the keys follow the notes": {"l": [], "r": []},
     }
     for name, rows, holds, expected, *tempo in cases:
@@ -300,12 +309,14 @@ async def check_pad_lights(page: Page, out: Path) -> None:
       const down = (col, second) => isDown(f.padSpans[col], second + 0.001);
       const seen = {{ notes: 0, notesOff: 0, mines: 0, minesDown: 0, waits: 0, waitsOff: 0, silences: 0, silencesDown: 0, lifts: 0, liftsDown: 0 }};
       const last = {{}}, mined = [-1, -1, -1, -1], landed = [-1, -1, -1, -1];
-      // In a silence, once its beat is over, no key is down.
+      // In a silence, once its first beat is over, no key is down. A silence: more than two beats with no arrow,
+      // and three quarters of a second at rest at least, from the end of that first beat.
       const noteRows = f.sortedRows.filter((row) => /[124]/.test(f.rows.get(row)));
       const busyUntil = (row) => Math.max(row, ...f.holds.filter((h) => h.head <= row).map((h) => h.tail));
+      const silent = (until, next) => next === undefined || (next - until > 96 && secondOf(next) - secondOf(until + 48) >= 0.75);
       noteRows.forEach((row, index) => {{
         const next = noteRows[index + 1], until = busyUntil(row);
-        if (next !== undefined && next - until <= 48) return;
+        if (!silent(until, next)) return;
         seen.silences++;
         if ([0, 1, 2, 3].some((c) => down(c, secondOf(until + 48)))) seen.silencesDown++;
       }});
@@ -313,7 +324,7 @@ async def check_pad_lights(page: Page, out: Path) -> None:
       for (const row of f.sortedRows) {{
         const line = f.rows.get(row), feet = f.report.feet[row] || '----', second = secondOf(row);
         if (/[124]/.test(line)) {{
-          if (lastNote !== null && row - lastNote > 48) rested = row;
+          if (lastNote !== null && silent(busyUntil(lastNote), row)) rested = row;
           lastNote = row;
         }}
         for (let c = 0; c < 4; c++) {{
@@ -361,7 +372,8 @@ async def check_pad_lights(page: Page, out: Path) -> None:
     expect(found["notes"] > 100 and found["notesOff"] == 0, "every note has its key down")
     expect(found["mines"] > 0 and found["minesDown"] == 0, "no foot on a key when a mine reaches it")
     expect(found["waits"] > 100 and found["waitsOff"] == 0, "a key stays down until its foot moves on")
-    expect(found["silences"] > 1 and found["silencesDown"] == 0, "no key down in a silence")
+    # The end of the chart at least: a generated chart may have no break long enough to rest in (check_pad_feet has some).
+    expect(found["silences"] >= 1 and found["silencesDown"] == 0, "no key down in a silence")
     expect(found["liftsDown"] == 0, "a foot giving up its key to the other one is off the rest of its bracket")
 
     # What the page shows follows that, key by key. The image of each column is checked here too.
@@ -397,8 +409,9 @@ async def robot_on_keys(page: Page) -> dict:
     # The robot takes the chart shown on the next frame of the page: until then, it dances the one before.
     await page.wait(f"{robot}.steps === {field}.padSteps", 10, "robot on the chart shown")
     quads = [KEYS[name] for name in ("left", "down", "up", "right")]
-    return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/dancer.js')]).then(([{{ isDown }}, {{ poseAt }}]) => {{
-      const f = {field}, robot = {robot}, quads = {json.dumps(quads)};
+    return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/dancer.js')]).then(([{{ isDown }}, {{ depthOnKey, poseAt, soleReach }}]) => {{
+      const f = {field}, robot = {robot}, quads = {json.dumps(quads)}, sole = robot.body.sole;
+      const towards = [[-1, 0], [0, 1], [0, -1], [1, 0]];
       const secondOf = (row) => f.timing.beatToSec(row / 48);
       const side = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
       const inside = (p, quad) => [0, 1, 2, 3].every((i) => side(p, quad[i], quad[(i + 1) % 4]) >= 0)
@@ -419,7 +432,7 @@ async def robot_on_keys(page: Page) -> dict:
       const changes = [...f.padSpans.flat(2), ...['l', 'r'].flatMap((foot) => f.padSteps[foot].flatMap((s) => [s.down, s.up]))]
         .filter(Number.isFinite).sort((a, b) => a - b);
       let next = 0;
-      const seen = {{ samples: 0, mismatches: [], holdsLetGo: 0, unplayed: 0, notes: 0, brackets: 0, offKey: [] }};
+      const seen = {{ samples: 0, mismatches: [], holdsLetGo: 0, unplayed: 0, notes: 0, brackets: 0, offKey: [], shallowestMm: Infinity, deepestMm: 0 }};
       const first = secondOf(f.sortedRows[0]) - 1, last = secondOf(f.sortedRows[f.sortedRows.length - 1]) + 2;
       // Unless the analysis sends a foot holding a key to one out of reach: it lets go of the hold, still lit.
       // It has left the hold for keys without it, or is on its way there.
@@ -448,7 +461,9 @@ async def robot_on_keys(page: Page) -> dict:
           else seen.mismatches.push([+t.toFixed(3), col]);
         }}
       }}
-      // On each note, its foot is on the ground, on its key as painted: on both, for a bracket.
+      // On each note, its foot is on the ground, on its key as painted: on both, for a bracket. On one key, its
+      // sole is on it by a centimetre at least (played as far in as can be, the rest of it on the centre panel),
+      // and the tip of the sole there is on the painted key, give or take what the camera's fit misses (8 px).
       for (const row of f.sortedRows) {{
         const line = f.rows.get(row), feet = f.report.feet[row] || '----';
         let pose = null;
@@ -460,9 +475,18 @@ async def robot_on_keys(page: Page) -> dict:
           const bracket = foot.keys.length > 1;
           seen.notes++;
           if (bracket) seen.brackets++;
-          const onKey = bracket ? foot.keys.every((key) => distance(pixel, quads[key]) < 15) : inside(pixel, quads[col]);
+          let onKey = foot.keys.every((key) => distance(pixel, quads[key]) < 15);
+          let depth = null;
+          if (!bracket) {{
+            const [dx, dz] = towards[col];
+            const reach = soleReach(foot.yaw, dx, dz, sole) - 0.005;
+            depth = depthOnKey(foot, col, sole);
+            seen.shallowestMm = Math.min(seen.shallowestMm, +(1000 * depth).toFixed(1));
+            seen.deepestMm = Math.max(seen.deepestMm, +(1000 * depth).toFixed(1));
+            onKey = depth >= 0.0095 && distance(robot.padPixel(foot.x + dx * reach, 0, foot.z + dz * reach), quads[col]) < 9;
+          }}
           if (foot.load !== 1 || foot.y !== 0 || !foot.keys.includes(col) || !onKey) {{
-            seen.offKey.push({{ row, col, keys: foot.keys, pixel: pixel.map(Math.round), load: foot.load, y: foot.y }});
+            seen.offKey.push({{ row, col, keys: foot.keys, pixel: pixel.map(Math.round), load: foot.load, y: foot.y, depth }});
           }}
         }}
       }}
@@ -557,6 +581,58 @@ async def check_robot3d_v2(page: Page, out: Path) -> None:
     expect(await page.eval(pressed) == ["true", "false"] and await page.eval(stored) == "3d", "v1 pressed alone, choice remembered")
 
 
+async def check_robot_style(page: Page, out: Path) -> None:
+    """How the 3D robot plays: AUTO from the chart, or by hand, from grazing the pad to knees up, from the middle of the keys to their edge."""
+    robot = "window.__autostepper.robot3d"
+    panel = "document.getElementById('pip-style-panel')"
+    sliders = "[...document.querySelectorAll('.pip-style .slider')].map((b) => [b.dataset.key, b.classList.contains('auto'), b.querySelector('.value').textContent])"
+    highest = f"Math.max(...['l', 'r'].flatMap((foot) => {robot}.plan[foot].filter((s) => s.b && !s.pivot).map((s) => s.lift)))"
+    expect(await page.eval(f"{panel}.hidden"), "style closed at first")
+    await page.click("#pip-style")
+    expect(not await page.eval(f"{panel}.hidden") and await page.eval("document.getElementById('pip-style').getAttribute('aria-expanded')") == "true", "style opened")
+    shown = await page.eval(sliders)
+    expect(all(auto and value.startswith("≈") for _, auto, value in shown), f"AUTO by default, from the chart {shown}")
+    expect("niveau" in await page.eval("document.getElementById('pip-style-source').textContent"), "AUTO says what it reads")
+    auto = await page.eval(f"({{ ...{robot}.style }})")
+
+    async def by_hand(lift: int, centre: int) -> None:
+        await page.eval(f"""(() => {{
+          for (const [key, value] of [['lift', {lift}], ['centre', {centre}]]) {{
+            const input = document.querySelector(`.pip-style .slider[data-key="${{key}}"] input`);
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+          }}
+        }})()""")
+        await page.wait(f"{robot}.style.lift === {lift / 100} && {robot}.style.centre === {centre / 100}", 3, f"robot playing at {lift} / {centre}")
+
+    # As far in as can be, grazing the pad: the sole on its key by a centimetre, and its feet hardly up.
+    await by_hand(0, 100)
+    expect(not any(auto for _, auto, _ in await page.eval(sliders)), "a slider moved is set by hand")
+    found = await robot_on_keys(page)
+    print("  robot in, low:", {key: found[key] for key in ("notes", "shallowestMm", "deepestMm")}, "highest flight", round(await page.eval(highest), 4))
+    expect(not found["mismatches"] and not found["offKey"], "in, low: still on the lit keys, and only there")
+    expect(9.5 <= found["shallowestMm"] <= 10.5, f"in: the sole on its key by a centimetre ({found['shallowestMm']} mm)")
+    expect(await page.eval(highest) <= 0.0121, "low: the feet graze the pad")
+    await shot(page, out / "04f_robot_style_in_low.png")
+    # In the middle of the keys, knees up: 20 cm at most.
+    await by_hand(100, 0)
+    found = await robot_on_keys(page)
+    top = await page.eval(highest)
+    print("  robot out, high:", {key: found[key] for key in ("notes", "shallowestMm", "deepestMm")}, "highest flight", round(top, 4))
+    expect(not found["mismatches"] and not found["offKey"], "out, high: still on the lit keys, and only there")
+    expect(found["shallowestMm"] > 200, "out: the foot on the middle of its key")
+    expect(0.15 < top <= 0.2, f"high: knees up, 20 cm at most ({top:.3f} m)")
+    await shot(page, out / "04g_robot_style_out_high.png")
+    stored = await page.eval("JSON.parse(localStorage.getItem('autostepper.dancestyle.v1'))")
+    expect(stored == {"lift": 100, "centre": 0, "autoLift": False, "autoCentre": False}, f"style remembered {stored}")
+    # Back to AUTO: as before.
+    for key in ("lift", "centre"):
+        await page.click(f'.pip-style .slider[data-key="{key}"] .auto')
+    await page.wait(f"{robot}.style.lift === {auto['lift']} && {robot}.style.centre === {auto['centre']}", 3, "back to AUTO")
+    await page.eval(f"{panel}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Escape', bubbles: true }}))")
+    expect(await page.eval(f"{panel}.hidden"), "Escape closes the style")
+
+
 async def check_robot3d(page: Page, out: Path) -> None:
     """The 3D robot: shown on request, its feet on the lit keys, and only there, dancing in play."""
     field = "window.__autostepper.field"
@@ -580,6 +656,7 @@ async def check_robot3d(page: Page, out: Path) -> None:
     ankles = await robot_ankles(page)
     print("  robot ankles:", ankles)
     expect(ankles["model"] == "v1" and ankles["notes"] > 100 and not ankles["off"], "on each note, the legs bring the ankle where the foot needs it")
+    await check_robot_style(page, out)
 
     # In play, it dances.
     await page.click("#btn-play")

@@ -8,13 +8,25 @@
 //
 // Robot metres, seen from behind: x to the right, z toward the camera, y up. Down is the nearest key.
 // An angle about y turns toward the left as it grows (counterclockwise from above): 0 faces the screen.
+//
+// Its style, `{ lift, centre }`, each from 0 to 1, is how a player plays: how high the feet rise, from
+// grazing the pad (0) to knees up (1), and how far in the keys are played, from the middle of the foot on
+// the middle of the key (0) to the foot on the centre panel, its edge on the key by a centimetre (1).
 
 // Panel pitch, centre to centre. The painted pad is about 1.8 times larger than life next to the robot,
 // as in the drawing it replaces: a pad to life scale would leave its head out of the picture.
 export const PANEL = 0.5;
-// A foot lands on the inner part of a key, as players do: this far from the centre, in panel pitches.
-const REACH = 0.74;
 const PANEL_CENTRES = [[-1, 0], [0, 1], [0, -1], [1, 0]]; // left, down, up, right
+// The lit part of a painted key, in panel pitches (tools/pip_camera.py): its inner edge is this far from the centre.
+const KEY_EDGE = PANEL * (1 - 0.957 / 2);
+// Played as far in as can be, the sole is on its key by this much, in metres.
+const KEY_OVERLAP = 0.01;
+// A sole, when the model gives none (robot3d.js's MODELS give theirs): long and wide, in metres. Its corners are
+// rounded off by a third of its width: the toes are rounder, the heel squarer.
+const SOLE = { length: 0.292, width: 0.134 };
+const SOLE_ROUNDING = 1 / 3;
+// A style when none is given: about how the robot played before it had one.
+export const STYLE = { lift: 0.85, centre: 0.35 };
 // Both feet on the centre panel, which lights nothing, the toes a little out.
 const REST = { l: [-0.13, 0.03], r: [0.13, 0.03] };
 const SPLAY = 0.15;
@@ -46,11 +58,15 @@ const DIP_BEFORE = 0.04;
 const DIP_AFTER = 0.12;
 // Share of its flight a foot takes to be over its key: it then comes down on it, the press on the note.
 const OVER_KEY = 0.85;
-// How high a foot rises, in metres: more for a longer way, less for a quick one.
-const LIFT = { least: 0.1, perMetre: 0.12, most: 0.19, quick: 0.1, quickest: 0.6 };
+// How high a foot rises on a long way (`far` metres or more), in metres: from `graze` to `high` with the style's
+// lift. In place (a jack), `jack` of that. A quick flight, shorter than `quick` seconds, down to `quickest` of it.
+const LIFT = { graze: 0.012, high: 0.2, jack: 0.55, far: 0.6, quick: 0.1, quickest: 0.6 };
+// The heel rises as the foot lifts, at most this much (radians) from grazing to knees up: never the toes into the pad.
+const TILT = { graze: 0.1, high: 0.35, toes: 0.8 };
 
 const side = (foot) => (foot === "l" ? -1 : 1);
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const mix = (from, to, share) => from + (to - from) * share;
 const smoothstep = (edge0, edge1, value) => {
   const x = clamp((value - edge0) / (edge1 - edge0), 0, 1);
   return x * x * (3 - 2 * x);
@@ -59,11 +75,29 @@ const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
 // The angle about y of a direction on the floor: 0 toward the screen (-z), growing toward the left.
 const yawOf = (dx, dz) => Math.atan2(-dx, -dz);
 
+/**
+ * How far the sole of a foot reaches from its middle toward a direction on the floor (`dx`, `dz`, of length 1),
+ * the foot pointing to `yaw`: a rectangle with rounded corners.
+ */
+export function soleReach(yaw, dx, dz, sole = SOLE) {
+  const along = Math.abs(-Math.sin(yaw) * dx - Math.cos(yaw) * dz);
+  const across = Math.abs(Math.cos(yaw) * dx - Math.sin(yaw) * dz);
+  const round = sole.width * SOLE_ROUNDING;
+  return (sole.length / 2 - round) * along + (sole.width / 2 - round) * across + round;
+}
+
+/** How far into the lit part of its key (one of PANEL_CENTRES) the sole of a foot standing at `x`, `z` reaches, in metres. */
+export function depthOnKey(foot, col, sole = SOLE) {
+  const [dx, dz] = PANEL_CENTRES[col];
+  return foot.x * dx + foot.z * dz + soleReach(foot.yaw, dx, dz, sole) - KEY_EDGE;
+}
+
 /** Where on the floor a foot stands on these keys: `{ x, z, yaw }`, yaw null when it is the body's to give. */
 export function spotOf(cols, foot) {
   if (cols.length === 1) {
+    // Placed on its key with the style, once the way it points is known: see placeOnKey.
     const [x, z] = PANEL_CENTRES[cols[0]];
-    return { x: x * PANEL * REACH, z: z * PANEL * REACH, yaw: null };
+    return { x: x * PANEL, z: z * PANEL, yaw: null };
   }
   const centres = cols.map((col) => PANEL_CENTRES[col]);
   const sides = centres.filter(([x]) => x !== 0);
@@ -76,17 +110,36 @@ export function spotOf(cols, foot) {
   // Not one foot's to play (Left and Right, or more): between them.
   const x = centres.reduce((sum, [cx]) => sum + cx, 0) / centres.length;
   const z = centres.reduce((sum, [, cz]) => sum + cz, 0) / centres.length;
-  return { x: x * PANEL * REACH, z: z * PANEL * REACH, yaw: null };
+  return { x: x * PANEL, z: z * PANEL, yaw: null };
+}
+
+/**
+ * A foot on one key, placed with the style's `centre`, for the way it points: from the middle of the key to
+ * as far in as its sole allows, on it by KEY_OVERLAP. Sharing its key with the other foot (`share`, the side
+ * of the foot), each keeps to its own side: across Up and Down; along Left and Right, the foot of the key's
+ * side further out, so that the other one is still on the key.
+ */
+function placeOnKey(spot, centre, sole) {
+  const [dx, dz] = PANEL_CENTRES[spot.cols[0]];
+  const inmost = KEY_EDGE + KEY_OVERLAP - soleReach(spot.yaw, dx, dz, sole);
+  let along = mix(PANEL, inmost, centre);
+  let across = 0;
+  if (spot.share && dx === 0) across = spot.share * SHARE;
+  else if (spot.share === dx) along = Math.max(along + SHARE, inmost + 2 * SHARE);
+  else if (spot.share) along = Math.max(along - SHARE, inmost);
+  spot.x = dx * along + across;
+  spot.z = dz * along;
 }
 
 const restSpot = (foot) => ({ x: REST[foot][0], z: REST[foot][1], yaw: -side(foot) * SPLAY, rest: true });
 
 /**
  * Each foot's path: segments covering all time, in order. `{ from, to, a }` stands on `a`;
- * `{ from, to, a, b }` flies from `a` to `b`, or turns on the ground with `pivot`. Steps are padMotion's:
- * `{ l: [{ cols, down, up }], r }`.
+ * `{ from, to, a, b }` flies from `a` to `b`, `lift` metres high, its heel up by `tilt` at most, or turns
+ * on the ground with `pivot`. Steps are padMotion's: `{ l: [{ cols, down, up }], r }`. `style`: see the top
+ * of this file; `sole`: the size of the model's soles, `{ length, width }` in metres.
  */
-export function planDance(steps) {
+export function planDance(steps, style = STYLE, sole = SOLE) {
   const plan = {};
   for (const foot of ["l", "r"]) {
     const path = [];
@@ -130,27 +183,53 @@ export function planDance(steps) {
     else travel(Infinity, rest, free + PARK_AFTER + 1);
     plan[foot] = path.filter((segment) => segment.to > segment.from);
   }
+  const onKeys = [];
+  const turning = { l: [], r: [] };
   for (const foot of ["l", "r"]) {
     const other = plan[foot === "l" ? "r" : "l"];
     for (const segment of plan[foot]) {
-      if (segment.b || segment.a.cols?.length !== 1) continue;
-      const col = segment.a.cols[0];
+      if (segment.b) continue;
+      const spot = segment.a;
+      if (spot.yaw === null) {
+        turning[foot].push(segment);
+        spot.yaw = -side(foot) * SPLAY;
+      }
+      if (spot.cols?.length !== 1) continue;
+      onKeys.push(spot);
+      const col = spot.cols[0];
       for (let i = indexAt(other, segment.from - SHARE_WINDOW); i < other.length && other[i].from < segment.to + SHARE_WINDOW; i++) {
         if (other[i].b || !other[i].a.cols?.includes(col)) continue;
-        segment.a.x += side(foot) * SHARE;
+        spot.share = side(foot);
         break;
       }
     }
   }
-  // Where the body's turn decides: a foot on one key points where the body faces at its landing.
+  // Where the body's turn decides: a foot on one key points where the body faces at its landing. Where it
+  // stands on its key depends on the way it points, and the turn on where the feet stand: twice over is enough.
+  for (let pass = 0; pass < 3; pass++) {
+    for (const spot of onKeys) placeOnKey(spot, style.centre, sole);
+    if (pass === 2) break;
+    for (const foot of ["l", "r"]) {
+      const other = plan[foot === "l" ? "r" : "l"];
+      for (const segment of turning[foot]) {
+        const here = segment.a;
+        const there = footAt(other, segment.from);
+        const [left, right] = foot === "l" ? [here, there] : [there, here];
+        here.yaw = FOOT_TURN * turnOf(left, right) - side(foot) * SPLAY;
+      }
+    }
+  }
+  // How high each flight goes, now that its way is known.
+  const top = mix(LIFT.graze, LIFT.high, style.lift);
+  const tilt = mix(TILT.graze, TILT.high, style.lift);
   for (const foot of ["l", "r"]) {
-    const other = plan[foot === "l" ? "r" : "l"];
     for (const segment of plan[foot]) {
-      if (segment.b || segment.a.yaw !== null) continue;
-      const here = segment.a;
-      const there = footAt(other, segment.from);
-      const [left, right] = foot === "l" ? [here, there] : [there, here];
-      here.yaw = FOOT_TURN * turnOf(left, right) - side(foot) * SPLAY;
+      if (!segment.b || segment.pivot) continue;
+      const distance = Math.hypot(segment.b.x - segment.a.x, segment.b.z - segment.a.z);
+      const quick = clamp((segment.to - segment.from) / LIFT.quick, LIFT.quickest, 1);
+      segment.lift = top * mix(LIFT.jack, 1, Math.min(1, distance / LIFT.far)) * quick;
+      // The heel up turns the toes down about the middle of the sole: no lower than the pad.
+      segment.tilt = Math.min(tilt * clamp(0.3 + distance / 0.3, 0, 1), TILT.toes * segment.lift / (sole.length / 2));
     }
   }
   return plan;
@@ -181,17 +260,15 @@ export function footAt(path, second) {
   const s = clamp((second - segment.from) / length, 0, 1);
   const across = Math.min(1, s / OVER_KEY);
   const eased = across * across * (3 - 2 * across);
-  const distance = Math.hypot(b.x - a.x, b.z - a.z);
-  const lift = clamp(LIFT.least + LIFT.perMetre * distance, LIFT.least, LIFT.most) * clamp(length / LIFT.quick, LIFT.quickest, 1);
   const arc = segment.pivot ? 0 : Math.sin(Math.PI * s);
   const fromYaw = a.yaw ?? 0;
   const toYaw = b.yaw ?? 0;
   return {
     x: a.x + (b.x - a.x) * eased,
     z: a.z + (b.z - a.z) * eased,
-    y: lift * arc,
+    y: (segment.lift ?? 0) * arc,
     yaw: fromYaw + wrap(toYaw - fromYaw) * eased,
-    pitch: 0.35 * arc * clamp(0.3 + distance / 0.3, 0, 1),
+    pitch: (segment.tilt ?? 0) * arc,
     load: segment.pivot ? 1 : clamp(1 - Math.min(second - segment.from, segment.to - second) / LOAD_RAMP, 0, 1),
     keys: [],
   };

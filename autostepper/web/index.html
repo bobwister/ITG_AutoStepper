@@ -190,6 +190,7 @@
             <span class="pip-title">Robot danseur</span>
             <button class="pip-3d" id="pip-3d" aria-pressed="false" title="Robot 3D qui danse la chart (expérimental)" aria-label="Robot 3D animé, expérimental">3D</button>
             <button class="pip-3d" id="pip-3d-v2" aria-pressed="false" title="Robot 3D v2 qui danse la chart (expérimental)" aria-label="Robot 3D v2 animé, expérimental">3D v2</button>
+            <button class="pip-3d pip-style-button" id="pip-style" aria-expanded="false" aria-controls="pip-style-panel" title="Style du robot 3D : pieds levés, jeu au centre" aria-label="Style du robot 3D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg></button>
             <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
           </div>
           <div class="profile-options" role="radiogroup" aria-label="Profil de joueur">
@@ -203,6 +204,19 @@
               <label title="À ce BPM ou moins, une rafale de trois que la chart fait jouer en double SS devient un jack. Vide : jamais"><span>JA BPM Max</span><input id="profile-ja-max" type="number" min="0" step="1"></label>
             </div>
           </div>
+        </div>
+        <div class="pip-style" id="pip-style-panel" role="group" aria-label="Style du robot 3D" hidden>
+          <div class="slider" data-key="lift">
+            <div class="slider-top"><span class="slider-name">Pieds levés</span><span class="value"></span><button class="pill auto" title="Selon la chart : plus elle est dure et technique, plus les pieds restent bas">AUTO</button></div>
+            <input type="range" min="0" max="100" step="5" aria-label="Pieds levés">
+            <div class="slider-hint"><span>Frôle le pad</span><span>Genoux levés, 20 cm</span></div>
+          </div>
+          <div class="slider" data-key="centre">
+            <div class="slider-top"><span class="slider-name">Jeu au centre</span><span class="value"></span><button class="pill auto" title="Selon la chart : plus elle est dure et technique, plus le robot joue au centre">AUTO</button></div>
+            <input type="range" min="0" max="100" step="5" aria-label="Jeu au centre">
+            <div class="slider-hint"><span>Pied au milieu de la flèche</span><span>1 cm sur la flèche</span></div>
+          </div>
+          <p class="pip-style-source" id="pip-style-source"></p>
         </div>
       </aside>
     </div>

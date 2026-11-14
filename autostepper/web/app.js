@@ -28,6 +28,7 @@ const SETTINGS_KEY = "autostepper.settings.v1";
 const PIP_KEY = "autostepper.pip.v1";
 const PIP_3D_KEY = "autostepper.pip3d.v1";
 const PROFILE_KEY = "autostepper.profile.v1";
+const DANCE_STYLE_KEY = "autostepper.dancestyle.v1";
 // The JA BPM Max that the Tech profile uses, fixed (parity.JA_BPM_MAX): also Double step's default.
 const TECH_JA_BPM_MAX = 120;
 const PROFILE_NAMES = { tech: "Tech", double_step: "Double step", engine: "Engine" };
@@ -134,6 +135,98 @@ function bindRobot3d() {
   try { stored = localStorage.getItem(PIP_3D_KEY); } catch { /* storage may be unavailable: the drawing is fine */ }
   const model = Object.keys(ROBOT_STORED).find((name) => ROBOT_STORED[name] === stored);
   if (model) set(model, false);
+}
+
+// How the 3D robot plays (dancer.js's style), in percent: how high it lifts its feet, from grazing the pad to
+// knees up, and how far in it plays the keys, from the middle of the foot on the middle of the key to the edge
+// of the foot on it by a centimetre. Each set by hand, or AUTO from the chart in the editor. Kept, per viewer.
+const danceStyle = { lift: 85, centre: 35, autoLift: true, autoCentre: true };
+// Techniques a player meets nearer the centre of the pad: they count toward how technical a chart is.
+const CENTRED_TECH = ["crossovers", "footswitches", "sideswitches", "brackets", "bracket_taps"];
+
+/**
+ * The style AUTO gives this chart (its data in the song): the harder (the model's rating, else its level) and
+ * the more technical (CENTRED_TECH per step, a fifth of the steps being as technical as charts get), the lower
+ * the feet and the further in. Null until the chart is read.
+ */
+function autoDanceStyle(data) {
+  const report = data?.report;
+  if (!report?.stats || !report.tech) return null;
+  const level = Number.isFinite(report.rated) ? report.rated : data.meter;
+  const tech = CENTRED_TECH.reduce((sum, key) => sum + (report.tech[key] || 0), 0) / Math.max(1, report.stats.steps);
+  const hard = Math.min(1, Math.max(0, (level - 3) / 11));
+  const technical = Math.min(1, tech / 0.2);
+  return {
+    lift: Math.round(100 * (1 - 0.8 * hard - 0.2 * technical)),
+    centre: Math.round(100 * (0.6 * hard + 0.4 * technical)),
+    level,
+    techPer100: Math.round(100 * tech),
+  };
+}
+
+/** The style the robot dances with now, in percent: AUTO from the chart in the editor, by hand otherwise. */
+function danceStyleNow() {
+  const auto = autoDanceStyle(state.detail?.chart_data?.[state.editSlot]);
+  return {
+    lift: danceStyle.autoLift && auto ? auto.lift : danceStyle.lift,
+    centre: danceStyle.autoCentre && auto ? auto.centre : danceStyle.centre,
+    auto,
+  };
+}
+
+function renderDanceStyle() {
+  const now = danceStyleNow();
+  for (const box of document.querySelectorAll(".pip-style .slider")) {
+    const key = box.dataset.key;
+    const isAuto = danceStyle[`auto${key[0].toUpperCase()}${key.slice(1)}`];
+    const range = box.querySelector("input");
+    range.value = now[key];
+    range.style.setProperty("--pct", `${now[key]}%`);
+    box.classList.toggle("auto", isAuto);
+    box.querySelector(".auto").classList.toggle("on", isAuto);
+    box.querySelector(".auto").setAttribute("aria-pressed", String(isAuto));
+    box.querySelector(".value").textContent = isAuto && now.auto ? `≈ ${now[key]} %` : `${now[key]} %`;
+  }
+  const { auto } = now;
+  $("pip-style-source").textContent = !danceStyle.autoLift && !danceStyle.autoCentre ? "Réglé à la main."
+    : auto ? `AUTO d'après la chart : niveau ${auto.level.toFixed(1)}, ${auto.techPer100} techniques pour 100 pas (XO, FS, SS, BR, BT).`
+    : "AUTO d'après la chart ouverte dans l'éditeur.";
+}
+
+function bindDanceStyle() {
+  try { Object.assign(danceStyle, JSON.parse(localStorage.getItem(DANCE_STYLE_KEY)) || {}); } catch { /* the defaults are fine */ }
+  const changed = () => {
+    try { localStorage.setItem(DANCE_STYLE_KEY, JSON.stringify(danceStyle)); } catch { /* per-viewer convenience only */ }
+    renderDanceStyle();
+  };
+  for (const box of document.querySelectorAll(".pip-style .slider")) {
+    const key = box.dataset.key;
+    const flag = `auto${key[0].toUpperCase()}${key.slice(1)}`;
+    box.querySelector("input").addEventListener("input", (e) => {
+      danceStyle[key] = Number(e.target.value);
+      danceStyle[flag] = false;
+      changed();
+    });
+    // Out of AUTO, the robot keeps playing as it did: by hand from there.
+    box.querySelector(".auto").addEventListener("click", () => {
+      if (danceStyle[flag]) danceStyle[key] = danceStyleNow()[key];
+      danceStyle[flag] = !danceStyle[flag];
+      changed();
+    });
+  }
+  const panel = $("pip-style-panel");
+  const open = (shown) => {
+    panel.hidden = !shown;
+    $("pip-style").setAttribute("aria-expanded", String(shown));
+    if (shown) renderDanceStyle();
+  };
+  $("pip-style").addEventListener("click", () => open(panel.hidden));
+  panel.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    open(false);
+    $("pip-style").focus();
+  });
+  renderDanceStyle();
 }
 
 function loadSettings() {
@@ -1113,6 +1206,8 @@ function renderEditorStats(report, data) {
   drawDensity($("density"), report.nps, hex === "#f7f7f7" ? "#c7d4e4" : hex, 88, true);
   state.editNps = report.nps;
   drawTimeline();
+  // AUTO follows the chart: another one, or the same edited.
+  renderDanceStyle();
 }
 
 function scheduleSave() {
@@ -1231,7 +1326,10 @@ function bindEditor() {
       return (second) => {
         const rounded = Math.round(second * 12);
         if (rounded !== last) { last = rounded; drawTimeline(second); }
-        if (robot3d) robot3d.show(field.padSecond, field.padSteps);
+        if (robot3d) {
+          const style = danceStyleNow();
+          robot3d.show(field.padSecond, field.padSteps, { lift: style.lift / 100, centre: style.centre / 100 });
+        }
       };
     })(),
   });
@@ -1267,6 +1365,7 @@ function bindEditor() {
   $("show-voices").addEventListener("change", (e) => { field.showVoices = e.target.checked; field.dirty = true; });
   bindPip();
   bindRobot3d();
+  bindDanceStyle();
   bindProfile();
   $("snap").addEventListener("change", (e) => {
     field.setSnap(Number(e.target.value));

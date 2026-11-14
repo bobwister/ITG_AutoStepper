@@ -55,6 +55,16 @@ what it answers is "how is this played":
 * After a bracket or on one that the notes around it call for, a foot staying on its arrow
   with its other part isn't a double step. The engine reads it as one, so after ``[DR]`` the
   next ``R`` goes to the left foot, but not after ``[UR]``.
+* A tap, then a bracket of the same foot on that arrow and another, is a double step whatever
+  the parts, the speed or the rules that want the bracket: ``R [DR]`` with the right foot repeats
+  a note inside a bracket, which nobody plays when a jump will do. Away from charts written for
+  brackets, two opposite jumps in footswitch range after such a tap are plain jumps, both of them
+  (``_tapped_by_its_foot``). In a chart written for brackets, they stay brackets, and the walk
+  takes turns before them, even through a crossover: ``R [DR]`` becomes ``R`` with the left foot,
+  then a BR+SS. A hold head isn't a tap: the foot already stands on the arrow.
+* Adjacent jumps between two jumps on Left and Right, with no single note among them, are plain jumps:
+  ``[L R] [U R] [L R]`` (``_mark_framed_jumps``). Read on the notes, before the first walk, so that the brackets the
+  engine puts there to save a move don't make a chart one written for brackets. Such a chart brackets them still.
 * A bracket that takes an arrow from the other foot, only for its foot to play the next note
   too, is a plain jump: ``R [LU] L``. The engine favors it because the foot knocked off its
   arrow has no position, so its next move is free.
@@ -71,8 +81,9 @@ what it answers is "how is this played":
   taking turns would cross the feet. After a jump it is free. A foot that sat out the row before is asked to take
   the note, a footswitch, unless that note is a side arrow of the other foot's side: it then lifts for free.
 * A mine on the row of a jack asks for a switch, as the engine charges it, except for a jack of a side arrow by
-  the foot of its side, with no mine on that arrow nor on the empty opposite one. In a chart written for
-  sideswitches, mines keep calling for them: neither exemption holds there.
+  the foot of its side, with no mine on that arrow nor on the empty opposite one, in a single note or a jump,
+  no hold on the row: ``L [L R]`` with a mine on Down. Not when the other foot of the jump hits again the arrow it
+  held until then. In a chart written for sideswitches, mines keep calling for them: neither exemption holds there.
 * From 0.15 s to 0.2 s, a footswitch the engine doesn't charge costs ``STAYING_FOOT``, which only settles ties:
   ``[LD] D [DU]`` keeps the right foot on Down.
 * The engine charges no double step when a hold is involved, since the free foot often plays alone under it. But a
@@ -313,6 +324,7 @@ class Row:
     other_foot_wanted: bool = False  # Left or Right under a hold that the foot of its side keeps: see _mark_held_brackets
     after_plain_jump: bool = False  # single note right after an adjacent jump that nothing makes a bracket, nor a mine a footswitch
     after_jump: bool = False     # the row before has notes on two arrows or more
+    after_tap: bool = False      # the row before is a single note, neither a hold head nor under a hold
     rest: float = 0.0            # seconds since the last note or hold tail, zero under a hold
     after_mines: bool = False    # comes after a line of mines on all four arrows
     new_start: bool = False      # the feet are free: first row, single note after a long silence, or row after_mines
@@ -488,7 +500,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     lifted_mine, shares_bracket_arrow, own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again,
     switched_mask, feet_placed, missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep,
     crossing_doublestep, free_doublestep, kept_tap_static, kept_tap_over_time, held_jack, hold_switched, rolled,
-    backward_jump, real_spins, plain_doublestep)``,
+    backward_jump, real_spins, plain_doublestep, tap_then_bracket)``,
     ``hold_switched`` only when the switch doesn't uncross the feet, ``rolled`` the share of ``distance`` of a part
     rolling onto the hold its other part keeps. ``opposite_bracket`` is None
     away from a jump opposite a bracket, else whether the other foot brackets it (see ``_opposite_bracket``).
@@ -603,6 +615,17 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 plain_doublestep = True
                 off_side_doublestep = placement[SIDE_ARROWS[0]] == NONE and placement[SIDE_ARROWS[1]] == NONE
 
+    # A bracket right after a tap of its foot on one of its arrows, no hold anywhere: ``R [DR]`` with the right foot.
+    # The foot repeats its note inside the bracket, which nobody plays when anything else will do: see ``_action_cost``.
+    tap_then_bracket = False
+    if row.after_tap and moved_left != moved_right and not row.hold_mask and not result.holding_mask:
+        parts, others = ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)) if moved_left else (
+            (RIGHT_HEEL, RIGHT_TOE), (LEFT_HEEL, LEFT_TOE))
+        tapped = [initial.where[f] for f in parts if initial.moved[f]]
+        tap_then_bracket = (result.hitting[parts[0]] != INVALID and result.hitting[parts[1]] != INVALID
+                            and len(tapped) == 1 and not any(initial.moved[f] for f in others)
+                            and tapped[0] in (result.hitting[parts[0]], result.hitting[parts[1]]))
+
     # The engine charges no double step when a hold is involved. On a single note, a foot that played the row before
     # and moves again, to the note or onto a hold the other foot leaves, makes one when it holds an arrow that goes on
     # past this row (``holding_doublestep``). When the other foot holds a side arrow and the free one goes to Up or Down,
@@ -707,15 +730,19 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
 
     # Missed footswitch. A mine with a jack asks the other foot to take the note, unless that would cross the feet:
     # a jack of a side arrow by the foot of its side, with no mine on that arrow, nor on the opposite one while no
-    # foot stands there, which calls for the sideswitch. The engine charges it for a mine anywhere.
+    # foot stands there, which calls for the sideswitch. The engine charges it for a mine anywhere. In a jump too: the
+    # foot jacking its side arrow alone, ``[L R]`` after ``L`` with a mine on Down, has no reason to switch, unless the
+    # other foot hits again the arrow it held until then, a jack a mine asks to switch as well (see ``held_jack``).
     missed_elsewhere = False
     if (jacked_left or jacked_right) and row.mine_mask:
-        own_side = [c for c, foot in ((SIDE_ARROWS[0], (LEFT_HEEL, LEFT_TOE)), (SIDE_ARROWS[1], (RIGHT_HEEL, RIGHT_TOE)))
-                    if placement[c] in foot]
-        opposite = SIDE_ARROWS[1] if own_side == [SIDE_ARROWS[0]] else SIDE_ARROWS[0]
-        if (moved_left != moved_right and placement.count(NONE) == N - 1 and own_side
-                and not row.mine_mask & (1 << own_side[0])
-                and not (row.mine_mask & (1 << opposite) and result.combined[opposite] == NONE)):
+        alone = not (moved_left and moved_right and any(
+            placement[c] != NONE and initial.combined[c] == placement[c] and initial.holding[placement[c]] for c in range(N)))
+        for jacked, parts, side, opposite in ((jacked_left, (LEFT_HEEL, LEFT_TOE), SIDE_ARROWS[0], SIDE_ARROWS[1]),
+                                              (jacked_right, (RIGHT_HEEL, RIGHT_TOE), SIDE_ARROWS[1], SIDE_ARROWS[0])):
+            if jacked and ([c for c in range(N) if placement[c] in parts] != [side] or row.mine_mask & (1 << side)
+                           or (row.mine_mask & (1 << opposite) and result.combined[opposite] == NONE)):
+                alone = False
+        if alone and not row.hold_mask:
             missed_elsewhere = True
         else:
             static += MISSED_FOOTSWITCH
@@ -791,13 +818,13 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 for heel, toe in ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE))), missed_elsewhere, crossing_lift,
             holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep, kept_tap_static,
             kept_tap_over_time, held_jack, hold_switched and not (_crossed(initial) and not _crossed(result)), rolled,
-            backward_jump, real_spins, plain_doublestep)
+            backward_jump, real_spins, plain_doublestep, tap_then_bracket)
 
 
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
                  engine: bool = False) -> float:
     key = (initial.index, result.index, placement, row.hold_mask, row.mine_mask,
-           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask, row.after_jump)
+           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask, row.after_jump, row.after_tap)
     terms = _cost_cache.get(key)
     if terms is None:
         terms = _cost_terms(initial, result, placement, row)
@@ -807,7 +834,7 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
      own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again, switched_mask, feet_placed,
      missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep,
      kept_tap_static, kept_tap_over_time, held_jack, hold_switched, rolled, backward_jump, real_spins,
-     plain_doublestep) = terms
+     plain_doublestep, tap_then_bracket) = terms
     # A shared arrow makes it a bracket and a footswitch, which only exists under the cutoff, except in a
     # chart written for brackets, where the feet take turns on them at any speed.
     opposite_rule = opposite_bracket is not None and (
@@ -832,7 +859,12 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
             # The part it taps with rolls back onto the hold for nothing: the foot never left it.
             cost += DOUBLESTEP * int(hold_switched) + STAYING_FOOT * int(free_doublestep) - kept_tap_static
             tap_over_time -= kept_tap_over_time - DISTANCE * crossing_doublestep + rolled
-    if part_swap_doublestep:
+    if tap_then_bracket and not engine:
+        # A tap, then a bracket of the same foot on that arrow and another: a double step, whatever the parts, the speed
+        # or the rules that want the bracket. Repeating a note inside a bracket is much harder than a jump, or than
+        # taking turns earlier, even through a crossover.
+        cost += DOUBLESTEP
+    elif part_swap_doublestep:
         if engine or not (row.bracket_wanted or row.stays_on_bracket):
             cost += DOUBLESTEP
         elif row.bracket_wanted:
@@ -1002,6 +1034,8 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
                     if head < prev.row <= tail and tail > prev.row:
                         rows[i].previous_hold_active = True
                         break
+    for previous, row in zip(rows, rows[1:]):
+        row.after_tap = previous.note_mask in SINGLE_NOTE_MASKS and not previous.head_mask and not previous.hold_mask
     for previous, row in zip(rows, rows[1:]):
         # Not in a jump with a side arrow: that arrow takes the foot of its side, which settles the other one.
         if previous.note_mask in UP_DOWN_MASKS and row.note_mask in (previous.note_mask, UP_DOWN_MASKS[0] | UP_DOWN_MASKS[1]):
@@ -1373,10 +1407,25 @@ def _bracket_lands_right(rows: list[Row], index: int) -> bool:
             and rows[arrow + 1].note_mask == rows[arrow].note_mask and _gap(rows[arrow], rows[arrow + 1]) < FAST_GAP)
 
 
+def _tapped_by_its_foot(before: Optional[Row], jump: Row) -> bool:
+    """Whether the row before an adjacent jump is a tap, by the foot of the jump's side, on one of its arrows.
+
+    A bracket would repeat that note: ``R [DR]``, the right foot on Right. Not when the other foot crossed over to
+    play it: the bracket then takes its arrow back, a BR+SS. No hold on either row, nor a hold head.
+    """
+    if (before is None or not jump.after_tap or jump.new_start or not before.note_mask & jump.note_mask
+            or jump.hold_mask):
+        return False
+    left_played = before.where[LEFT_HEEL] != INVALID or before.where[LEFT_TOE] != INVALID
+    return left_played == (JUMP_FOOT[jump.note_mask] == LEFT_HEEL)
+
+
 def _mark_wanted_brackets(rows: list[Row]) -> bool:
     """Flag the adjacent jumps that their neighbours make brackets of the foot of their side.
 
-    Two opposite jumps close enough for a footswitch are both brackets: the feet take turns.
+    Two opposite jumps close enough for a footswitch are both brackets: the feet take turns. Not after a
+    tap of the first one's foot on one of its arrows, away from charts written for brackets: a bracket would
+    repeat that tap, so both are plain jumps (``jumps_wanted``).
     Further apart, the first one still is when the second is read as a bracket and the other
     foot played last, since the feet keep taking turns. A jump right after a bracket that a rule
     wants on the same side is one too, even if that foot has to come back. Not after a jump read as a
@@ -1403,6 +1452,8 @@ def _mark_wanted_brackets(rows: list[Row]) -> bool:
 
     def want(row: Row) -> None:
         nonlocal flagged
+        if row.jumps_wanted and not row.bracket_style:
+            return
         flagged = flagged or not _is_bracket(row)
         row.bracket_wanted = True
 
@@ -1414,7 +1465,12 @@ def _mark_wanted_brackets(rows: list[Row]) -> bool:
         other_foot_played = (before is not None and before.parity_notes == 1 and not first.new_start
                              and (before.where[LEFT_HEEL] != INVALID) == (JUMP_FOOT[first.note_mask] == RIGHT_HEEL))
         if second.note_mask == OPPOSITE_JUMP[first.note_mask]:
-            if gap < FOOTSWITCH_CUTOFF:
+            if gap < FOOTSWITCH_CUTOFF and not first.bracket_style and _tapped_by_its_foot(before, first):
+                # ``R [DR] [LU]``: a bracket would repeat the tap, so the first is a jump, and its opposite one too.
+                for row in (first, second):
+                    flagged = flagged or _is_bracket(row)
+                    row.jumps_wanted = True
+            elif gap < FOOTSWITCH_CUTOFF:
                 want(first)
                 want(second)
             elif other_foot_played and _is_bracket(second) and not _starts_over(second):
@@ -1547,6 +1603,7 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     if not engine:
         for row in rows:
             row.new_start = row.after_mines or (row.rest >= LONG_SILENCE and row.note_mask in SINGLE_NOTE_MASKS)
+        _mark_framed_jumps(rows)
     if not _search_feet(rows, engine):
         return False
     if engine:
@@ -1575,6 +1632,32 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
             return False
     _untwist(rows)
     return True
+
+
+def _mark_framed_jumps(rows: list[Row]) -> None:
+    """Flag as plain jumps the adjacent jumps between two jumps on Left and Right, with no single note among them.
+
+    ``[L R] [U R] [L R]``: the foot of the side arrow stays, the other one goes to Up and back, in jumps. So does
+    ``[L R] [L U] [U R] [L R]``. The engine brackets them to save a move, which the charts tagged for brackets don't
+    ask for: the figure is in 6 % of them and in 10 % of the charts without a tag. Read on the notes only, so before
+    the first walk, whose brackets tell whether a chart is written for them. A chart that is goes on bracketing
+    them (``jumps_wanted`` only holds away from such charts).
+    """
+    sides = SIDE_NOTE_MASKS[0] | SIDE_NOTE_MASKS[1]
+    def frame(row: Row) -> bool:
+        return row.note_mask == sides and row.note_count == 2 and not row.new_start
+    i = 0
+    while i < len(rows):
+        if not frame(rows[i]):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(rows) and rows[j].note_mask in JUMP_FOOT and rows[j].note_count == 2 and not rows[j].new_start:
+            j += 1
+        if j > i + 1 and j < len(rows) and frame(rows[j]):
+            for row in rows[i + 1:j]:
+                row.jumps_wanted = True
+        i = j if j > i + 1 else i + 1
 
 
 def _untwist(rows: list[Row]) -> None:
@@ -1793,6 +1876,39 @@ def _is_kickswitch(c: int, current: Row, previous: Row, elapsed: float) -> bool:
     return elapsed < KICKSWITCH_CUTOFF and _foot_changed(c, current, previous)
 
 
+def _both_feet_hit(row: Row) -> bool:
+    """Whether both feet hit notes on this row: a jump, a bracket of one foot included."""
+    return (any(row.where[f] != INVALID for f in (LEFT_HEEL, LEFT_TOE))
+            and any(row.where[f] != INVALID for f in (RIGHT_HEEL, RIGHT_TOE)))
+
+
+def _mean_x(row: Row, parts: tuple[int, int]) -> Optional[float]:
+    """Where a foot stands across the pad after the row, holds and resting parts included: None when nowhere."""
+    xs = [COLUMNS[c][0] for c in range(N) if row.columns[c] in parts]
+    return sum(xs) / len(xs) if xs else None
+
+
+def _crossing_after_jump(row: Row, previous: Row) -> str:
+    """The kind of crossover of a single foot's step right after a jump of both feet, while the other foot holds an
+    arrow of that jump, or "" when it isn't one. Without the hold, the game's count stands."""
+    left, right = (LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)
+    def hits(r: Row, parts: tuple[int, int]) -> bool:
+        return any(r.where[f] != INVALID for f in parts)
+    if not (hits(previous, left) and hits(previous, right)) or hits(row, left) == hits(row, right):
+        return ""
+    holding = right if hits(row, left) else left
+    if not any(row.hold_mask & (1 << c) and row.columns[c] in holding for c in range(N)):
+        return ""
+    xs = [_mean_x(row, left), _mean_x(row, right), _mean_x(previous, left), _mean_x(previous, right)]
+    if None in xs:
+        return ""
+    left_now, right_now, left_before, right_before = xs
+    if right_now >= left_now or right_before < left_before:
+        return ""
+    full = right_before > left_now if hits(row, right) else left_before < right_now
+    return "full_crossovers" if full else "half_crossovers"
+
+
 def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                 as_the_game: bool = False, engine: bool = False) -> tuple[dict[str, int], list[list[str]]]:
     """Port of ``TechCounts::CalculateTechCountsFromRows``, plus the kick switches.
@@ -1807,6 +1923,10 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
     counts = dict.fromkeys(COUNT_KEYS, 0)
     annotations: list[list[str]] = []
     jack_cutoff, doublestep_cutoff = (F_JACK_CUTOFF, F_DOUBLESTEP_CUTOFF) if engine else (JACK_CUTOFF, DOUBLESTEP_CUTOFF)
+    if not engine and footswitch_cutoff >= SWITCH_LABEL_CUTOFF:
+        # A player counts a double step up to the engine's footswitch cutoff: 8ths at 125 BPM, 0.24 s, are one. The
+        # charts tagged No Tech have none between the engine's cutoff and this one, and theirs start above it.
+        doublestep_cutoff = FOOTSWITCH_CUTOFF
     if engine and footswitch_cutoff == FOOTSWITCH_CUTOFF:
         footswitch_cutoff = F_FOOTSWITCH_CUTOFF
     for i, row in enumerate(rows):
@@ -1860,13 +1980,17 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
         # In a chart written for brackets, two brackets that take turns on an arrow are a BR+FS at any speed.
         between_brackets = _takes_turns(row, elapsed) and _is_bracket(row) and _is_bracket(previous)
         cutoff = math.inf if between_brackets else footswitch_cutoff
+        # A player doesn't count a change of foot on Up or Down between two jumps of both feet as a footswitch:
+        # ``[L U] [U R]`` in jumps. The walks that tell a chart's style keep the engine's count.
+        jumps = (not engine and footswitch_cutoff >= SWITCH_LABEL_CUTOFF
+                 and _both_feet_hit(row) and _both_feet_hit(previous))
         for c in UP_ARROWS:
-            if _is_footswitch(c, row, previous, elapsed, cutoff):
+            if not jumps and _is_footswitch(c, row, previous, elapsed, cutoff):
                 counts["up_footswitches"] += 1
                 counts["footswitches"] += 1
                 tech.append("FS")
         for c in DOWN_ARROWS:
-            if _is_footswitch(c, row, previous, elapsed, cutoff):
+            if not jumps and _is_footswitch(c, row, previous, elapsed, cutoff):
                 counts["down_footswitches"] += 1
                 counts["footswitches"] += 1
                 tech.append("FS")
@@ -1927,6 +2051,14 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                     kind = "half_crossovers"
                     counts["crossovers"] += 1
                     tech.append("XO")
+        if not engine and not kind:
+            # The game counts a crossover only after a step of the other foot alone. Right after a jump, a foot that
+            # lands beyond the other one crosses the feet too: ``[U R]`` with Up held, then Left with the right foot.
+            kind = _crossing_after_jump(row, previous)
+            if kind:
+                counts[kind] += 1
+                counts["crossovers"] += 1
+                tech.append("XO")
         if "KS" in tech and "DS" in tech and not engine:
             # A kick switch is a double step onto the arrow the other foot rests on: the DS is part of it.
             tech.remove("DS")

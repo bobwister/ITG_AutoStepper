@@ -5,15 +5,15 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { PANEL, ankleOf, planDance, poseAt } from "./dancer.js";
+import { PANEL, STYLE, ankleOf, planDance, poseAt } from "./dancer.js";
 
 // The models it can dance with: the lite export of _assets/robot_itg, and _assets/robot_itg_v2. One rig for
 // both (bone names, hierarchy, rest orientations, bind pose at rest): the lengths and places of the bones
-// are read from each. `soleAhead`, the one thing the bones don't tell, is how far the middle of the sole is
-// ahead of the ankle, at rest: the middle, front to back, of the rubber under the foot.
+// are read from each. What the bones don't tell is the sole, the rubber under the foot: how far its middle,
+// front to back, is ahead of the ankle at rest (`soleAhead`), and how long and wide it is (`sole`).
 export const MODELS = {
-  v1: { url: "/static/pip/robot.glb", soleAhead: 0.071 },
-  v2: { url: "/static/pip/robot_v2.glb", soleAhead: 0.077 },
+  v1: { url: "/static/pip/robot.glb", soleAhead: 0.071, sole: { length: 0.254, width: 0.108 } },
+  v2: { url: "/static/pip/robot_v2.glb", soleAhead: 0.077, sole: { length: 0.292, width: 0.134 } },
 };
 // tools/pip_camera.py: 4.8 px off the keys on average, 8.2 at most. In panel pitches and pad-image pixels.
 const PAD_CAMERA = { height: 5.4376, distance: 8.4740, pitch: 0.4499, focal: 1124.07, centre: [214.60, -35.26] };
@@ -88,7 +88,10 @@ export class Robot3D {
     this.camera.updateMatrixWorld();
     this._light();
     this.steps = null;
+    this.style = STYLE;
     this.plan = planDance(null);
+    // The legs the plan was made for: the soles of another model stand elsewhere on their keys.
+    this.planned = null;
     this.second = null;
     this.pose = null;
     this.size = null;
@@ -213,18 +216,24 @@ export class Robot3D {
       hip: Object.fromEntries(["l", "r"].map((foot) => [foot, at(bones.thigh[foot]).clone().sub(hips).toArray()])),
       reach: STRETCH * (legs.l.thigh + legs.l.shin),
       ankle: [0, at(bones.foot.l).y, model.soleAhead],
+      sole: model.sole,
     };
     const rig = { name, group, bones, rest, legs, body };
     this.loaded.push(rig);
     return rig;
   }
 
-  /** Draws the robot at this second of the chart. `steps`: where each foot stands (playfield's padSteps). */
-  show(second, steps) {
+  /**
+   * Draws the robot at this second of the chart. `steps`: where each foot stands (playfield's padSteps);
+   * `style`: how it plays them (dancer.js), the last one given if none.
+   */
+  show(second, steps, style = this.style) {
     if (!this.rig) return;
-    if (steps !== this.steps) {
+    if (steps !== this.steps || style.lift !== this.style.lift || style.centre !== this.style.centre || this.planned !== this.body) {
       this.steps = steps;
-      this.plan = planDance(steps);
+      this.style = { lift: style.lift, centre: style.centre };
+      this.planned = this.body;
+      this.plan = planDance(steps, this.style, this.body.sole);
       this.second = null;
     }
     const width = this.canvas.clientWidth;

@@ -1972,6 +1972,140 @@ def test_a_foot_does_not_leave_its_hold_to_cross_over():
     assert feet_of(chart, TIMING) == ["G", "D", "D"]
 
 
+# Measures 28 to 31 of Temporal Veil (ITL Online 2026 Unlocks, Expert 13, B+XF), 180 BPM, as read by a player. Measure
+# 28: Left held by the left foot with Right, then Down as the hold ends, Up, Left, and brackets taking turns. Down goes
+# to the right foot, Up to the left one, Left to the right one, XO, then [L U] to the left foot, BR+SS. Measure 30 turns
+# it around: Right held with Left, then Up as the hold ends. The hold calls the left foot onto Up: Down to the right
+# foot, Right to the left one, XO, then [D R] to the right foot, BR+SS. With nothing played under its hold, the right
+# foot doesn't leave it to take Up: it would play Right then [D R] at once, a jack, taking Down from the left foot too.
+TEMPORAL_VEIL_28_TO_31 = ((0, "2001"), (48, "3100"), (60, "0010"), (72, "1000"), (84, "000M"), (96, "1010"),
+                          (120, "0101"), (144, "1010"), (168, "0001"), (192, "1000"), (204, "0001"), (216, "0100"),
+                          (228, "0010"), (240, "0100"), (252, "0001"), (264, "1000"), (288, "0010"), (300, "0010"),
+                          (312, "0001"), (336, "0100"), (348, "0100"), (360, "1000"), (384, "1002"), (432, "0013"),
+                          (444, "0100"), (456, "0001"), (468, "M000"), (480, "0101"), (504, "1010"), (528, "0101"),
+                          (552, "1000"), (576, "0010"))
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_foot_keeps_its_hold_to_its_end_when_nothing_was_played_under_it(mirror):
+    lines = ((row + 192, line) for row, line in TEMPORAL_VEIL_28_TO_31)
+    chart = chart_of(mirrored_lines(lines) if mirror else lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_180)
+    feet = feet_of(chart, TIMING_180)
+    turned = swapped if mirror else (lambda f: f)
+    assert feet[:7] == turned("GD D G D G D G".split())
+    assert annotations[3:5] == [["XO"], ["BR", "SS"]]
+    start = [row.row for row in rows].index(384 + 192)
+    assert feet[start:start + 7] == turned("GD G D G D G D".split())
+    assert annotations[start + 3:start + 5] == [["XO"], ["BR", "SS"]]
+
+
+# Girls Like To Swing (ITL Online 2024, Challenge 11, no tag), 125 BPM, as read by a player. A tap then a bracket of the
+# same foot on that arrow is a repeat inside a bracket, which nobody plays when a jump will do: in a chart that isn't
+# written for brackets, the jump after the tap is a plain jump, and so is the opposite jump right after it.
+TIMING_125 = simfile.Timing(offset=0.0, bpms=[(0.0, 125.0)])
+GIRLS_4_TO_6 = ((384, "0001"), (396, "1000"), (420, "0001"), (432, "0010"), (456, "0100"), (480, "1000"), (504, "1000"),
+                (516, "0010"), (552, "0100"), (576, "0001"), (600, "0101"), (624, "1010"), (672, "0001"), (696, "0001"),
+                (708, "0010"), (744, "0100"))
+GIRLS_29_TO_30 = ((192, "0001"), (216, "1000"), (232, "0100"), (240, "0010"), (256, "0001"), (264, "0010"), (276, "0100"),
+                  (288, "1000"), (312, "1010"), (360, "0001"), (384, "0011"), (408, "1000"), (420, "0001"), (432, "0100"),
+                  (456, "0010"), (504, "1010"), (552, "0001"))
+GIRLS_33_TO_34 = ((192, "0100"), (216, "0010"), (228, "1000"), (240, "0010"), (264, "0100"), (288, "0001"), (300, "0001"),
+                  (324, "1000"), (336, "0010"), (360, "0100"), (384, "0001"), (408, "0001"), (420, "0010"), (456, "0100"),
+                  (480, "1000"), (504, "1100"), (528, "0011"))
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_tap_then_a_jump_on_its_arrow_is_a_jump_and_so_is_the_opposite_one(mirror):
+    turned = swapped if mirror else (lambda f: f)
+    for lines, first, feet in (
+            # Measures 5 and 6: Left twice, a jack hardly one at this speed, then Right, [D R] and [L U] in jumps,
+            # rather than a sideswitch and two crossovers before a BR+SS.
+            (GIRLS_4_TO_6, 480, "G G D G D GD GD"),
+            # Measure 30: Right then [U R], a jump.
+            (GIRLS_29_TO_30, 360, "D GD"),
+            # Measure 34: Right again with the right foot, then [L D] and [U R] in jumps, as in measure 6.
+            (GIRLS_33_TO_34, 384, "D D G D G GD GD")):
+        chart = chart_of(mirrored_lines(lines) if mirror else lines)
+        _, rows, annotations = parity.analyze(chart, TIMING_125)
+        start = [row.row for row in rows].index(first)
+        expected = turned(feet.split())
+        assert feet_of(chart, TIMING_125)[start:start + len(expected)] == expected
+        assert not any(tech for tech in annotations[start:start + len(expected)])
+
+
+# Measures 13 and 14 of JOKER (DDR 2013, Challenge 14), 160 BPM, as read by a player. [D R] [L U] in 8ths after a Left
+# are brackets. But [L R] [U R] [L R], and [L R] [L U] [U R] [L R], are plain jumps: the foot on the side arrow stays,
+# the other one goes to Up and back. The engine bracketed them to save a move, which also made the chart one written
+# for brackets, and its rules then read measure 34 below in crossovers.
+JOKER_13_TO_14 = ((192, "0010"), (216, "0010"), (228, "0100"), (240, "0001"), (264, "0001"), (276, "1000"), (288, "0101"),
+                  (312, "1010"), (360, "0101"), (408, "1001"), (456, "0011"), (480, "1001"), (504, "1010"), (528, "0011"),
+                  (552, "1001"))
+# Measures 33 to 35 of JOKER: Down twice with the right foot, Left with the left one, then [L D] and [U R] in jumps,
+# rather than a footswitch, a crossover and a BR+SS.
+JOKER_33_TO_35 = ((192, "0010"), (216, "1000"), (240, "0001"), (264, "0100"), (276, "0001"), (300, "0001"), (312, "0100"),
+                  (336, "0101"), (360, "1010"), (384, "0001"), (408, "0010"), (432, "0100"), (456, "1000"), (468, "0100"),
+                  (492, "0100"), (504, "1000"), (528, "1100"), (552, "0011"), (576, "1000"), (612, "0001"), (648, "1000"),
+                  (696, "1100"), (720, "0010"), (744, "0001"))
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_adjacent_jumps_between_two_jumps_on_left_and_right_are_plain_jumps(mirror):
+    turned = swapped if mirror else (lambda f: f)
+    chart = chart_of(mirrored_lines(JOKER_13_TO_14) if mirror else JOKER_13_TO_14)
+    _, rows, annotations = parity.analyze(chart, TIMING_160)
+    start = [row.row for row in rows].index(288)
+    assert feet_of(chart, TIMING_160)[start:] == turned("D G D GD GD GD GD GD GD".split())
+    assert annotations[start:start + 3] == [["BR"], ["BR"], ["BR"]]
+    # Up changes feet from [L U] to [U R], between two jumps: no footswitch for a player.
+    assert not any(tech for tech in annotations[start + 3:])
+    chart = chart_of(mirrored_lines(JOKER_33_TO_35) if mirror else JOKER_33_TO_35)
+    _, rows, annotations = parity.analyze(chart, TIMING_160)
+    start = [row.row for row in rows].index(468)
+    assert feet_of(chart, TIMING_160)[start:start + 5] == turned("D D G GD GD".split())
+    assert not any(tech for tech in annotations[start:start + 5])
+
+
+# Measures 16 to 18 of Girls Like To Swing: [U R] with Up held, then Left with the right foot, and [L U] with Up held,
+# then Right with the left foot. Each crosses the feet right after a jump, where the game counts no crossover.
+GIRLS_16_TO_18 = ((192, "0001"), (208, "0010"), (232, "0100"), (256, "1000"), (276, "0001"), (288, "0010"), (300, "0001"),
+                  (312, "1000"), (324, "0010"), (336, "0100"), (348, "0001"), (360, "1000"), (372, "0100"), (384, "0010"),
+                  (408, "0001"), (432, "0021"), (472, "1000"), (496, "0030"), (504, "0010"), (516, "0100"), (528, "1000"),
+                  (552, "0001"), (564, "0100"), (576, "0010"), (624, "1020"), (664, "0001"), (688, "0030"), (696, "0010"),
+                  (708, "0100"), (720, "0010"), (732, "1000"), (744, "0001"), (756, "1000"))
+
+
+def test_a_step_that_crosses_the_feet_right_after_a_jump_is_a_crossover():
+    chart = chart_of(GIRLS_16_TO_18)
+    _, rows, annotations = parity.analyze(chart, TIMING_125)
+    feet = feet_of(chart, TIMING_125)
+    for row in (472, 664):
+        index = [r.row for r in rows].index(row)
+        assert annotations[index] == ["XO"]
+    assert [feet[[r.row for r in rows].index(row)] for row in (472, 664)] == ["D", "G"]
+    _, _, engine_annotations = parity.analyze_as_the_game(chart, TIMING_125)
+    assert not any("XO" in tech for tech in engine_annotations)
+
+
+# Measures 39 and 40 of Girls Like To Swing: Up held by the right foot, then Left, Down and Left again with the left
+# foot, two double steps in 8ths, cheap at 125 BPM, and [L R] in a plain jump. A mine on Down before the jump doesn't
+# ask the left foot to leave Left: the right foot taking Left while the left one took the end of the hold crossed the
+# feet, and the jump uncrossed them in a sideswitch.
+GIRLS_39_TO_40 = ((192, "0100"), (216, "00M1"), (232, "1000"), (256, "0100"), (264, "001M"), (280, "0100"), (288, "1000"),
+                  (312, "10M0"), (336, "0001"), (352, "1000"), (360, "00M0"), (376, "0001"), (384, "0010"), (408, "0M01"),
+                  (424, "1000"), (448, "0001"), (456, "M100"), (480, "0020"), (496, "1000"), (504, "000M"), (520, "0100"),
+                  (544, "1030"), (552, "0M00"), (568, "1001"))
+
+
+def test_a_jump_jacking_its_side_arrow_with_a_mine_elsewhere_keeps_its_feet():
+    chart = chart_of(GIRLS_39_TO_40)
+    _, rows, annotations = parity.analyze(chart, TIMING_125)
+    start = [row.row for row in rows].index(496)
+    assert feet_of(chart, TIMING_125)[start:start + 4] == "G G G GD".split()
+    assert rows[start + 2].columns[2] in (parity.RIGHT_HEEL, parity.RIGHT_TOE)
+    assert annotations[start:start + 4] == [[], ["DS"], ["DS"], []]
+
+
 # Measure 13 of Gokusai Tensou (ITL Online 2025 Unlocks, Expert 13), 156 BPM.
 GOKUSAI_13 = ((192, "0010"), (204, "0100"), (228, "0001"), (240, "0100"), (252, "0010"), (276, "1010"), (300, "1000"),
               (312, "0001"), (324, "0010"), (336, "0100"), (348, "1000"), (360, "0001"), (372, "0100"))

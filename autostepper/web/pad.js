@@ -4,9 +4,13 @@
 // When the other foot takes one of its keys (a footswitch), it lifts off the pad: out of a bracket,
 // its other key goes off too. In a silence, the player goes back to rest: both feet lift.
 
-// A silence is more than one beat with no arrow, counted from the last arrow or the end of the last
-// hold: one arrow per beat isn't one. The feet lift as soon as that beat is over. In rows, to follow the tempo.
-const SILENCE_ROWS = 48;
+// A silence is a break a player rests in: more than two beats with no arrow, counted from the last arrow or
+// the end of the last hold, and long enough to stand at rest a while once the feet have lifted, one beat
+// after. Shorter, the feet stay on their keys: weight on both, ready to jump or step from there. In rows, to
+// follow the tempo, but the rest itself in seconds: at speed, two beats are no time to go anywhere.
+const SILENCE_ROWS = 96;
+const LINGER_ROWS = 48;
+const REST_LEAST = 0.75;
 // Seconds off a key before landing on it again (a jack, a footswitch): such a note wouldn't show otherwise.
 const RELANDING = 0.06;
 // Seconds a foot is in the air between leaving a key and landing on its next one (at most half the time it was down).
@@ -198,8 +202,9 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
       busyUntilRow = Math.max(busyUntilRow, row);
       const next = noteRows[notesPlayed];
       // After the very last note too: the end of the chart is a silence like any other.
-      const silence = next === undefined || next - busyUntilRow > SILENCE_ROWS;
-      restAt = silence ? secondOf(busyUntilRow + SILENCE_ROWS) : Infinity;
+      const lifted = secondOf(busyUntilRow + LINGER_ROWS);
+      const silence = next === undefined || (next - busyUntilRow > SILENCE_ROWS && secondOf(next) - lifted >= REST_LEAST);
+      restAt = silence ? lifted : Infinity;
     }
   }
   goBackToRest();
