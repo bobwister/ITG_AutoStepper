@@ -2354,27 +2354,35 @@ def test_a_foot_never_takes_a_hold_from_the_other_one_while_hitting_a_note(profi
     assert "BT" not in annotations[rows.index(down)]
 
 
-# Measures 32 to 34 of Temporal Veil (ITL Online 2026 Unlocks, Expert 13, B+XF, 180 BPM), from row 0, with the row
-# that ends the last hold at the start of measure 35. The reading as it stands, feet and labels (TECH profile): a
-# crossover in 32 and a BR SS, footswitches on the Up stream in 33, and bracket taps under the holds of 34.
-TEMPORAL_VEIL_32_TO_34 = ((0, "1002"), (48, "0103"), (60, "0010"), (72, "0001"), (84, "M000"), (96, "0011"),
-                          (120, "1100"), (144, "0011"), (168, "1000"), (216, "0100"), (228, "0100"), (240, "0100"),
-                          (252, "0100"), (264, "0100"), (288, "0110"), (312, "1000"), (336, "0002"), (384, "2203"),
-                          (408, "0300"), (432, "0010"), (456, "0100"), (480, "0011"), (492, "0100"), (504, "0001"),
-                          (528, "0100"), (552, "0010"), (576, "3100"))
-TEMPORAL_VEIL_FEET = "GD G D G D G D G D G D G D GD G D G D G D G D G D".split()
-TEMPORAL_VEIL_TECH = {72: ["XO"], 96: ["BR", "SS"], 120: ["BR"], 144: ["BR"], 228: ["FS"], 240: ["FS"], 252: ["FS"],
-                      264: ["FS"], 384: ["BR"], 456: ["BT"], 480: ["BR"], 492: ["BT"], 528: ["BT"]}
+# Measures 32 to 37 of Temporal Veil (ITL Online 2026 Unlocks, Expert 13, B+XF, 180 BPM), as numbered by the editor, from
+# row 0 of measure 32, with the two rows before it that give the stream its foot and the row that ends the last hold at
+# the start of measure 38. The reading as it stands, feet and labels (TECH profile).
+TEMPORAL_VEIL_32_TO_37 = ((-48, "0011"), (-24, "1000"), (24, "0100"), (36, "0100"), (48, "0100"), (60, "0100"),
+                          (72, "0100"), (96, "0110"), (120, "1000"), (144, "0002"), (192, "2203"), (216, "0300"),
+                          (240, "0010"), (264, "0100"), (288, "0011"), (300, "0100"), (312, "0001"), (336, "0100"),
+                          (360, "0010"), (384, "3100"), (420, "0001"), (432, "1000"), (444, "0100"), (456, "0100"),
+                          (468, "0100"), (480, "1010"), (492, "0001"), (504, "1000"), (528, "0010"), (552, "0100"),
+                          (576, "0022"), (600, "0030"), (624, "0100"), (648, "0010"), (672, "1100"), (684, "0010"),
+                          (696, "1000"), (720, "0010"), (732, "0100"), (756, "0100"), (768, "0023"), (792, "0030"),
+                          (816, "2000"), (840, "3000"), (864, "2002"), (912, "3003"), (936, "1000"), (960, "0202"),
+                          (984, "0300"), (1008, "0010"), (1032, "0100"), (1056, "1010"), (1068, "0100"),
+                          (1080, "1000"), (1104, "0100"), (1128, "0010"), (1152, "0103"))
+TEMPORAL_VEIL_32_FEET = ("D G D G D GD G D G D G D G D G D G D G D G D G D G D G D G D G D G D G G D G GD G D G D G D G D "
+                         "G").split()
+TEMPORAL_VEIL_32_TECH = {36: ["FS"], 48: ["FS"], 60: ["FS"], 72: ["FS"], 192: ["BR"], 264: ["BT"], 288: ["BR"],
+                         300: ["BT"], 336: ["BT"], 384: ["BT"], 456: ["FS"], 468: ["FS"], 480: ["BR"], 576: ["BR"],
+                         648: ["BT"], 672: ["BR"], 684: ["BT"], 720: ["BT"], 756: ["JA"], 768: ["BT"], 960: ["BR"],
+                         1032: ["BT"], 1056: ["BR"], 1068: ["BT"], 1104: ["BT"]}
 
 
-def test_temporal_veil_32_to_34_is_read_as_the_player_does():
-    chart = walk_then(TEMPORAL_VEIL_32_TO_34, BRACKET_WALK)
+def test_temporal_veil_32_to_37_is_read_as_the_player_does():
+    chart = walk_then(TEMPORAL_VEIL_32_TO_37, BRACKET_WALK)
     _, rows, annotations = parity.analyze(chart, TIMING_180)
-    start = [row.row for row in rows].index(384)
-    end = [row.row for row in rows].index(384 + 576)
+    start = [row.row for row in rows].index(384 + 24)
+    end = [row.row for row in rows].index(384 + 1152)
     assert all(row.bracket_style for row in rows)
-    assert feet_of(chart, TIMING_180)[start:end] == TEMPORAL_VEIL_FEET
-    assert {row.row - 384: tech for row, tech in zip(rows[start:end], annotations[start:end]) if tech} == TEMPORAL_VEIL_TECH
+    assert feet_of(chart, TIMING_180)[start:end] == TEMPORAL_VEIL_32_FEET
+    assert {row.row - 384: tech for row, tech in zip(rows[start:end], annotations[start:end]) if tech} == TEMPORAL_VEIL_32_TECH
     assert not any(row.ghost_tech for row in rows[start:end])
 
 
@@ -2405,25 +2413,25 @@ def test_the_foot_holding_a_side_arrow_does_not_double_step_off_its_hold(mirror)
     assert {row.row - 576: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == TEMPORAL_VEIL_36_TECH
 
 
-# Measures 57 to 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), from row 0. The reading as
-# it stands, feet and labels (TECH profile): brackets in 59 (the last with a footswitch), a crossover in 61, and the
-# hold switches (HS) that the foot on a hold makes to tap, listed apart as ghost labels.
-PARADIAL_57_TO_61 = ((0, "0020"), (24, "1000"), (36, "0001"), (72, "0001"), (84, "1000"), (120, "1000"), (132, "0001"),
-                     (138, "0030"), (144, "0010"), (156, "0100"), (168, "1000"), (180, "0001"), (192, "0020"),
-                     (216, "0001"), (228, "1000"), (264, "1000"), (276, "0001"), (282, "0030"), (288, "0010"),
-                     (312, "0101"), (348, "1010"), (384, "0011"), (396, "1000"), (408, "0100"), (420, "0010"),
-                     (432, "0001"), (444, "1000"), (456, "0001"), (468, "0010"), (480, "0001"), (492, "0100"),
-                     (504, "0010"), (516, "1000"), (528, "0100"), (540, "1000"), (552, "0001"), (564, "0100"),
-                     (576, "0010"), (588, "1000"), (600, "0100"), (612, "1000"), (624, "0001"), (636, "0010"),
-                     (648, "0001"), (660, "0100"), (672, "0001"), (684, "0010"), (696, "0100"), (708, "1000"),
-                     (720, "0010"), (732, "0001"), (744, "0010"), (756, "0100"), (768, "0002"), (792, "0010"),
-                     (804, "0100"), (840, "0100"), (852, "0010"), (858, "0003"), (864, "0001"), (876, "1000"),
-                     (888, "0100"), (900, "0010"), (912, "0001"), (920, "1000"), (928, "0010"), (936, "0100"),
-                     (944, "0001"), (952, "1000"))
-PARADIAL_57_FEET = ("D G D D G G D G D G D G D G G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D "
-                    "G D D G D G D G D G D G D G").split()
-PARADIAL_57_TECH = {312: ["BR"], 348: ["BR"], 384: ["BR", "FS"], 732: ["XO"]}
-PARADIAL_57_GHOST = {36: ["HS"], 84: ["HS"], 228: ["HS"], 804: ["HS", "XO"]}
+# Measures 57 to 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), as numbered by the editor,
+# from row 0 of measure 57. The reading as it stands, feet and labels (TECH profile); the hold switches (HS) that the
+# foot on a hold makes to tap are kept apart, as ghost labels.
+PARADIAL_57_TO_61 = ((0, "0020"), (24, "0001"), (36, "1000"), (72, "1000"), (84, "0001"), (90, "0030"), (96, "0010"),
+                     (120, "0101"), (156, "1010"), (192, "0011"), (204, "1000"), (216, "0100"), (228, "0010"),
+                     (240, "0001"), (252, "1000"), (264, "0001"), (276, "0010"), (288, "0001"), (300, "0100"),
+                     (312, "0010"), (324, "1000"), (336, "0100"), (348, "1000"), (360, "0001"), (372, "0100"),
+                     (384, "0010"), (396, "1000"), (408, "0100"), (420, "1000"), (432, "0001"), (444, "0010"),
+                     (456, "0001"), (468, "0100"), (480, "0001"), (492, "0010"), (504, "0100"), (516, "1000"),
+                     (528, "0010"), (540, "0001"), (552, "0010"), (564, "0100"), (576, "0002"), (600, "0010"),
+                     (612, "0100"), (648, "0100"), (660, "0010"), (666, "0003"), (672, "0001"), (684, "1000"),
+                     (696, "0100"), (708, "0010"), (720, "0001"), (728, "1000"), (736, "0010"), (744, "0100"),
+                     (752, "0001"), (760, "1000"), (768, "0011"), (792, "1100"), (828, "0011"), (864, "1010"),
+                     (876, "0101"), (900, "1010"), (912, "0002"))
+PARADIAL_57_FEET = ("G D G G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D D G D G D "
+                    "G D G D G D G D G D G D G D").split()
+PARADIAL_57_TECH = {120: ["BR"], 156: ["BR"], 192: ["BR", "FS"], 540: ["XO"], 768: ["BR"], 792: ["BR"], 828: ["BR"],
+                    864: ["BR", "FS"], 876: ["BR"], 900: ["BR"]}
+PARADIAL_57_GHOST = {36: ["HS"], 612: ["HS", "XO"]}
 
 
 def test_paradial_resonator_57_to_61_is_read_as_the_player_does():
