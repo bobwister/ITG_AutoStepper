@@ -204,17 +204,23 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 1.801]], [[0, 1.801]], [[2, 3]], [[1, 3]]]),
         ("jack: the foot lifts just before landing again", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
          [[[0, 0.94], [1, 2]], [], [], [[0.5, 2]]]),
+        # The foot giving up its key lifts as the other one sets off for it (SWITCH_LEAD): no double contact.
         ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
-         [[[0, 1.94], [2, 4]], [[3, 4]], [], [[1, 1.78]]]),
+         [[[0, 1.78], [2, 4]], [[3, 4]], [], [[1, 1.78]]]),
+        # Kick switch: the foot on a hold stays on it to its end, the other one taking the key after it.
+        ("kick switch: off the key at the end of its hold, not before", [(0, "2000", "l---"), (24, "0001", "---r"), (56, "3000", "----"), (60, "1000", "r---")],
+         [(0, 0, 56)], [[[0, 1.167], [1.25, 2.25]], [], [], [[0.5, 1.03]]]),
+        ("kick switch, the hold over earlier: off as the other foot sets off", [(0, "2000", "l---"), (24, "0001", "---r"), (36, "3000", "----"), (60, "1000", "r---")],
+         [(0, 0, 36)], [[[0, 1.03], [1.25, 2.25]], [], [], [[0.5, 1.03]]]),
         # Measure 26 of SPIDER: [DR] then [LD]. The right foot gives Down to the left one, so it lifts off Right too.
         ("bracket and footswitch: the foot giving up its key lifts off its bracket",
          [(0, "0101", "-r-r"), (48, "1100", "ll--"), (96, "0001", "---r")], [],
-         [[[1, 3]], [[0, 0.94], [1, 3]], [], [[0, 0.94], [2, 3]]]),
+         [[[1, 3]], [[0, 0.85], [1, 3]], [], [[0, 0.85], [2, 3]]]),
         ("bracket and footswitch, mirrored", [(0, "1100", "ll--"), (48, "0101", "-r-r"), (96, "1000", "l---")], [],
-         [[[0, 0.94], [2, 3]], [[0, 0.94], [1, 3]], [], [[1, 3]]]),
+         [[[0, 0.85], [2, 3]], [[0, 0.85], [1, 3]], [], [[1, 3]]]),
         ("footswitch out of a bracket on a hold: the hold stays down to its tail",
          [(0, "0102", "-r-r"), (48, "0100", "-l--"), (96, "0003", "----")], [(3, 0, 96)],
-         [[], [[0, 0.94], [1, 3]], [], [[0, 2]]]),
+         [[], [[0, 0.85], [1, 3]], [], [[0, 2]]]),
         ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
          [[[0, 2.809]], [[3, 4]], [], [[1, 4]]]),
         ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
@@ -274,9 +280,10 @@ async def check_pad_feet(page: Page) -> None:
     # Its keys are those lit by it: off a bracket on a hold, it stays on the hold, and off it once the hold is over.
     steps = {
         "bracket": {"l": [("01", 0, 1.801), ("2", 2, 3)], "r": [("3", 1, 3)]},
-        "footswitch: the key changes foot": {"l": [("0", 0, 1.94), ("1", 3, 4)], "r": [("3", 1, 1.78), ("0", 2, 4)]},
-        "bracket and footswitch: the foot giving up its key lifts off its bracket": {"l": [("01", 1, 3)], "r": [("13", 0, 0.94), ("3", 2, 3)]},
-        "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.94), ("3", 0.94, 2)]},
+        "footswitch: the key changes foot": {"l": [("0", 0, 1.78), ("1", 3, 4)], "r": [("3", 1, 1.78), ("0", 2, 4)]},
+        "kick switch: off the key at the end of its hold, not before": {"l": [("0", 0, 1.167)], "r": [("3", 0.5, 1.03), ("0", 1.25, 2.25)]},
+        "bracket and footswitch: the foot giving up its key lifts off its bracket": {"l": [("01", 1, 3)], "r": [("13", 0, 0.85), ("3", 2, 3)]},
+        "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.85), ("3", 0.85, 2)]},
         "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
         "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.28), ("2", 0.5, 0.809), ("3", 1, 2)]},
         "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
@@ -595,7 +602,9 @@ async def check_robot_style(page: Page, out: Path) -> None:
     robot = "window.__autostepper.robot3d"
     panel = "document.getElementById('pip-style-panel')"
     sliders = "[...document.querySelectorAll('.pip-style .slider')].map((b) => [b.dataset.key, b.classList.contains('auto'), b.querySelector('.value').textContent])"
-    highest = f"Math.max(...['l', 'r'].flatMap((foot) => {robot}.plan[foot].filter((s) => s.b && !s.pivot).map((s) => s.lift)))"
+    # Its flights, but those freeing a key for the other foot (FS, SS, KS: dancer.js's SWITCH_CLEARANCE), which have a peak.
+    highest = f"Math.max(...['l', 'r'].flatMap((foot) => {robot}.plan[foot].filter((s) => s.b && !s.pivot && s.peak === undefined).map((s) => s.lift)))"
+    switches = f"['l', 'r'].flatMap((foot) => {robot}.plan[foot].filter((s) => s.b && !s.pivot && s.peak !== undefined).map((s) => s.lift))"
     expect(await page.eval(f"{panel}.hidden"), "style closed at first")
     await page.click("#pip-style")
     expect(not await page.eval(f"{panel}.hidden") and await page.eval("document.getElementById('pip-style').getAttribute('aria-expanded')") == "true", "style opened")
@@ -622,6 +631,8 @@ async def check_robot_style(page: Page, out: Path) -> None:
     expect(not found["mismatches"] and not found["offKey"], "in, low: still on the lit keys, and only there")
     expect(9.5 <= found["shallowestMm"] <= 10.5, f"in: the sole on its key by a centimetre ({found['shallowestMm']} mm)")
     expect(await page.eval(highest) <= 0.0121, "low: the feet graze the pad")
+    freeing = await page.eval(switches)
+    expect(freeing and all(0.0599 <= lift < 0.1 for lift in freeing), f"low: 6 cm up all the same to free a key for the other foot ({len(freeing)} flights, {max(freeing or [0]):.3f} m at most)")
     await shot(page, out / "04f_robot_style_in_low.png")
     # In the middle of the keys, knees up: 20 cm at most.
     await by_hand(100, 0)

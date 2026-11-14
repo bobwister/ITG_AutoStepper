@@ -11,8 +11,12 @@
 const SILENCE_ROWS = 96;
 const LINGER_ROWS = 48;
 const REST_LEAST = 0.75;
-// Seconds off a key before landing on it again (a jack, a footswitch): such a note wouldn't show otherwise.
+// Seconds off a key before landing on it again (a jack): such a note wouldn't show otherwise.
 const RELANDING = 0.06;
+// A foot giving up its key to the other one (FS, SS, KS) lifts off it as the other one sets off for it, and at
+// least this many seconds before it lands (at most half the time it was down): the other one comes onto a free
+// key, not onto the foot still pressing it.
+const SWITCH_LEAD = 0.15;
 // Seconds a foot is in the air between leaving its keys and landing on its next ones (at most half the time it
 // was down): `least`, and `perPanel` more for each panel pitch of the way. A player sets off earlier for a key
 // across the pad than for the next one: Left to Down takes about 0.19 s, Up to Down 0.22 s.
@@ -80,6 +84,8 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
   // The foot leaves where it stood at `up`, and stands on `cols` from `down` on.
   const move = (foot, up, cols = [], down = up) => {
     if (!(foot in placed)) return;
+    // Still on the same keys (a hold that keeps it there): no new step.
+    if (down === up && placed[foot] && cols.join() === placed[foot].cols.join()) return;
     if (placed[foot] && up > placed[foot].down) steps[foot].push({ ...placed[foot], up });
     placed[foot] = cols.length ? { cols, down } : null;
   };
@@ -101,8 +107,8 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
   };
   // A foot that only held a key is off it once the hold is over, as the key goes off. Before the notes of
   // a row (`before`), only for holds over before it: the foot may leave from there for one of those notes.
-  const endHolds = (second, before = false) => {
-    for (const foot of Object.keys(placed)) {
+  const endHolds = (second, before = false, feet = Object.keys(placed)) => {
+    for (const foot of feet) {
       for (;;) {
         const ended = (placed[foot]?.cols || []).filter((col) => !standing[foot].has(col)
           && (before ? holdEnd[col] < second : holdEnd[col] <= second));
@@ -163,7 +169,10 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
         if (!(holder[col] === foot && holdEnd[col] > second)) leaving.set(col, off);
         standing[foot].delete(col);
       }
+      // When this foot sets off for its keys: SWITCH_LEAD before landing, when it comes from the air.
+      const setOff = Math.min(second - SWITCH_LEAD, ...(leaving.size ? leaving : offs).values());
       for (const col of cols) {
+        let given = null;
         for (const [other, keys] of Object.entries(standing)) {
           if (other === foot || !keys.has(col)) continue;
           keys.delete(col);
@@ -173,18 +182,19 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
             move(other, off, footing(other, off), off);
             continue;
           }
-          // The other foot gives up its key, so it has lifted: off its other key too, as off this one.
-          let otherLifted = offBefore(col, second, RELANDING);
-          for (const left of keys) {
-            const off = offBefore(left, second, RELANDING);
-            release(left, off);
-            otherLifted = Math.min(otherLifted, off);
-          }
+          // The other foot gives up its key, so it has lifted, as this one sets off (see SWITCH_LEAD): off its other
+          // key too, as off this one. Not before it last changed footing. Still on a hold (footing): to its end, if
+          // that is before this note (a kick switch: on this key, the other one lands as it can).
+          const since = placed[other]?.down ?? -Infinity;
+          const otherLifted = Math.max(Math.min(...[col, ...keys].map((key) => offBefore(key, second, second - setOff))), since);
+          for (const left of keys) release(left, otherLifted);
           keys.clear();
+          given = otherLifted;
           move(other, otherLifted, footing(other, otherLifted), otherLifted);
+          endHolds(second, false, [other]);
         }
         if (downSince[col] !== null) {
-          const off = offBefore(col, second, RELANDING);
+          const off = given ?? offBefore(col, second, RELANDING);
           if (standing[foot].has(col)) leaving.set(col, off);
           release(col, off);
         }

@@ -63,6 +63,13 @@ const OVER_KEY = 0.85;
 const LIFT = { graze: 0.012, high: 0.2, jack: 0.55, far: 0.6, quick: 0.1, quickest: 0.6 };
 // The heel rises as the foot lifts, at most this much (radians) from grazing to knees up: never the toes into the pad.
 const TILT = { graze: 0.1, high: 0.35, toes: 0.8 };
+// A foot giving up its key to the other one (FS, SS, KS) is this high at least, in metres, as the other one lands
+// there, whatever the style, if it is still within `SWITCH_NEAR` metres of where it stood: the key is plainly free.
+// Its flight is then at its highest at that moment, between `earliest` and `latest` of it: early in a long flight,
+// it rises quickly, then comes down slowly to its next key; late, coming back onto the same key, the other way.
+const SWITCH_CLEARANCE = 0.06;
+const SWITCH_NEAR = 0.2;
+const SWITCH_PEAK = { earliest: 0.02, latest: 0.75 };
 
 const side = (foot) => (foot === "l" ? -1 : 1);
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -72,6 +79,10 @@ const smoothstep = (edge0, edge1, value) => {
   return x * x * (3 - 2 * x);
 };
 const wrap = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+// The height of a flight along it, from 0 to 1 and back to 0: at its highest at `peak` (of the flight), halfway by default.
+const arcOf = (s, peak = 0.5) => Math.sin(Math.PI / 2 * (s < peak ? s / peak : 1 + (s - peak) / (1 - peak)));
+// How much of its way a flight has done along it: over its key at OVER_KEY of it.
+const wayOf = (s) => smoothstep(0, OVER_KEY, s);
 // The angle about y of a direction on the floor: 0 toward the screen (-z), growing toward the left.
 const yawOf = (dx, dz) => Math.atan2(-dx, -dz);
 
@@ -135,7 +146,8 @@ const restSpot = (foot) => ({ x: REST[foot][0], z: REST[foot][1], yaw: -side(foo
 
 /**
  * Each foot's path: segments covering all time, in order. `{ from, to, a }` stands on `a`;
- * `{ from, to, a, b }` flies from `a` to `b`, `lift` metres high, its heel up by `tilt` at most, or turns
+ * `{ from, to, a, b }` flies from `a` to `b`, `lift` metres high, its heel up by `tilt` at most, at their highest
+ * at `peak` of the flight (halfway when not given: see SWITCH_CLEARANCE), or turns
  * on the ground with `pivot`. Steps are padMotion's: `{ l: [{ cols, down, up }], r }`. `style`: see the top
  * of this file; `sole`: the size of the model's soles, `{ length, width }` in metres.
  */
@@ -223,11 +235,25 @@ export function planDance(steps, style = STYLE, sole = SOLE) {
   const top = mix(LIFT.graze, LIFT.high, style.lift);
   const tilt = mix(TILT.graze, TILT.high, style.lift);
   for (const foot of ["l", "r"]) {
+    const other = plan[foot === "l" ? "r" : "l"];
     for (const segment of plan[foot]) {
       if (!segment.b || segment.pivot) continue;
       const distance = Math.hypot(segment.b.x - segment.a.x, segment.b.z - segment.a.z);
       const quick = clamp((segment.to - segment.from) / LIFT.quick, LIFT.quickest, 1);
       segment.lift = top * mix(LIFT.jack, 1, Math.min(1, distance / LIFT.far)) * quick;
+      // Off a key the other foot lands on meanwhile: SWITCH_CLEARANCE high at least as it does, if still near.
+      let landing = null;
+      for (let i = indexAt(other, segment.from); i < other.length && other[i].from < segment.to && !landing; i++) {
+        const there = other[i];
+        if (!there.b && there.from > segment.from && there.a.cols?.some((col) => segment.a.cols?.includes(col))) landing = there;
+      }
+      if (landing) {
+        const at = (landing.from - segment.from) / (segment.to - segment.from);
+        if (distance * wayOf(at) < SWITCH_NEAR && segment.lift * arcOf(at) < SWITCH_CLEARANCE) {
+          segment.peak = clamp(at, SWITCH_PEAK.earliest, SWITCH_PEAK.latest);
+          segment.lift = Math.max(segment.lift, SWITCH_CLEARANCE / arcOf(at, segment.peak));
+        }
+      }
       // The heel up turns the toes down about the middle of the sole: no lower than the pad.
       segment.tilt = Math.min(tilt * clamp(0.3 + distance / 0.3, 0, 1), TILT.toes * segment.lift / (sole.length / 2));
     }
@@ -258,9 +284,8 @@ export function footAt(path, second) {
   if (!b) return { x: a.x, z: a.z, y: 0, yaw: a.yaw ?? 0, pitch: 0, load: 1, keys: a.cols || [] };
   const length = segment.to - segment.from;
   const s = clamp((second - segment.from) / length, 0, 1);
-  const across = Math.min(1, s / OVER_KEY);
-  const eased = across * across * (3 - 2 * across);
-  const arc = segment.pivot ? 0 : Math.sin(Math.PI * s);
+  const eased = wayOf(s);
+  const arc = segment.pivot ? 0 : arcOf(s, segment.peak);
   const fromYaw = a.yaw ?? 0;
   const toYaw = b.yaw ?? 0;
   return {
