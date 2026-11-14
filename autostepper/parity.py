@@ -103,8 +103,10 @@ what it answers is "how is this played":
   turn: such a tap costs what any bracket does, and a hold switch costs a double step, unless it uncrosses the feet.
   The free foot going to Up or Down right after its own step, which the holding foot could have tapped, pays its move
   twice, and any double step of the free foot there loses a tie with taking turns. The part tapping beside the hold
-  rolls back onto it for nothing. Such a tap is labelled BT, a bracket tap, apart from the brackets. A part that taps again the arrow it held until then, while its other part still holds one, is
-  a jack, which a mine asks to switch: the free foot comes onto it, a kick switch.
+  rolls back onto it for nothing. A tap that starts a hold on the row where the held one ends is the other foot's,
+  unless the tapping part stayed on that arrow since its last tap: it starts the hold without moving. Such a tap is
+  labelled BT, a bracket tap, apart from the brackets. A part that taps again the arrow it held until then, while its
+  other part still holds one, is a jack, which a mine asks to switch: the free foot comes onto it, a kick switch.
 * No foot brackets with its toe below its heel, a heel on Up or a toe on Down, even during the search: the engine
   weighs each part on its own, and its check for a twisted foot misses one whenever the right foot hits nothing on the
   row, so a twisted left foot hid jacks from it, and kept brackets the right foot couldn't. Double steps and jacks are
@@ -595,18 +597,23 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 continue
             count = 0
             retap = False  # the tapping part hits again the arrow it tapped on the row before: it doesn't move
+            resting = False  # the tapping part still stands on the arrow it taps, since its last tap there
             if row.hold_mask & (1 << heel) and not row.hold_mask & (1 << toe):
                 count += 1
                 retap = initial.where[toe_part] == toe and initial.moved[toe_part] and not initial.holding[toe_part]
+                resting = initial.where[toe_part] == toe
             if row.hold_mask & (1 << toe) and not row.hold_mask & (1 << heel):
                 count += 1
                 retap = initial.where[heel_part] == heel and initial.moved[heel_part] and not initial.holding[heel_part]
+                resting = initial.where[heel_part] == heel
             if count:
                 # Under a hold that goes on past this row, the foot keeps it: on its turn, the tap is a bracket like
-                # any other. So is a tap where it ends, but not a new hold, which the other foot takes in turn.
+                # any other. So is a tap where it ends, but not a new hold, which the other foot takes in turn, unless
+                # the tapping part already stands on it: at measure 37 of Temporal Veil, the right toe that tapped Up
+                # beside the held Right starts the hold of Up on the row where Right ends, without moving.
                 its_turn = not (left_active if heel_part == LEFT_HEEL else right_active)
                 kept_hold = its_turn and bool(row.hold_mask & ~row.release_mask & ((1 << heel) | (1 << toe))
-                                              or not row.head_mask & ((1 << heel) | (1 << toe)))
+                                              or not row.head_mask & ((1 << heel) | (1 << toe)) or resting)
                 # Right after its own step, the foot taps in a hurry, as the engine charges it. Not after a jump, where
                 # both feet just landed on notes, nor when the part taps again the arrow it just tapped, a jack of
                 # that part: 0.29 s after the first tap, the engine charges it 1 389, more than a double step.
@@ -2232,6 +2239,9 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             if right_pos[0] < left_pos[0]:
                 if before2 is not None:
                     earlier = before2.where[RIGHT_HEEL]
+                    if earlier == INVALID and not engine:
+                        # The foot hit with its toe alone, its heel on a hold: m49 of Axem Rangers.
+                        earlier = before2.where[RIGHT_TOE]
                     if earlier != INVALID and earlier != rh:
                         if COLUMNS[earlier][0] > left_pos[0]:
                             counts["full_crossovers"] += 1
@@ -2252,6 +2262,9 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             if right_pos[0] < left_pos[0]:
                 if before2 is not None:
                     earlier = before2.where[LEFT_HEEL]
+                    if earlier == INVALID and not engine:
+                        # The foot hit with its toe alone, its heel on a hold: m49 of Axem Rangers.
+                        earlier = before2.where[LEFT_TOE]
                     if earlier != INVALID and earlier != lh:
                         if right_pos[0] > COLUMNS[earlier][0]:
                             counts["full_crossovers"] += 1

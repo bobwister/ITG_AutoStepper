@@ -2378,6 +2378,33 @@ def test_temporal_veil_32_to_34_is_read_as_the_player_does():
     assert not any(row.ghost_tech for row in rows[start:end])
 
 
+# Measures 35 to 37 of Temporal Veil (ITL Online 2026 Unlocks, Expert 13, B+XF, 180 BPM), from row 0, without the
+# row that ends a hold at the start of 35. In 36, [U R] with Right held to the start of 37, then bracket taps of the
+# right foot under it. As read by a player, beat 4 goes D G G D: the right toe taps Up, the left foot jacks Down, and
+# the right toe, still on Up, starts the hold of Up as Right ends. The search had the right heel take Down from the left
+# foot under its hold (BT and FS), then let go of Right for the Up a 16th later: a double step from Down to Up that the
+# hold forgave, though that foot was the one holding. Measures 40 and 41 are the same figure mirrored, with Left held.
+TEMPORAL_VEIL_35_TO_37 = ((36, "0001"), (48, "1000"), (60, "0100"), (72, "0100"), (84, "0100"), (96, "1010"),
+                          (108, "0001"), (120, "1000"), (144, "0010"), (168, "0100"), (192, "0022"), (216, "0030"),
+                          (240, "0100"), (264, "0010"), (288, "1100"), (300, "0010"), (312, "1000"), (336, "0010"),
+                          (348, "0100"), (372, "0100"), (384, "0023"), (408, "0030"), (432, "2000"), (456, "3000"),
+                          (480, "2002"), (528, "3003"), (552, "1000"))
+TEMPORAL_VEIL_36_FEET = "D G D G D G D G G D G GD G".split()
+TEMPORAL_VEIL_36_TECH = {0: ["BR"], 72: ["BT"], 96: ["BR"], 108: ["BT"], 144: ["BT"], 180: ["JA"], 192: ["BT"]}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_foot_holding_a_side_arrow_does_not_double_step_off_its_hold(mirror):
+    lines = mirrored_lines(TEMPORAL_VEIL_35_TO_37) if mirror else TEMPORAL_VEIL_35_TO_37
+    chart = walk_then(lines, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_180)
+    start = [row.row for row in rows].index(384 + 192)
+    assert all(row.bracket_style for row in rows)
+    turned = swapped if mirror else (lambda f: f)
+    assert feet_of(chart, TIMING_180)[start:] == turned(TEMPORAL_VEIL_36_FEET)
+    assert {row.row - 576: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == TEMPORAL_VEIL_36_TECH
+
+
 # Measures 57 to 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), from row 0. The reading as
 # it stands, feet and labels (TECH profile): brackets in 59 (the last with a footswitch), a crossover in 61, and the
 # hold switches (HS) that the foot on a hold makes to tap, listed apart as ghost labels.
@@ -2407,3 +2434,32 @@ def test_paradial_resonator_57_to_61_is_read_as_the_player_does():
     assert feet_of(chart, TIMING_156)[start:] == PARADIAL_57_FEET
     assert {row.row - 384: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == PARADIAL_57_TECH
     assert {row.row - 384: row.ghost_tech for row in rows[start:] if row.ghost_tech} == PARADIAL_57_GHOST
+
+
+# Measures 48 and 49 of Axem Rangers ~ Smithy Battle (Tech-Bit Adventures, Medium 10, FS BR, 135 BPM), as read by a
+# player, with Left held from 47 by the left heel. The left toe taps Up and starts its hold as Left ends, Down goes to the
+# right foot, which holds it, then Right to the left foot: a crossover. The game looks for the foot two rows back by its
+# heel, which held Left there while the toe hit Up, and missed it. The feet are set by hand: the labels are tested.
+AXEM_48_TO_49 = ((0, "0001", "...Dh"), (48, "0010", "Gh.Gt."), (96, "0001", "Gh..Dh"), (120, "0001", "Gh..Dh"),
+                 (144, "3020", "Gh.Gt."), (192, "0230", ".DhGh."), (240, "0001", ".Dh.Gh"))
+
+
+def test_a_crossover_after_a_toe_tap_beside_a_hold_is_labelled():
+    chart = chart_of([(0, "2000")] + [(row + 192, line) for row, line, _ in AXEM_48_TO_49] + [(192 + 288, "0003")])
+    rows = parity.build_rows(chart, TIMING_135)
+    parts = {"Gh": parity.LEFT_HEEL, "Gt": parity.LEFT_TOE, "Dh": parity.RIGHT_HEEL, "Dt": parity.RIGHT_TOE}
+    for row, (_, _, feet) in zip(rows[1:], AXEM_48_TO_49):
+        tokens, i = [], 0
+        while i < len(feet):
+            tokens.append(feet[i:i + 2] if feet[i] != "." else ".")
+            i += 2 if feet[i] != "." else 1
+        row.columns = tuple(parts.get(t, parity.NONE) for t in tokens)
+        row.where = [parity.INVALID] * 5
+        for c in range(4):
+            if row.note_mask >> c & 1:
+                row.where[row.columns[c]] = c
+    rows[0].columns, rows[0].where = (parity.LEFT_HEEL, parity.NONE, parity.NONE, parity.NONE), [0, -1, -1, -1, -1]
+    _, annotations = parity.tech_counts(rows, parity.SWITCH_LABEL_CUTOFF)
+    assert annotations[-1] == ["XO"]
+    _, as_the_game = parity.tech_counts(rows, parity.FOOTSWITCH_CUTOFF, engine=True)
+    assert as_the_game[-1] == []
