@@ -197,15 +197,15 @@ async def check_pad_feet(page: Page) -> None:
     # pairs. Expected: for each column, its [start, end] spans. The end of a chart is a silence too: one more beat, and off.
     cases = [
         ("alternating feet", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "0100", "-l--"), (144, "0010", "--r-")], [],
-         [[[0, 1.92]], [[2, 4]], [[3, 4]], [[1, 2.92]]]),
+         [[[0, 1.809]], [[2, 4]], [[3, 4]], [[1, 2.809]]]),
         ("jump", [(0, "1001", "l--r"), (48, "0110", "-lr-")], [],
-         [[[0, 0.92]], [[1, 2]], [[1, 2]], [[0, 0.92]]]),
+         [[[0, 0.809]], [[1, 2]], [[1, 2]], [[0, 0.809]]]),
         ("bracket", [(0, "1100", "ll--"), (48, "0001", "---r"), (96, "0010", "--l-")], [],
-         [[[0, 1.92]], [[0, 1.92]], [[2, 3]], [[1, 3]]]),
+         [[[0, 1.801]], [[0, 1.801]], [[2, 3]], [[1, 3]]]),
         ("jack: the foot lifts just before landing again", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
          [[[0, 0.94], [1, 2]], [], [], [[0.5, 2]]]),
         ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
-         [[[0, 1.94], [2, 4]], [[3, 4]], [], [[1, 1.92]]]),
+         [[[0, 1.94], [2, 4]], [[3, 4]], [], [[1, 1.78]]]),
         # Measure 26 of SPIDER: [DR] then [LD]. The right foot gives Down to the left one, so it lifts off Right too.
         ("bracket and footswitch: the foot giving up its key lifts off its bracket",
          [(0, "0101", "-r-r"), (48, "1100", "ll--"), (96, "0001", "---r")], [],
@@ -216,13 +216,13 @@ async def check_pad_feet(page: Page) -> None:
          [(0, "0102", "-r-r"), (48, "0100", "-l--"), (96, "0003", "----")], [(3, 0, 96)],
          [[], [[0, 0.94], [1, 3]], [], [[0, 2]]]),
         ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
-         [[[0, 2.92]], [[3, 4]], [], [[1, 4]]]),
+         [[[0, 2.809]], [[3, 4]], [], [[1, 4]]]),
         ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
          [[[0, 2]], [[1, 3]], [], []]),
         # Up Up Up, Challenge, measure 27: the right foot holds Down, and the analysis sends it to Up meanwhile.
         ("hold let go: its foot taps a key out of its reach, the hold stays lit to its end",
          [(0, "1200", "lr--"), (24, "0010", "--r-"), (48, "0301", "---r")], [(1, 0, 48)],
-         [[[0, 2]], [[0, 1]], [[0.5, 0.92]], [[1, 2]]]),
+         [[[0, 2]], [[0, 1]], [[0.5, 0.809]], [[1, 2]]]),
         # Levitation Minneapolis, measure 49: the left foot holds Left, its toe on Up, and taps Up again.
         ("tap next to its hold, again: the foot lifts and lands in place",
          [(0, "2010", "l-l-"), (24, "0100", "-r--"), (48, "0010", "--l-"), (96, "3000", "----")], [(0, 0, 96)],
@@ -231,10 +231,17 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 0.65], [1, 2]], [], [], []]),
         ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
          [[[0, 0.042]], [], [], []]),
+        # Exquisite, Hard, measure 51: off [LD] for Up, a mine on Down. Spiral Tones, Challenge, measure 15: a tap next to
+        # its hold, the hold over a little before the next arrow. Not off its keys before it changed footing there.
+        ("mine on a bracket key as the foot leaves it: off both at the mine", [(0, "1100", "ll--"), (48, "0M10", "--l-")], [],
+         [[[0, 0.9]], [[0, 0.9]], [[1, 2]], []]),
+        ("hold over just before the next arrow: the foot leaves from there",
+         [(0, "0002", "---r"), (24, "0100", "-r--"), (48, "0003", "----"), (52, "0001", "---r")], [(3, 0, 48)],
+         [[], [[0.5, 1]], [], [[0, 1], [1.083, 2.083]]]),
         ("mine elsewhere: the foot stays", [(0, "1000", "l---"), (24, "0M00", "----"), (48, "0100", "-l--")], [],
-         [[[0, 0.92]], [[1, 2]], [], []]),
+         [[[0, 0.809]], [[1, 2]], [], []]),
         ("no analysis: the keys follow the notes", [(0, "1000", None), (48, "0100", None), (96, "1001", None)], [],
-         [[[0, 0.92], [2, 3]], [[1, 1.92]], [], [[2, 3]]]),
+         [[[0, 0.809], [2, 3]], [[1, 1.83]], [], [[2, 3]]]),
         ("one arrow per beat is no silence: the feet stay", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "l---")], [],
          [[[0, 1.94], [2, 3]], [], [], [[1, 3]]]),
         # Temporal Veil, Challenge, measure 11: Right, Left a beat and a half later, then a jump. The right foot stays
@@ -251,7 +258,7 @@ async def check_pad_feet(page: Page) -> None:
         ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
          [[[0, 3]], [[6, 7]], [], []]),
         ("a hold is no silence: the other foot stays", [(0, "0001", "---r"), (24, "2000", "l---"), (288, "3000", "----"), (312, "0100", "-l--")], [(0, 24, 288)],
-         [[[0.5, 6.42]], [[6.5, 7.5]], [], [[0, 7.5]]]),
+         [[[0.5, 6.309]], [[6.5, 7.5]], [], [[0, 7.5]]]),
         ("mine in a silence, foot already up", [(0, "1000", "l---"), (72, "M000", "----"), (192, "1000", "l---")], [],
          [[[0, 1], [4, 5]], [], [], []]),
         ("mine as the feet go to rest: still off in time", [(0, "1000", "l---"), (48, "M000", "----"), (192, "1000", "l---")], [],
@@ -259,21 +266,23 @@ async def check_pad_feet(page: Page) -> None:
         ("slow tempo: two seconds per beat are still one beat", [(0, "1000", "l---"), (48, "0001", "---r"), (168, "0100", "-l--")], [],
          [[[0, 4]], [[7, 9]], [], [[2, 4]]], [(0, 30)]),
         ("fast tempo: the same chart, no time to rest", [(0, "1000", "l---"), (48, "0001", "---r"), (168, "0100", "-l--")], [],
-         [[[0, 0.795]], [[0.875, 1.125]], [], [[0.25, 1.125]]], [(0, 240)]),
+         [[[0, 0.684]], [[0.875, 1.125]], [], [[0.25, 1.125]]], [(0, 240)]),
         ("tempo change: the beat is that of the moment", [(0, "1000", "l---"), (120, "0100", "-l--")], [],
          [[[0, 0.5]], [[2, 3]], [], []], [(0, 120), (1, 60)]),
     ]
     # Where each foot stands meanwhile, for the 3D robot: the keys it is on, from its landing to its leaving.
     # Its keys are those lit by it: off a bracket on a hold, it stays on the hold, and off it once the hold is over.
     steps = {
-        "bracket": {"l": [("01", 0, 1.92), ("2", 2, 3)], "r": [("3", 1, 3)]},
-        "footswitch: the key changes foot": {"l": [("0", 0, 1.94), ("1", 3, 4)], "r": [("3", 1, 1.92), ("0", 2, 4)]},
+        "bracket": {"l": [("01", 0, 1.801), ("2", 2, 3)], "r": [("3", 1, 3)]},
+        "footswitch: the key changes foot": {"l": [("0", 0, 1.94), ("1", 3, 4)], "r": [("3", 1, 1.78), ("0", 2, 4)]},
         "bracket and footswitch: the foot giving up its key lifts off its bracket": {"l": [("01", 1, 3)], "r": [("13", 0, 0.94), ("3", 2, 3)]},
         "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.94), ("3", 0.94, 2)]},
         "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
-        "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.42), ("2", 0.5, 0.92), ("3", 1, 2)]},
+        "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.28), ("2", 0.5, 0.809), ("3", 1, 2)]},
         "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
         "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
+        "mine on a bracket key as the foot leaves it: off both at the mine": {"l": [("01", 0, 0.9), ("2", 1, 2)], "r": []},
+        "hold over just before the next arrow: the foot leaves from there": {"l": [], "r": [("3", 0, 0.5), ("13", 0.5, 1), ("3", 1.083, 2.083)]},
         "silence: both feet lift one beat after the last arrow": {"l": [("0", 0, 1.5), ("1", 4, 5)], "r": [("3", 0.5, 1.5)]},
         "a beat and a half is no silence: the foot stays on its key, to jump from there":
             {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.773), ("3", 0.833, 1.167)]},

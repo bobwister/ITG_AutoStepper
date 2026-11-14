@@ -13,8 +13,12 @@ const LINGER_ROWS = 48;
 const REST_LEAST = 0.75;
 // Seconds off a key before landing on it again (a jack, a footswitch): such a note wouldn't show otherwise.
 const RELANDING = 0.06;
-// Seconds a foot is in the air between leaving a key and landing on its next one (at most half the time it was down).
-const LIFT = 0.08;
+// Seconds a foot is in the air between leaving its keys and landing on its next ones (at most half the time it
+// was down): `least`, and `perPanel` more for each panel pitch of the way. A player sets off earlier for a key
+// across the pad than for the next one: Left to Down takes about 0.19 s, Up to Down 0.22 s.
+const FLIGHT = { least: 0.12, perPanel: 0.05 };
+// Where each key is, in panel pitches: left, down, up, right.
+const KEY_AT = [[-1, 0], [0, 1], [0, -1], [1, 0]];
 // Seconds off a key before a mine reaches it.
 const MINE_CLEARANCE = 0.1;
 // A foot leaving its hold for its next arrow as the hold ends lets go of it this close to its end.
@@ -55,6 +59,12 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
   };
   // The second a key that has been down since `downSince` is let go of, to be taken again at `second`.
   const offBefore = (col, second, gap) => second - Math.min(gap, (second - downSince[col]) / 2);
+  // How long a foot flies from the middle of keys `from` to that of keys `to`.
+  const middle = (cols) => [0, 1].map((axis) => cols.reduce((sum, col) => sum + KEY_AT[col][axis], 0) / cols.length);
+  const flightTime = (from, to) => {
+    const [[fx, fz], [tx, tz]] = [middle(from), middle(to)];
+    return FLIGHT.least + FLIGHT.perPanel * Math.hypot(tx - fx, tz - fz);
+  };
   // Where a foot stands: its keys, and those it still holds after tapping elsewhere. One foot covers one
   // key, or two across a corner: Left or Right with Up or Down. A hold out of its reach is let go of for good.
   const footing = (foot, second) => {
@@ -141,9 +151,11 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf) {
       // to travel there. Not before the end of its hold, or nearly: the key stays lit up to there.
       const leaving = new Map();
       const offs = new Map();
+      const flight = standing[foot].size ? flightTime(placed[foot]?.cols ?? [...standing[foot]], cols) : 0;
       for (const col of standing[foot]) {
         if (cols.includes(col)) continue;
-        let off = offBefore(col, second, LIFT);
+        // Not before it last changed footing (off a bracket's key for a mine, off a hold at its end): it leaves from there.
+        let off = Math.max(offBefore(col, second, flight), placed[foot]?.down ?? -Infinity);
         offs.set(col, off);
         if (holder[col] === foot && holdEnd[col] > off && holdEnd[col] <= second) off = Math.max(off, holdEnd[col] - HOLD_LET_GO);
         release(col, off);
