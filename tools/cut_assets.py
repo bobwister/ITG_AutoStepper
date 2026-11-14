@@ -37,8 +37,9 @@ HEADER = (18, 19, 420, 64)
 # A stretch of the header with nothing on it, and how far to blend back into the original.
 HEADER_CLEAN = (102, 272)
 HEADER_BLEND = 6
-# Rows added to the header band, which also holds the player profile: the stage below keeps its size.
-HEADER_EXTRA = 82
+# Rows added to the header band, which also holds the player profile and the step by step: the stage below keeps
+# its size. The page shows them 0.8 times as large: --pip-profile in style.css.
+HEADER_EXTRA = 122
 
 
 def without_black(cut: Image.Image, solid: int, fill: bool = True, halo: int = 10) -> Image.Image:

@@ -1,4 +1,5 @@
 // Interface logic: queue, settings, generation, results and editor panels.
+import { ANTICIPATION } from "./pad.js";
 import { Playfield, ROWS_PER_BEAT, Timing, formatTime, snapColor } from "./playfield.js";
 import { TECH_COLORS, TECH_LABELS, techTitle } from "./techniques.js";
 
@@ -138,80 +139,126 @@ function bindRobot3d() {
   if (model) set(model, false);
 }
 
-// How the 3D robot plays (dancer.js's style), in percent: how high it lifts its feet, from grazing the pad to
-// knees up, and how far in it plays the keys, from the middle of the foot on the middle of the key to the edge
-// of the foot on it by a centimetre. Each set by hand, or AUTO from the chart in the editor. Kept, per viewer.
-const danceStyle = { lift: 85, centre: 35, autoLift: true, autoCentre: true };
+// How the 3D robot plays (dancer.js's style), in percent, the higher the more a seasoned player's way: how low it
+// keeps its feet, from knees up to grazing the pad, and how far in it plays the keys, from the middle of the foot on
+// the middle of the key to the edge of the foot on it by a centimetre. Each set by hand, or AUTO from the chart in
+// the editor. And its anticipation, in milliseconds: how early a foot sets off from Left for Down (pad.js), by hand
+// or the default (null). Kept, per viewer.
+const danceStyle = { low: 15, centre: 35, anticipation: null, autoLow: true, autoCentre: true };
+const ANTICIPATION_MS = 1000 * ANTICIPATION;
 // Techniques a player meets nearer the centre of the pad: they count toward how technical a chart is.
 const CENTRED_TECH = ["crossovers", "footswitches", "sideswitches", "brackets", "bracket_taps"];
+// AUTO plays a chart as hard as this (the model's rating) and as technical as this (CENTRED_TECH per step) as low and
+// as far in as can be. In between, in proportion from level 3 and no technique: Temporal Veil (ITL Online 2026
+// Unlocks, Expert 13: rated 12.99, 17.7 techniques per 100 steps) gets 75 % and 75 %.
+const HARDEST = 16.3;
+const MOST_TECHNICAL = 0.236;
 
 /**
  * The style AUTO gives this chart (its data in the song): the harder (the model's rating, else its level) and
- * the more technical (CENTRED_TECH per step, a fifth of the steps being as technical as charts get), the lower
- * the feet and the further in. Null until the chart is read.
+ * the more technical (CENTRED_TECH per step), the lower the feet and the further in. Null until the chart is read.
  */
 function autoDanceStyle(data) {
   const report = data?.report;
   if (!report?.stats || !report.tech) return null;
   const level = Number.isFinite(report.rated) ? report.rated : data.meter;
   const tech = CENTRED_TECH.reduce((sum, key) => sum + (report.tech[key] || 0), 0) / Math.max(1, report.stats.steps);
-  const hard = Math.min(1, Math.max(0, (level - 3) / 11));
-  const technical = Math.min(1, tech / 0.2);
+  const hard = Math.min(1, Math.max(0, (level - 3) / (HARDEST - 3)));
+  const technical = Math.min(1, tech / MOST_TECHNICAL);
   return {
-    lift: Math.round(100 * (1 - 0.8 * hard - 0.2 * technical)),
+    low: Math.round(100 * (0.8 * hard + 0.2 * technical)),
     centre: Math.round(100 * (0.6 * hard + 0.4 * technical)),
     level,
     techPer100: Math.round(100 * tech),
   };
 }
 
-/** The style the robot dances with now, in percent: AUTO from the chart in the editor, by hand otherwise. */
+/** The style the robot dances with now: AUTO from the chart in the editor, by hand otherwise. */
 function danceStyleNow() {
   const auto = autoDanceStyle(state.detail?.chart_data?.[state.editSlot]);
   return {
-    lift: danceStyle.autoLift && auto ? auto.lift : danceStyle.lift,
+    low: danceStyle.autoLow && auto ? auto.low : danceStyle.low,
     centre: danceStyle.autoCentre && auto ? auto.centre : danceStyle.centre,
+    anticipation: danceStyle.anticipation ?? ANTICIPATION_MS,
     auto,
   };
 }
+
+// Each slider of the style: whether its pill is on (AUTO, or the default), turning it on or off, and how its value
+// reads. Out of AUTO or the default, the robot keeps playing as it did: by hand from there.
+const autoSlider = (key, flag) => ({
+  on: () => danceStyle[flag],
+  set: (on) => {
+    if (!on && danceStyle[flag]) danceStyle[key] = danceStyleNow()[key];
+    danceStyle[flag] = on;
+  },
+  text: (value, guessed) => `${guessed ? "≈ " : ""}${value} %`,
+});
+const STYLE_SLIDERS = {
+  low: autoSlider("low", "autoLow"),
+  centre: autoSlider("centre", "autoCentre"),
+  anticipation: {
+    on: () => danceStyle.anticipation === null,
+    set: (on) => { danceStyle.anticipation = on ? null : Math.round(danceStyleNow().anticipation); },
+    text: (value) => `${Math.round(value)} ms`,
+  },
+};
 
 function renderDanceStyle() {
   const now = danceStyleNow();
   for (const box of document.querySelectorAll(".pip-style .slider")) {
     const key = box.dataset.key;
-    const isAuto = danceStyle[`auto${key[0].toUpperCase()}${key.slice(1)}`];
+    const slider = STYLE_SLIDERS[key];
+    const on = slider.on();
     const range = box.querySelector("input");
     range.value = now[key];
-    range.style.setProperty("--pct", `${now[key]}%`);
-    box.classList.toggle("auto", isAuto);
-    box.querySelector(".auto").classList.toggle("on", isAuto);
-    box.querySelector(".auto").setAttribute("aria-pressed", String(isAuto));
-    box.querySelector(".value").textContent = isAuto && now.auto ? `≈ ${now[key]} %` : `${now[key]} %`;
+    const [min, max] = [Number(range.min), Number(range.max)];
+    range.style.setProperty("--pct", `${(100 * (Math.min(max, Math.max(min, now[key])) - min)) / (max - min)}%`);
+    box.classList.toggle("auto", on);
+    box.querySelector(".auto").classList.toggle("on", on);
+    box.querySelector(".auto").setAttribute("aria-pressed", String(on));
+    box.querySelector(".value").textContent = slider.text(now[key], on && !!now.auto);
   }
   const { auto } = now;
-  $("pip-style-source").textContent = !danceStyle.autoLift && !danceStyle.autoCentre ? "Réglé à la main."
+  $("pip-style-source").textContent = !danceStyle.autoLow && !danceStyle.autoCentre ? "Réglé à la main."
     : auto ? `AUTO d'après la chart : niveau ${auto.level.toFixed(1)}, ${auto.techPer100} techniques pour 100 pas (XO, FS, SS, BR, BT).`
     : "AUTO d'après la chart ouverte dans l'éditeur.";
+  if (field) field.setAnticipation(now.anticipation / 1000);
+}
+
+/** The style read back from the viewer's storage, from before the feet's height was turned around too. */
+function storedDanceStyle() {
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(DANCE_STYLE_KEY)); } catch { /* the defaults are fine */ }
+  if (!stored || typeof stored !== "object") return {};
+  // `lift` was how high the feet rise: `low` is how low they stay.
+  if ("lift" in stored && !("low" in stored)) {
+    stored.low = 100 - Number(stored.lift);
+    if ("autoLift" in stored) stored.autoLow = stored.autoLift;
+  }
+  delete stored.lift;
+  delete stored.autoLift;
+  return stored;
 }
 
 function bindDanceStyle() {
-  try { Object.assign(danceStyle, JSON.parse(localStorage.getItem(DANCE_STYLE_KEY)) || {}); } catch { /* the defaults are fine */ }
+  Object.assign(danceStyle, storedDanceStyle());
+  document.querySelector('.pip-style .slider[data-key="anticipation"] .auto').title =
+    `Par défaut : le pied part ${Math.round(ANTICIPATION_MS)} ms avant la note de Gauche vers Bas, plus tôt pour aller plus loin. Ne dépend pas encore de la chart`;
   const changed = () => {
     try { localStorage.setItem(DANCE_STYLE_KEY, JSON.stringify(danceStyle)); } catch { /* per-viewer convenience only */ }
     renderDanceStyle();
   };
   for (const box of document.querySelectorAll(".pip-style .slider")) {
     const key = box.dataset.key;
-    const flag = `auto${key[0].toUpperCase()}${key.slice(1)}`;
+    const slider = STYLE_SLIDERS[key];
     box.querySelector("input").addEventListener("input", (e) => {
+      slider.set(false);
       danceStyle[key] = Number(e.target.value);
-      danceStyle[flag] = false;
       changed();
     });
-    // Out of AUTO, the robot keeps playing as it did: by hand from there.
     box.querySelector(".auto").addEventListener("click", () => {
-      if (danceStyle[flag]) danceStyle[key] = danceStyleNow()[key];
-      danceStyle[flag] = !danceStyle[flag];
+      slider.set(!slider.on());
       changed();
     });
   }
@@ -1347,13 +1394,15 @@ function bindEditor() {
         if (rounded !== last) { last = rounded; drawTimeline(second); }
         if (robot3d) {
           const style = danceStyleNow();
-          robot3d.show(field.padSecond, field.padSteps, { lift: style.lift / 100, centre: style.centre / 100 });
+          robot3d.show(field.padSecond, field.padSteps, { lift: 1 - style.low / 100, centre: style.centre / 100 });
         }
       };
     })(),
   });
 
   $("btn-play").addEventListener("click", () => field.toggle());
+  $("step-prev").addEventListener("click", () => field.playStep(-1));
+  $("step-next").addEventListener("click", () => field.playStep(1));
   $("btn-start").addEventListener("click", () => field.seekSecond(0));
   $("btn-back").addEventListener("click", () => field.moveBeats(-4));
   $("btn-forward").addEventListener("click", () => field.moveBeats(4));

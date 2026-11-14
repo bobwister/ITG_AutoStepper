@@ -188,16 +188,20 @@
         </div>
         <div class="pip-head">
           <div class="pip-bar">
-            <span class="pip-title">Robot danseur</span>
+            <span class="pip-title">Robot <span class="pip-title-more">danseur</span></span>
             <button class="pip-3d" id="pip-3d" aria-pressed="false" title="Robot 3D qui danse la chart (expérimental)" aria-label="Robot 3D animé, expérimental">3D</button>
             <button class="pip-3d" id="pip-3d-v2" aria-pressed="false" title="Robot 3D v2 qui danse la chart (expérimental)" aria-label="Robot 3D v2 animé, expérimental">3D v2</button>
-            <button class="pip-3d pip-style-button" id="pip-style" aria-expanded="false" aria-controls="pip-style-panel" title="Style du robot 3D : pieds levés, jeu au centre" aria-label="Style du robot 3D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg></button>
+            <button class="pip-3d pip-style-button" id="pip-style" aria-expanded="false" aria-controls="pip-style-panel" title="Style du robot 3D : hauteur des pieds, jeu au centre, anticipation" aria-label="Style du robot 3D"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg></button>
             <button class="pip-close" id="pip-close" title="Masquer le robot" aria-label="Masquer le robot">✕</button>
           </div>
           <div class="profile-options" role="radiogroup" aria-label="Profil de joueur">
             <button class="profile-option" role="radio" data-profile="tech" title="Joue toute la technique telle qu'analysée : c'est le marquage de référence">Tech</button>
             <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
             <button class="profile-option" role="radio" data-profile="engine" title="Joue exactement comme l'analyse le moteur d'ITGmania, sans nos corrections">Engine</button>
+          </div>
+          <div class="step-mode" role="group" aria-label="Pas à pas">
+            <button class="step-button" id="step-prev" title="Joue le mouvement du robot à rebours, jusqu'au pas précédent, à la vitesse de lecture">◀ Pas précédent</button>
+            <button class="step-button" id="step-next" title="Joue le mouvement du robot jusqu'au pas suivant, à la vitesse de lecture">Pas suivant ▶</button>
           </div>
           <div class="profile-detail">
             <div class="profile-bpm" id="profile-bpm" hidden>
@@ -207,15 +211,20 @@
           </div>
         </div>
         <div class="pip-style" id="pip-style-panel" role="group" aria-label="Style du robot 3D" hidden>
-          <div class="slider" data-key="lift">
-            <div class="slider-top"><span class="slider-name">Pieds levés</span><span class="value"></span><button class="pill auto" title="Selon la chart : plus elle est dure et technique, plus les pieds restent bas">AUTO</button></div>
-            <input type="range" min="0" max="100" step="5" aria-label="Pieds levés">
-            <div class="slider-hint"><span>Frôle le pad</span><span>Genoux levés, 20 cm</span></div>
+          <div class="slider" data-key="low">
+            <div class="slider-top"><span class="slider-name" title="Optimisation hauteur pieds : plus élevée, plus les pieds restent bas">Optimisation hauteur pieds</span><span class="value"></span><button class="pill auto" title="Selon la chart : plus elle est dure et technique, plus les pieds restent bas">AUTO</button></div>
+            <input type="range" min="0" max="100" step="5" aria-label="Optimisation hauteur pieds">
+            <div class="slider-hint"><span>Genoux levés, 20 cm</span><span>Frôle le pad</span></div>
           </div>
           <div class="slider" data-key="centre">
             <div class="slider-top"><span class="slider-name">Jeu au centre</span><span class="value"></span><button class="pill auto" title="Selon la chart : plus elle est dure et technique, plus le robot joue au centre">AUTO</button></div>
             <input type="range" min="0" max="100" step="5" aria-label="Jeu au centre">
             <div class="slider-hint"><span>Pied au milieu de la flèche</span><span>1 cm sur la flèche</span></div>
+          </div>
+          <div class="slider" data-key="anticipation">
+            <div class="slider-top"><span class="slider-name">Anticipation</span><span class="value"></span><button class="pill auto">DÉFAUT</button></div>
+            <input type="range" min="50" max="400" step="5" aria-label="Anticipation, en millisecondes">
+            <div class="slider-hint"><span>Part au dernier moment</span><span>Part tôt</span></div>
           </div>
           <p class="pip-style-source" id="pip-style-source"></p>
         </div>

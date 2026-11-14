@@ -19,10 +19,14 @@ const RELANDING = 0.06;
 const SWITCH_LEAD = 0.15;
 // Seconds a foot is in the air between leaving its keys and landing on its next ones (at most half the time it
 // was down): `least`, and `perPanel` more for each panel pitch of the way. A player sets off earlier for a key
-// across the pad than for the next one: Left to Down takes about 0.19 s, Up to Down 0.22 s.
+// across the pad than for the next one: Left to Down takes about 0.19 s, Up to Down 0.22 s. Those are at the
+// default anticipation: see padMotion.
 const FLIGHT = { least: 0.12, perPanel: 0.05 };
 // Where each key is, in panel pitches: left, down, up, right.
 const KEY_AT = [[-1, 0], [0, 1], [0, -1], [1, 0]];
+// How early a foot sets off from Left for Down, in seconds, unless told otherwise (padMotion's `anticipation`):
+// every flight of FLIGHT is in proportion.
+export const ANTICIPATION = FLIGHT.least + FLIGHT.perPanel * Math.SQRT2;
 // Seconds off a key before a mine reaches it.
 const MINE_CLEARANCE = 0.1;
 // A foot leaving its hold for its next arrow as the hold ends lets go of it this close to its end.
@@ -43,8 +47,10 @@ const UNKNOWN_FOOT = "?";
  * `feet` gives, per row, one character per column (l, r or -). `secondOf` converts a row.
  * `stepsBack` lists the hold switches, `[row, col, foot]`: on that row, which has no note, the foot steps back onto
  * the held key `col`, which the other foot let go of for a note. The key stays lit with its hold all along.
+ * `anticipation`: how early, in seconds, a foot sets off from Left for Down (ANTICIPATION by default), every other
+ * way in proportion. Never before half the time it was down all the same.
  */
-export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = []) {
+export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [], anticipation = ANTICIPATION) {
   const spans = [[], [], [], []];
   const downSince = [null, null, null, null];
   const holdEnd = [-Infinity, -Infinity, -Infinity, -Infinity];
@@ -69,7 +75,7 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
   const middle = (cols) => [0, 1].map((axis) => cols.reduce((sum, col) => sum + KEY_AT[col][axis], 0) / cols.length);
   const flightTime = (from, to) => {
     const [[fx, fz], [tx, tz]] = [middle(from), middle(to)];
-    return FLIGHT.least + FLIGHT.perPanel * Math.hypot(tx - fx, tz - fz);
+    return (FLIGHT.least + FLIGHT.perPanel * Math.hypot(tx - fx, tz - fz)) * anticipation / ANTICIPATION;
   };
   // Where a foot stands: its keys, and those it still holds after tapping elsewhere. One foot covers one
   // key, or two across a corner: Left or Right with Up or Down. A hold out of its reach is let go of for good.

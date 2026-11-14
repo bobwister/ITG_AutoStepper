@@ -3,7 +3,7 @@
 // Notes scroll upward onto the receptors, as in the game. All arrows are drawn
 // from vector shapes here and cached as sprites.
 
-import { isDown, padMotion } from "./pad.js";
+import { ANTICIPATION, isDown, padMotion } from "./pad.js";
 import { TECH_COLORS } from "./techniques.js";
 
 export const ROWS_PER_BEAT = 48;
@@ -127,7 +127,9 @@ const VOICE_BAR = 7;
 const VOICE_STEP = VOICE_BAR + 2;
 const VOICES_WIDTH = VOICE_ORDER.length * VOICE_STEP;
 // What must fit beside the lanes: the position readout and the measure numbers on the left,
-// the technique tags on the right.
+// the technique tags on the right. Short of room, the lanes keep the tags and come closer to the left edge:
+// down to 168 px, for the grid badge, the voices and the measure numbers, the readout on two lines. The robot
+// beside them leaves that much (the last term of .pip's width in style.css).
 const READOUT_WIDTH = 228;
 const TAGS_WIDTH = 90;
 // How fast a key of the pad goes off when the foot leaves it: gone by the time a mine arrives.
@@ -135,6 +137,8 @@ const PAD_HALF_LIFE_MS = 40;
 // In play, the pad and its robot are shown this many seconds ahead of the music: a foot is seen pressing
 // its key on the note, not just after it. Stopped, they show the marker's moment exactly.
 const PAD_LEAD = 0.02;
+// Step by step, the marker is this close to a step's moment to be on it: the next step is the one after.
+const ON_STEP = 1e-4;
 
 // The clap on the notes: noise around 2.2 kHz, in three quick bursts and a tail, like hands. The former
 // 10 ms beep lay 6 dB under a mastered song in its own band (SPIDER, ITL Online 2026 Unlocks); this one
@@ -206,8 +210,11 @@ export class Playfield {
     this.sprites = new Map();
     this.flashes = [0, 0, 0, 0];
     this.padSpans = [[], [], [], []];
-    // Where each foot stands, for the 3D robot: see padMotion.
+    // Where each foot stands, for the 3D robot: see padMotion. How early a foot sets off for its next keys, in seconds.
     this.padSteps = { l: [], r: [] };
+    this.anticipation = ANTICIPATION;
+    // Step by step (playStep): the way from one step to another the marker is on, null otherwise.
+    this.stepping = null;
     this.padLights = [0, 0, 0, 0];
     this.padSecond = 0;
     this.padTime = performance.now();
@@ -230,6 +237,7 @@ export class Playfield {
     // Playing: the audio source is left alone, so changing chart doesn't cut the music.
     // The playback clock is audio-driven, so only the notes and timing are swapped under it.
     const second = this.playing ? this.currentSecond() : null;
+    this.stepping = null;
     this.rows = new Map(rows.map(([row, line]) => [row, line]));
     this.voices = voices || null;
     this.timing = timing;
@@ -276,9 +284,17 @@ export class Playfield {
   _placeFeet() {
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
     const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
-      this.report && this.report.hold_switches);
+      this.report && this.report.hold_switches, this.anticipation);
     this.padSpans = motion.spans;
     this.padSteps = motion.steps;
+  }
+
+  /** How early a foot sets off from Left for Down, in seconds (pad.js's padMotion): the pad and the robot follow. */
+  setAnticipation(seconds) {
+    if (seconds === this.anticipation) return;
+    this.anticipation = seconds;
+    this._placeFeet();
+    this.dirty = true;
   }
 
   setTiming(timing) {
@@ -551,14 +567,66 @@ export class Playfield {
     if (this.playing && this.audioCtx) {
       return this.startSecond + (this.audioCtx.currentTime - this.startContextTime) * this.rate;
     }
+    // Step by step, the second itself: it goes on through a stop, where the beat waits. Unless the marker was moved since.
+    if (this.stepping && this.stepping.beat === this.cursorBeat) return this.stepping.second;
     return this.timing.beatToSec(this.cursorBeat);
+  }
+
+  /** The seconds of the chart's steps, in order: its rows with arrows, and the steps back of hold switches, which have no note. */
+  stepSeconds() {
+    const rows = new Set(this.sortedRows.filter((row) => /[124]/.test(this.rows.get(row))));
+    for (const [row] of this.report?.hold_switches || []) rows.add(row);
+    return [...rows].sort((a, b) => a - b).map((row) => this.timing.beatToSec(row / ROWS_PER_BEAT));
+  }
+
+  /**
+   * Step by step: the dance from the marker to the next step of the chart (`direction` 1), or back to the previous
+   * one (-1), as fast as it is played at this rate, the arrows scrolling along, without the music. Asked again on
+   * its way, it goes on to the step after the one it was heading for. False if there is no step that way.
+   */
+  playStep(direction) {
+    if (this.playing) this.pause();
+    const now = this.currentSecond();
+    // Still on its way there, unless the marker was moved since.
+    const going = this.stepping?.beat === this.cursorBeat && this.stepping.direction === direction;
+    const from = going ? this.stepping.to : now;
+    const steps = this.stepSeconds();
+    const to = direction > 0 ? steps.find((second) => second > from + ON_STEP) : steps.findLast((second) => second < from - ON_STEP);
+    if (to === undefined) {
+      this._warn(direction > 0 ? "Plus de pas après le repère" : "Aucun pas avant le repère");
+      return false;
+    }
+    this.stepping = { direction, to, second: now, time: performance.now(), beat: this.cursorBeat };
+    this.dirty = true;
+    return true;
+  }
+
+  // The marker on its way, step by step, at this time of the page: on the step at the end.
+  _step(time) {
+    const step = this.stepping;
+    // Played, scrolled or sought meanwhile: the marker is where that put it.
+    if (this.playing || this.cursorBeat !== step.beat) {
+      this.stepping = null;
+      return;
+    }
+    // From the last frame on, at the rate of now: a new rate takes over from there.
+    const second = step.second + step.direction * ((time - step.time) / 1000) * this.rate;
+    step.time = time;
+    const done = step.direction > 0 ? second >= step.to : second <= step.to;
+    step.second = done ? step.to : second;
+    this.cursorBeat = Math.max(0, this.timing.secToBeat(step.second));
+    step.beat = this.cursorBeat;
+    if (done) this.stepping = null;
+    this.dirty = true;
   }
 
   async play() {
     if (this.playing) return;
     if (!this.buffer) { this._warn("Audio en cours de chargement…"); return; }
     await this.audioCtx.resume();
-    const start = this.timing.beatToSec(this.cursorBeat);
+    // From the marker, or where step by step has got to: it is over.
+    const start = this.currentSecond();
+    this.stepping = null;
     const leadIn = Math.max(0, -start);
     this.source = this.audioCtx.createBufferSource();
     this.source.buffer = this.buffer;
@@ -875,7 +943,11 @@ export class Playfield {
 
   _frame() {
     requestAnimationFrame(() => this._frame());
-    if (!this.active) return;
+    if (!this.active) {
+      this.stepping = null;
+      return;
+    }
+    if (this.stepping) this._step(performance.now());
     let nowBeat = this.cursorBeat;
     if (this.playing) {
       const second = this.currentSecond();
@@ -888,7 +960,7 @@ export class Playfield {
     } else if (this.flashes.some((v) => v > 0.01)) {
       this.dirty = true;
     }
-    const shownSecond = this.playing ? this.currentSecond() : this.timing.beatToSec(this.cursorBeat);
+    const shownSecond = this.currentSecond();
     this.padSecond = shownSecond + (this.playing ? PAD_LEAD : 0);
     this._updatePad(this.padSecond);
     if (this.callbacks.onTick) this.callbacks.onTick(shownSecond);
@@ -1191,12 +1263,15 @@ export class Playfield {
     ctx.font = "13px Bahnschrift, Segoe UI, sans-serif";
     ctx.textAlign = "left";
     const measure = Math.floor(nowBeat / 4) + 1;
-    const readout = `Mesure ${measure}  ·  temps ${(nowBeat % 4 + 1).toFixed(2)}  ·  ${formatTime(second)}`;
+    const where = `Mesure ${measure}  ·  temps ${(nowBeat % 4 + 1).toFixed(2)}`;
+    let lines = [`${where}  ·  ${formatTime(second)}`];
+    // Too long for the room left of the lanes: the time under the rest.
+    if (16 + ctx.measureText(lines[0]).width > this.fieldLeft) lines = [where, formatTime(second)];
     // On its own backing: the voice columns can pass behind it.
     ctx.fillStyle = "rgba(3, 6, 13, 0.85)";
-    ctx.fillRect(8, this.height - 26, ctx.measureText(readout).width + 8, 20);
+    ctx.fillRect(8, this.height - 10 - 16 * lines.length, Math.max(...lines.map((line) => ctx.measureText(line).width)) + 8, 4 + 16 * lines.length);
     ctx.fillStyle = "#8399b4";
-    ctx.fillText(readout, 12, this.height - 16);
+    lines.forEach((line, i) => ctx.fillText(line, 12, this.height - 16 * (lines.length - i)));
     // The hint only appears where it can't overlap the lanes.
     if (!this.playing && this.width - this.fieldLeft - this.fieldWidth > 340) {
       ctx.textAlign = "right";

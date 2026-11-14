@@ -611,7 +611,8 @@ async def check_robot3d_v2(page: Page, out: Path) -> None:
 
 
 async def check_robot_style(page: Page, out: Path) -> None:
-    """How the 3D robot plays: AUTO from the chart, or by hand, from grazing the pad to knees up, from the middle of the keys to their edge."""
+    """How the 3D robot plays: AUTO from the chart, or by hand, from knees up to grazing the pad, from the middle of the keys
+    to their edge; and how early a foot sets off for its next keys."""
     robot = "window.__autostepper.robot3d"
     panel = "document.getElementById('pip-style-panel')"
     sliders = "[...document.querySelectorAll('.pip-style .slider')].map((b) => [b.dataset.key, b.classList.contains('auto'), b.querySelector('.value').textContent])"
@@ -622,23 +623,43 @@ async def check_robot_style(page: Page, out: Path) -> None:
     await page.click("#pip-style")
     expect(not await page.eval(f"{panel}.hidden") and await page.eval("document.getElementById('pip-style').getAttribute('aria-expanded')") == "true", "style opened")
     shown = await page.eval(sliders)
-    expect(all(auto and value.startswith("≈") for _, auto, value in shown), f"AUTO by default, from the chart {shown}")
+    expect(all(auto and value.startswith("≈") for key, auto, value in shown if key != "anticipation"), f"AUTO by default, from the chart {shown}")
     expect("niveau" in await page.eval("document.getElementById('pip-style-source').textContent"), "AUTO says what it reads")
+    # In a window 1280 px wide, the robot shows, and none of its texts loses its end: they wrap instead.
+    cut = """(() => {
+      const bpm = document.getElementById('profile-bpm'), hidden = bpm.hidden;
+      bpm.hidden = false;
+      const pip = document.getElementById('pip');
+      const texts = '.pip-title, .pip-3d, .profile-option, .step-button, .profile-bpm span, .pip-style .slider-top > *, .pip-style .slider-hint span';
+      const cut = pip.getBoundingClientRect().width ? [...pip.querySelectorAll(texts)].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 0.5).map((e) => e.textContent.trim()) : null;
+      bpm.hidden = hidden;
+      return cut;
+    })()"""
+    for height in (720, 800):
+        await page.send("Emulation.setDeviceMetricsOverride", width=1280, height=height, deviceScaleFactor=1, mobile=False)
+        await asyncio.sleep(0.5)
+        found = await page.eval(cut)
+        expect(found == [], f"1280 x {height}: the robot whole, its texts too {found}")
+    await page.send("Emulation.clearDeviceMetricsOverride")
+    await asyncio.sleep(0.5)
     auto = await page.eval(f"({{ ...{robot}.style }})")
+    # The feet's height reads the other way round from the robot's lift: the higher, the lower the feet.
+    low = next(value for key, _, value in shown if key == "low")
+    expect(abs(auto["lift"] - (1 - int(low.strip("≈ %")) / 100)) < 1e-9, f"the feet as low as the slider says ({low}, lift {auto['lift']})")
 
-    async def by_hand(lift: int, centre: int) -> None:
+    async def by_hand(low: int, centre: int) -> None:
         await page.eval(f"""(() => {{
-          for (const [key, value] of [['lift', {lift}], ['centre', {centre}]]) {{
+          for (const [key, value] of [['low', {low}], ['centre', {centre}]]) {{
             const input = document.querySelector(`.pip-style .slider[data-key="${{key}}"] input`);
             input.value = value;
             input.dispatchEvent(new Event('input'));
           }}
         }})()""")
-        await page.wait(f"{robot}.style.lift === {lift / 100} && {robot}.style.centre === {centre / 100}", 3, f"robot playing at {lift} / {centre}")
+        await page.wait(f"{robot}.style.lift === {1 - low / 100} && {robot}.style.centre === {centre / 100}", 3, f"robot playing at {low} / {centre}")
 
     # As far in as can be, grazing the pad: the sole on its key by a centimetre, and its feet hardly up.
-    await by_hand(0, 100)
-    expect(not any(auto for _, auto, _ in await page.eval(sliders)), "a slider moved is set by hand")
+    await by_hand(100, 100)
+    expect(not any(auto for key, auto, _ in await page.eval(sliders) if key != "anticipation"), "a slider moved is set by hand")
     found = await robot_on_keys(page)
     print("  robot in, low:", {key: found[key] for key in ("notes", "shallowestMm", "deepestMm")}, "highest flight", round(await page.eval(highest), 4))
     expect(not found["mismatches"] and not found["offKey"], "in, low: still on the lit keys, and only there")
@@ -648,7 +669,7 @@ async def check_robot_style(page: Page, out: Path) -> None:
     expect(freeing and all(0.0599 <= lift < 0.1 for lift in freeing), f"low: 6 cm up all the same to free a key for the other foot ({len(freeing)} flights, {max(freeing or [0]):.3f} m at most)")
     await shot(page, out / "04f_robot_style_in_low.png")
     # In the middle of the keys, knees up: 20 cm at most.
-    await by_hand(100, 0)
+    await by_hand(0, 0)
     found = await robot_on_keys(page)
     top = await page.eval(highest)
     print("  robot out, high:", {key: found[key] for key in ("notes", "shallowestMm", "deepestMm")}, "highest flight", round(top, 4))
@@ -657,13 +678,91 @@ async def check_robot_style(page: Page, out: Path) -> None:
     expect(0.15 < top <= 0.2, f"high: knees up, 20 cm at most ({top:.3f} m)")
     await shot(page, out / "04g_robot_style_out_high.png")
     stored = await page.eval("JSON.parse(localStorage.getItem('autostepper.dancestyle.v1'))")
-    expect(stored == {"lift": 100, "centre": 0, "autoLift": False, "autoCentre": False}, f"style remembered {stored}")
+    expect(stored == {"low": 0, "centre": 0, "anticipation": None, "autoLow": False, "autoCentre": False}, f"style remembered {stored}")
     # Back to AUTO: as before.
-    for key in ("lift", "centre"):
+    for key in ("low", "centre"):
         await page.click(f'.pip-style .slider[data-key="{key}"] .auto')
     await page.wait(f"{robot}.style.lift === {auto['lift']} && {robot}.style.centre === {auto['centre']}", 3, "back to AUTO")
+
+    # Anticipation: the default, then a foot setting off earlier by hand, still on the lit keys only.
+    field = "window.__autostepper.field"
+    anticipation = '.pip-style .slider[data-key="anticipation"]'
+    default = await page.eval("import('/static/pad.js').then((pad) => pad.ANTICIPATION)")
+    shown = await page.eval(f"[document.querySelector('{anticipation} .value').textContent, document.querySelector('{anticipation} .auto').classList.contains('on')]")
+    expect(await page.eval(f"{field}.anticipation") == default and shown == [f"{round(default * 1000)} ms", True], f"anticipation by default {shown}")
+    # Time in the air between two keys, summed over the chart.
+    flights = f"['l', 'r'].reduce((sum, foot) => sum + {field}.padSteps[foot].slice(1).reduce((s, step, i) => s + step.down - {field}.padSteps[foot][i].up, 0), 0)"
+    before = await page.eval(flights)
+    await page.eval(f"(() => {{ const input = document.querySelector('{anticipation} input'); input.value = 300; input.dispatchEvent(new Event('input')); }})()")
+    await page.wait(f"{field}.anticipation === 0.3 && {robot}.steps === {field}.padSteps", 3, "anticipation by hand: 300 ms")
+    after = await page.eval(flights)
+    expect(after > before, f"the feet set off earlier: {before:.1f} s in the air, {after:.1f} s at 300 ms")
+    found = await robot_on_keys(page)
+    expect(not found["mismatches"] and not found["offKey"], "early: still on the lit keys, and only there")
+    expect(await page.eval("JSON.parse(localStorage.getItem('autostepper.dancestyle.v1')).anticipation") == 300, "anticipation remembered")
+    await page.click(f"{anticipation} .auto")
+    await page.wait(f"{field}.anticipation === {default}", 3, "back to the default anticipation")
+    expect(await page.eval(flights) == before, "the feet as before")
     await page.eval(f"{panel}.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Escape', bubbles: true }}))")
     expect(await page.eval(f"{panel}.hidden"), "Escape closes the style")
+
+
+async def check_step_mode(page: Page, out: Path) -> None:
+    """Step by step: the robot's way to the next step, or back to the previous one, as fast as it is played, the arrows along."""
+    field = "window.__autostepper.field"
+    robot = "window.__autostepper.robot3d"
+    steps = await page.eval(f"{field}.stepSeconds()")
+    expect(len(steps) > 100 and steps == sorted(steps), f"the chart's steps, in order ({len(steps)})")
+    found_at = await page.eval(f"{field}.cursorBeat")
+    # Steps far enough apart to watch the way between them: a quarter of a second at least.
+    first = next(i for i in range(20, len(steps) - 4) if min(b - a for a, b in zip(steps[i:i + 4], steps[i + 1:i + 4])) >= 0.25)
+    a, b, c, d = steps[first:first + 4]
+
+    async def ride(*buttons: str) -> list:
+        """Clicks these buttons a few frames apart, then each frame until the marker stops: [ms, second, beat]."""
+        return await page.eval(f"""new Promise((done) => {{
+          const f = {field}, seen = [], begin = performance.now(), buttons = {json.dumps(list(buttons))};
+          const look = () => {{
+            if (buttons.length) document.getElementById(buttons.shift()).click();
+            seen.push([performance.now() - begin, f.currentSecond(), f.cursorBeat]);
+            if (f.stepping || buttons.length) requestAnimationFrame(look); else done(seen);
+          }};
+          look();
+        }})""")
+
+    await page.eval(f"{field}.seekSecond({(a + b) / 2}); true")
+    await asyncio.sleep(0.2)
+    start = await page.eval(f"{field}.currentSecond()")
+    seen = await ride("step-next")
+    (t1, s1, b1), (t2, s2, b2) = seen[1], seen[-2]
+    speed = (s2 - s1) / ((t2 - t1) / 1000)
+    expect(len(seen) > 5 and 0.9 < speed < 1.1 and b2 > b1, f"as fast as the song plays ({speed:.3f} s of song per second over {len(seen)} frames), the arrows along")
+    expect(all(start - 1e-9 <= second <= b + 1e-9 for _, second, _ in seen), "from the marker to the next step, not beyond")
+    await asyncio.sleep(0.1)
+    end = await page.eval(f"[{field}.currentSecond(), {robot}?.second ?? null]")
+    expect(abs(end[0] - b) < 1e-6, f"stopped on the next step {end[0]:.4f} / {b:.4f}")
+    expect(end[1] is None or abs(end[1] - b) < 1e-6, "the robot shows that very moment")
+    await shot(page, out / "04h_robot_step.png")
+
+    # Asked again on its way: on to the step after.
+    seen = await ride("step-next", "step-next")
+    expect(abs(seen[-1][1] - d) < 1e-6 and all(b - 1e-9 <= second <= d + 1e-9 for _, second, _ in seen), "two clicks, two steps")
+    seen = await ride("step-prev")
+    seconds = [second for _, second, _ in seen]
+    expect(abs(seconds[-1] - c) < 1e-6 and seconds == sorted(seconds, reverse=True) and len(set(seconds)) > 3, "back to the previous step, the way back")
+    # Moved meanwhile: the marker stays where it was put.
+    await page.click("#step-next")
+    await page.eval(f"{field}.moveBeats(4); true")
+    beat = await page.eval(f"{field}.cursorBeat")
+    await asyncio.sleep(0.4)
+    expect(await page.eval(f"{field}.cursorBeat") == beat and not await page.eval(f"{field}.stepping"), "moved on its way: it stops there")
+    # Past the last step: nothing to go to, and said so.
+    await page.eval(f"{field}.seekSecond({steps[-1] + 1}); true")
+    await page.click("#step-next")
+    expect(not await page.eval(f"{field}.stepping") and await page.eval("document.getElementById('field-toast').textContent") == "Plus de pas après le repère",
+           "no step after the last one, said so")
+    # Back where it was, for what comes next.
+    await page.eval(f"(() => {{ const f = {field}; f.cursorBeat = {found_at}; f.dirty = true; return true; }})()")
 
 
 async def check_robot3d(page: Page, out: Path) -> None:
@@ -690,6 +789,7 @@ async def check_robot3d(page: Page, out: Path) -> None:
     print("  robot ankles:", ankles)
     expect(ankles["model"] == "v1" and ankles["notes"] > 100 and not ankles["off"], "on each note, the legs bring the ankle where the foot needs it")
     await check_robot_style(page, out)
+    await check_step_mode(page, out)
 
     # In play, it dances.
     await page.click("#btn-play")
@@ -801,7 +901,7 @@ async def check_player_profile(page: Page, out: Path) -> None:
     await page.wait(f"{feet} !== {json.dumps(reference)}", 15, "the feet follow the profile")
     expect(not await page.eval("document.getElementById('profile-bpm').hidden"), "BPM limits for Double Step")
     expect(await page.eval(f"[({limit})('profile-ds-min'), ({limit})('profile-ja-max')]") == ["120", "120"], "limits by default")
-    expect("DS en 16th à 120 BPM ou moins" in await page.eval("document.getElementById('profile-note').textContent"), "the note says what the limits do")
+    expect("deviennent des double steps" in await page.eval("document.querySelector('#profile-bpm label').title"), "the limits say what they do")
 
     await type_limit("profile-ds-min", "10000")
     await page.wait(f"{field}.report.tech.crossovers === 0", 15, "no speed left to play crossovers at")
@@ -833,7 +933,7 @@ async def check_player_profile(page: Page, out: Path) -> None:
 
     await type_limit("profile-ds-min", "")
     await page.wait(f"{feet} === {json.dumps(reference)}", 15, "no DS BPM Min and the JA BPM Max of Tech: the reference reading")
-    expect("XO et SS joués à toute vitesse" in await page.eval("document.getElementById('profile-note').textContent"), "the note says so")
+    expect(await page.eval("window.__autostepper.state.profile.dsBpmMin") is None, "an empty limit is no limit")
 
     await type_limit("profile-ds-min", "120")
     await type_limit("profile-ja-max", "120")
@@ -856,7 +956,7 @@ async def check_player_profile(page: Page, out: Path) -> None:
     await page.wait(f"{feet} === {json.dumps(engine)}", 15, "Engine shows the game's feet")
     expect("KS" not in await page.eval(tags), "no kick switch: the game doesn't count them")
     expect(await page.eval("document.getElementById('profile-bpm').hidden"), "no BPM limits for Engine")
-    expect("ITGmania" in await page.eval("document.getElementById('profile-note').textContent"), "the note says whose reading it is")
+    expect("ITGmania" in await page.eval("document.getElementById('tech-source').textContent"), "the techniques say whose reading it is")
     expect(await page.eval("document.getElementById('tech-profile').textContent") == "Engine", "the techniques say whose they are")
     await asyncio.sleep(0.4)
     await page.screenshot(out / "08b_profile_engine.png")
