@@ -1454,29 +1454,6 @@ function bindEditor() {
   for (const button of document.querySelectorAll("[data-action]")) {
     button.addEventListener("click", () => field.applyAction(button.dataset.action));
   }
-  $("edit-meter").addEventListener("change", scheduleSave);
-  const songMeta = async () => {
-    const songId = state.editSongId;
-    if (!songId) return;
-    const body = { title: $("edit-title").value, subtitle: $("edit-subtitle").value, artist: $("edit-artist").value };
-    try {
-      await postJson(`/api/songs/${songId}/metadata`, body);
-      Object.assign(state.detail, body);
-      refreshState();
-    } catch (error) { toast(`Enregistrement impossible : ${error.message}`, "error"); }
-  };
-  for (const id of ["edit-title", "edit-subtitle", "edit-artist"]) $(id).addEventListener("change", songMeta);
-  $("edit-description").addEventListener("change", scheduleSave);
-  $("edit-credit").addEventListener("change", async () => {
-    const credit = $("edit-credit").value;
-    // Generated charts share one credit; in an opened simfile, each has its own.
-    if (state.detail.source === "simfile") {
-      await postJson(`/api/songs/${state.editSongId}/metadata`, { credit, slot: state.editSlot });
-      state.detail.chart_data[state.editSlot].credit = credit;
-    } else {
-      await postJson(`/api/songs/${state.editSongId}/metadata`, { credit });
-    }
-  });
   $("timeline").addEventListener("pointerdown", (e) => {
     const seek = (event) => {
       const rect = $("timeline").getBoundingClientRect();
