@@ -1114,6 +1114,8 @@ export class Playfield {
     const nowRow = nowBeat * ROWS_PER_BEAT;
     for (const hold of this.holds) {
       if (hold.tail / ROWS_PER_BEAT < firstBeat || hold.head / ROWS_PER_BEAT > lastBeat) continue;
+      // Like the arrows, a hold that the playhead has passed stays hidden while playing.
+      if (this.playing && nowRow > hold.tail) continue;
       this._drawHold(hold, nowBeat, this.playing && nowRow >= hold.head && nowRow <= hold.tail);
     }
 

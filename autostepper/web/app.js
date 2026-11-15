@@ -1125,6 +1125,9 @@ function loadChartIntoEditor(slot) {
   });
   renderVoicesOption();
   $("edit-meter").value = data.meter;
+  $("edit-title").value = detail.title || "";
+  $("edit-subtitle").value = detail.subtitle || "";
+  $("edit-artist").value = detail.artist || "";
   $("edit-description").value = data.description || "";
   $("edit-credit").value = data.credit || detail.credit || "";
   fillTiming();
@@ -1452,6 +1455,17 @@ function bindEditor() {
     button.addEventListener("click", () => field.applyAction(button.dataset.action));
   }
   $("edit-meter").addEventListener("change", scheduleSave);
+  const songMeta = async () => {
+    const songId = state.editSongId;
+    if (!songId) return;
+    const body = { title: $("edit-title").value, subtitle: $("edit-subtitle").value, artist: $("edit-artist").value };
+    try {
+      await postJson(`/api/songs/${songId}/metadata`, body);
+      Object.assign(state.detail, body);
+      refreshState();
+    } catch (error) { toast(`Enregistrement impossible : ${error.message}`, "error"); }
+  };
+  for (const id of ["edit-title", "edit-subtitle", "edit-artist"]) $(id).addEventListener("change", songMeta);
   $("edit-description").addEventListener("change", scheduleSave);
   $("edit-credit").addEventListener("change", async () => {
     const credit = $("edit-credit").value;

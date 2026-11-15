@@ -249,8 +249,8 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .chart-tab b { font-size: 17px; font-variant-numeric: tabular-nums; }
 .chart-tab.active { background: var(--c); color: #03121a; box-shadow: 0 0 13px color-mix(in srgb, var(--c) 60%, transparent); }
 .chart-tab[data-slot="Hard"].active { color: #fff; }
-.edit-meta { display: flex; gap: 8px; margin-left: auto; flex: 1; max-width: 560px; }
-.edit-meta .field { flex: 1; }
+.edit-meta { display: flex; gap: 8px; margin-left: auto; flex: 1 1 520px; }
+.edit-meta .field { flex: 1 1 0; min-width: 90px; }
 .edit-meta .field.tiny { flex: none; width: 62px; }
 
 .edit-left { grid-area: left; overflow-y: auto; padding: 10px; }

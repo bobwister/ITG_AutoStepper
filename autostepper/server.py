@@ -86,6 +86,7 @@ class SongEntry:
     reports: dict[str, dict] = field(default_factory=dict)
     title: str = ""
     artist: str = ""
+    subtitle: str = ""
     credit: str = "AutoStepper"
     exported_to: str = ""
     # Where the file was loaded from. Unknown for a drop: a browser doesn't give the path.
@@ -207,6 +208,7 @@ class ChartPayload(BaseModel):
 class MetadataPayload(BaseModel):
     title: Optional[str] = None
     artist: Optional[str] = None
+    subtitle: Optional[str] = None
     credit: Optional[str] = None
     slot: Optional[str] = None  # the credit of this chart only, as opened simfiles have one per chart
 
@@ -256,7 +258,7 @@ def _summary(entry: SongEntry) -> dict:
     return {
         "id": entry.id, "name": entry.name, "status": entry.status,
         "progress": round(entry.progress, 3), "label": entry.label, "error": entry.error,
-        "title": entry.title, "artist": entry.artist,
+        "title": entry.title, "subtitle": entry.subtitle, "artist": entry.artist,
         "bpm": analysis.bpm if analysis else None,
         "duration": analysis.duration if analysis else None,
         "charts": [{"slot": slot, "meter": chart.meter} for slot, chart in entry.charts.items()],
@@ -504,6 +506,7 @@ def _open_simfile(path: Path, source: Optional[Path] = None) -> SongEntry:
     entry.has_audio = music is not None
     entry.title = song.title or path.stem
     entry.artist = song.artist
+    entry.subtitle = song.tags.get("SUBTITLE", "")
     entry.credit = song.tags.get("CREDIT", "")
     session.tasks.put(_simfile_task(entry, song, entry.path if entry.has_audio else None))
     return entry
@@ -565,6 +568,7 @@ def _export(entry: SongEntry, output_dir: Path) -> Path:
         song = entry.song
         song.tags["TITLE"] = entry.title
         song.tags["ARTIST"] = entry.artist
+        song.tags["SUBTITLE"] = entry.subtitle
         if entry.has_audio:
             song.tags["MUSIC"] = music_name
         # Saving over a simfile can replace someone's work: the first version stays
@@ -578,6 +582,7 @@ def _export(entry: SongEntry, output_dir: Path) -> Path:
         song = generate.build_song(entry.analysis, charts)
         song.tags["TITLE"] = entry.title
         song.tags["ARTIST"] = entry.artist
+        song.tags["SUBTITLE"] = entry.subtitle
         song.tags["MUSIC"] = music_name
         song.tags["CREDIT"] = entry.credit
     simfile.save(song, target)
@@ -942,6 +947,8 @@ def change_metadata(song_id: str, payload: MetadataPayload) -> dict:
         entry.title = payload.title
     if payload.artist is not None:
         entry.artist = payload.artist
+    if payload.subtitle is not None:
+        entry.subtitle = payload.subtitle
     if payload.credit is not None:
         if payload.slot is not None:
             if payload.slot not in entry.charts:
