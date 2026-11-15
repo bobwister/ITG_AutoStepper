@@ -577,13 +577,17 @@ def test_adjacent_jump_in_a_stream_is_a_bracket():
     assert feet_of(chart_from("L D D D LU U U U L"))[4] == "G"
 
 
-def test_pair_ending_on_a_hold_head_is_not_forced_into_a_footswitch():
+@pytest.mark.parametrize("head", ["0200", "0400"])
+def test_pair_ending_on_a_hold_head_is_not_forced_into_a_footswitch(head):
     # The foot on the head must stay there, so the next arrow belongs to the other foot.
     chart = simfile.Chart()
-    for row, line in ((192, "0001"), (204, "1000"), (216, "0100"), (228, "0400"), (252, "1300"), (264, "0010")):
+    for row, line in ((192, "0001"), (204, "1000"), (216, "0100"), (228, head), (252, "1300"), (264, "0010")):
         chart.rows[row] = line
     _, rows, _ = parity.analyze(chart, TIMING_140)
-    assert not any(row.stream_repeat for row in rows)
+    if head == "0200":
+        # A hold pins its foot: the pair is left to the engine's costs. A roll pins none, the feet take turns on it,
+        # and a footswitch onto its head would have the left foot play Left right after, a double step under it.
+        assert not any(row.stream_repeat for row in rows)
     assert feet_of(chart)[3:5] == ["D", "G"]
 
 
@@ -2471,3 +2475,219 @@ def test_a_crossover_after_a_toe_tap_beside_a_hold_is_labelled():
     assert annotations[-1] == ["XO"]
     _, as_the_game = parity.tech_counts(rows, parity.FOOTSWITCH_CUTOFF, engine=True)
     assert as_the_game[-1] == []
+
+
+
+# Measures 70 to 75 of GOCHA GOCHA Ensemble (ITL Online 2026, Challenge 13, BR+ FS+ XO BU(32nds), 150 BPM), as
+# numbered by the editor, from row 0 of measure 70, with measure 76 after them, as read by a player. A roll is tapped
+# all along, so a foot never plays two notes in a row under it: at measure 70 beat 3, Right rolled by the right foot,
+# Left with the left one, the right foot taps the roll again at 3.50, and Down with the left foot as the roll ends, no
+# double step. Measures 71, 74 and 75 are the same, the last two on Left. At measure 73 beat 3, Right rolled, Down with
+# the left foot, a tap of the roll, Down with the left foot again rather than a bracket tap of the right one, then the
+# right foot on the roll of Down (FS), Up, a tap of Down, Up, the right foot on the roll of Up (FS), Left, a tap of Up,
+# Left: the feet alternate in 16ths all along.
+GOCHA_70_TO_76 = ((49, "0M00"), (54, "MM00"), (60, "0M00"), (66, "0M00"), (72, "0M00"), (78, "0M00"), (84, "0M00"),
+                  (90, "0M00"), (96, "0004"), (108, "1000"), (132, "0103"), (144, "0010"), (156, "1000"),
+                  (168, "0100"), (180, "0100"), (192, "0004"), (204, "1000"), (228, "0103"), (240, "0010"),
+                  (252, "1000"), (264, "0100"), (276, "0100"), (288, "0001"), (300, "1000"), (312, "0010"),
+                  (324, "1000"), (336, "0100"), (348, "1000"), (360, "0010"), (372, "1000"), (384, "0001"),
+                  (396, "0010"), (408, "0100"), (420, "1000"), (432, "0001"), (444, "0100"), (456, "0010"),
+                  (468, "0100"), (480, "0001"), (492, "1000"), (504, "0100"), (516, "1000"), (528, "0010"),
+                  (540, "1000"), (552, "0001"), (564, "0010"), (576, "0100"), (588, "1000"), (600, "0001"),
+                  (612, "0100"), (624, "0010"), (636, "0100"), (648, "0001"), (660, "1000"), (672, "0004"),
+                  (684, "0100"), (708, "0103"), (720, "0400"), (732, "0010"), (756, "0310"), (768, "0040"),
+                  (780, "1000"), (804, "1030"), (816, "0001"), (840, "0001"), (864, "4000"), (876, "0001"),
+                  (900, "3100"), (912, "0010"), (924, "0001"), (936, "0100"), (948, "0100"), (960, "4000"),
+                  (972, "0001"), (996, "3100"), (1008, "0010"), (1020, "0001"), (1032, "0100"), (1044, "0100"),
+                  (1056, "1000"), (1068, "0001"), (1080, "0100"), (1092, "0001"), (1104, "0010"), (1116, "0001"),
+                  (1128, "0100"), (1140, "0001"), (1152, "1000"), (1164, "0100"), (1176, "0010"), (1188, "0001"),
+                  (1200, "1000"), (1212, "0010"), (1224, "0100"), (1236, "0010"), (1248, "1000"), (1260, "0001"),
+                  (1272, "0100"), (1284, "0001"), (1296, "0010"), (1308, "0001"), (1320, "1000"), (1332, "0100"))
+GOCHA_70_FEET = ('D G G D G D G D G G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G D G G D '
+                 'G G D G G D D G D D G D G D G D D G D G D G D G D G D G D').split()
+GOCHA_70_TECH = {180: ['FS'], 276: ['FS'], 720: ['FS'], 768: ['FS'], 948: ['FS'], 1044: ['FS']}
+# The taps on the rolls, which have no note: {row: (column, foot, techniques)}.
+GOCHA_70_TAPS = {120: (3, 'D', []), 216: (3, 'D', []), 696: (3, 'D', []), 744: (1, 'D', []), 792: (2, 'D', []),
+                 888: (0, 'G', []), 984: (0, 'G', [])}
+
+# Measures 16 to 19 of MIND (Maxx Simz #3, Challenge 12, 125 BPM), from row 0 of measure 16, as read by a player. In 17
+# and 18, a stream in 8ths under rolls of Down and Up, the right foot on the roll tapping it between the notes of the
+# left one: no double step.
+MIND_16_TO_19 = ((0, "0100"), (12, "0010"), (24, "0100"), (36, "1000"), (48, "0010"), (60, "0100"), (72, "0010"),
+                 (84, "1000"), (96, "0001"), (108, "0010"), (120, "0100"), (132, "1000"), (144, "0001"), (156, "0100"),
+                 (168, "0010"), (180, "1000"), (192, "0400"), (204, "0010"), (228, "1000"), (252, "0310"),
+                 (264, "0001"), (276, "1000"), (288, "0040"), (300, "0100"), (324, "1000"), (348, "0130"),
+                 (360, "0001"), (372, "1000"), (384, "0400"), (396, "0010"), (420, "1000"), (444, "0310"),
+                 (456, "0001"), (468, "1000"), (480, "0040"), (492, "0100"), (516, "1000"), (540, "0130"),
+                 (552, "0001"), (564, "1000"), (576, "0200"), (600, "0320"), (624, "0032"), (648, "2003"),
+                 (672, "3001"), (684, "0100"), (696, "0010"), (708, "1000"), (720, "0001"), (732, "0010"),
+                 (744, "0100"), (756, "1000"))
+MIND_16_FEET = ('D G G G D G D G G G D G D G G G D G D G G G D G').split()
+MIND_16_TECH = {}
+MIND_16_TAPS = {216: (1, 'D', []), 240: (1, 'D', []), 312: (2, 'D', []), 336: (2, 'D', []), 408: (1, 'D', []),
+                432: (1, 'D', []), 504: (2, 'D', []), 528: (2, 'D', [])}
+
+# Measures 31 to 35 of MIND, from row 0 of measure 31, up to the end of the roll of measure 34, as read by a player. At
+# measure 33, Right, then [L U] a 16th later, a bracket of the left foot: a jump would send the right foot from Right to
+# Up in a 16th. Down rolled by the right foot, then [U R] [L U] [U R] three 16ths apart, brackets of the right foot, the
+# left one and the right one. On each step of the 16ths without a note, a tap of the roll: before each bracket, the
+# other foot takes the roll from the foot that has to bracket (FS), and that foot taps it once more before, so that the
+# feet alternate. Then Left with the left foot, the right one keeping the roll to its end. Measure 34 is the same,
+# mirrored. The taps are steps: from the right foot on Down to [L U] with the left foot is no footswitch.
+MIND_31_TO_35 = ((0, "0002"), (24, "1003"), (36, "0001"), (48, "1100"), (60, "0010"), (72, "0010"), (84, "0101"),
+                 (96, "0010"), (108, "0010"), (120, "1100"), (132, "0010"), (144, "0010"), (156, "0101"),
+                 (168, "0010"), (180, "0010"), (192, "2000"), (216, "3001"), (228, "1000"), (240, "0101"),
+                 (252, "0010"), (264, "0010"), (276, "1100"), (288, "0010"), (300, "0010"), (312, "0101"),
+                 (324, "0010"), (336, "0010"), (348, "1100"), (360, "0010"), (372, "0010"), (384, "0002"),
+                 (408, "1003"), (420, "0001"), (432, "1010"), (444, "0400"), (468, "0011"), (504, "1010"),
+                 (540, "0011"), (576, "2300"), (600, "3001"), (612, "1000"), (624, "0011"), (636, "0400"),
+                 (660, "1010"), (696, "0011"), (732, "1010"), (768, "0302"), (792, "1003"), (804, "0001"))
+MIND_31_FEET = ('D G D G D D G D G D G D G G D G D').split()
+# The brackets are no BR+FS: the taps of the roll are steps, so Up doesn't go from one bracket to the next one.
+MIND_31_TECH = {432: ['BR'], 468: ['BR'], 504: ['BR'], 540: ['BR'], 624: ['BR'], 660: ['BR'], 696: ['BR'],
+                732: ['BR']}
+MIND_31_TAPS = {456: (1, 'G', ['FS']), 480: (1, 'G', []), 492: (1, 'D', ['FS']), 516: (1, 'D', []),
+                528: (1, 'G', ['FS']), 552: (1, 'G', []), 564: (1, 'D', ['FS']), 648: (1, 'D', ['FS']),
+                672: (1, 'D', []), 684: (1, 'G', ['FS']), 708: (1, 'G', []), 720: (1, 'D', ['FS']), 744: (1, 'D', []),
+                756: (1, 'G', ['FS'])}
+ROLL_PASSAGES = {
+    "GOCHA GOCHA Ensemble 70-75": (GOCHA_70_TO_76, TIMING_150, 96, 1152, GOCHA_70_FEET, GOCHA_70_TECH, GOCHA_70_TAPS),
+    "MIND 17-18": (MIND_16_TO_19, TIMING_125, 192, 576, MIND_16_FEET, MIND_16_TECH, MIND_16_TAPS),
+    "MIND 33-34": (MIND_31_TO_35, TIMING_125, 384, 769, MIND_31_FEET, MIND_31_TECH, MIND_31_TAPS),
+}
+
+
+def roll_taps(rows, shift: int) -> dict:
+    """The taps on the rolls of a reading, which have no note: {row: (column, foot, techniques)}."""
+    return {at - shift: (col, "G" if part in (parity.LEFT_HEEL, parity.LEFT_TOE) else "D", tech)
+            for row in rows for at, col, part, tech in row.roll_ghosts}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("passage", ROLL_PASSAGES)
+def test_rolls_are_read_as_the_player_does(passage, mirror):
+    lines, timing, first, end, feet, tech, taps = ROLL_PASSAGES[passage]
+    chart = walk_then(mirrored_lines(lines) if mirror else lines, BRACKET_WALK)
+    counts, rows, annotations = parity.analyze(chart, timing)
+    inside = [i for i, row in enumerate(rows) if first <= row.row - 384 < end]
+    assert all(row.bracket_style for row in rows)
+    turned = swapped if mirror else (lambda f: f)
+    read = feet_of(chart, timing)
+    assert [read[i] for i in inside] == turned(feet)
+    assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == tech
+    side = {0: 3, 3: 0} if mirror else {}
+    assert roll_taps(rows, 384) == {row: (side.get(col, col), turned([foot])[0], labels)
+                                    for row, (col, foot, labels) in taps.items()}
+    assert not any(row.ghost_tech for row in rows)
+    # The footswitches with no note are counted with the others.
+    assert counts["footswitches"] == sum(t.count("FS") for t in annotations) + sum(
+        labels.count("FS") for _, _, labels in taps.values())
+
+
+@pytest.mark.parametrize("passage", ROLL_PASSAGES)
+def test_the_engine_never_taps_a_roll(passage):
+    lines, timing, *_ = ROLL_PASSAGES[passage]
+    for reading in (parity.analyze(walk_then(lines, BRACKET_WALK), timing, engine=True),
+                    parity.analyze_as_the_game(walk_then(lines, BRACKET_WALK), timing)):
+        assert not any(row.roll_ghosts for row in reading[1])
+
+
+
+TIMING_96 = simfile.Timing(offset=0.0, bpms=[(0.0, 96.0)])
+TIMING_132 = simfile.Timing(offset=0.0, bpms=[(0.0, 132.0)])
+
+# Measures 21 to 23 of Snows (Stamina RPG 8, Challenge 11, Hunter XO+ FS, 96 BPM), from row 0 of measure 21, as read by
+# a player. In measure 22, Up rolled by the left foot, and under it 8ths that the right foot plays all: Down, Right,
+# Down, Left in a crossover, Down, then Right after the roll. The left foot taps the roll a 16th after each of them, up
+# to its end: every tap that keeps the roll alive is a step, drawn as a ghost foot. The right foot taking the roll to
+# spare the crossover would tap it as it ends, then play the Right that follows, a double step: in a chart written for
+# crossovers, the crossover is the reading.
+SNOWS_21_TO_23 = ((0, "0001"), (12, "0010"), (18, "000M"), (24, "0010"), (36, "1000"), (48, "0001"), (60, "0010"),
+                  (72, "1000"), (84, "0010"), (96, "0100"), (108, "1000"), (120, "0010"), (132, "0100"), (144, "0001"),
+                  (156, "1000"), (168, "0001"), (180, "0010"), (192, "1000"), (204, "0010"), (216, "0100"),
+                  (228, "1000"), (240, "0001"), (252, "0040"), (264, "0100"), (288, "0001"), (312, "0100"),
+                  (336, "1000"), (360, "0100"), (372, "0030"), (384, "0001"), (396, "0100"), (402, "000M"),
+                  (408, "0100"), (420, "1000"), (432, "0010"), (444, "0100"), (456, "1000"), (468, "0100"),
+                  (480, "0010"), (492, "1000"), (504, "0010"), (516, "0100"), (528, "0001"), (540, "1000"),
+                  (552, "0010"), (564, "0100"))
+SNOWS_22_FEET = "D G D G D G D D D D D".split()
+SNOWS_22_TECH = {192: ["XO"], 336: ["XO"]}
+SNOWS_22_TAPS = {276: (2, "G", []), 300: (2, "G", []), 324: (2, "G", []), 348: (2, "G", []), 372: (2, "G", [])}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_foot_on_a_roll_taps_it_after_each_note_of_the_other_one(mirror):
+    lines = [(row + 384, line) for row, line in SNOWS_21_TO_23]
+    chart = chart_of(mirrored_lines(lines) if mirror else lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_96)
+    inside = [i for i, row in enumerate(rows) if 192 <= row.row - 384 < 384]
+    read = feet_of(chart, TIMING_96)
+    turned = swapped if mirror else (lambda f: f)
+    assert [read[i] for i in inside] == turned(SNOWS_22_FEET)
+    assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == SNOWS_22_TECH
+    assert roll_taps(rows, 384) == {row: (col, turned([foot])[0], labels)
+                                    for row, (col, foot, labels) in SNOWS_22_TAPS.items()}
+
+
+# Measures 45 to 48 of Transfer Orbit (Maxx Simz #3, Challenge 12, 132 BPM), from row 0 of measure 45, as read by a
+# player. In measure 46, Up rolled by the left foot, then Left as the roll ends: the right foot takes the roll a 16th
+# before (FS), and the left foot plays Left rather than the right one crossing over. The left foot keeps its hold of
+# Down to its end, the right one plays Up, then Right again at the start of measure 47, a double step in 8ths from Up to
+# Right, shorter than one of the left foot letting go of Down for Up. Measure 47 then takes turns with no crossover: the
+# search crossed the feet there on four notes in a row, and got out of it with a take of the hold of Right on its last
+# row, which hid a double step from the engine.
+TRANSFER_ORBIT_45_TO_48 = ((0, "1000"), (12, "0100"), (24, "0010"), (36, "0001"), (48, "1100"), (60, "0100"),
+                           (72, "1040"), (96, "1030"), (108, "0010"), (120, "0100"), (132, "0001"), (144, "1010"),
+                           (156, "0010"), (168, "2100"), (180, "3001"), (192, "0010"), (204, "0100"), (216, "0010"),
+                           (228, "0001"), (240, "1100"), (252, "0010"), (264, "0200"), (276, "0301"), (288, "0040"),
+                           (312, "1030"), (324, "0001"), (336, "0200"), (360, "0320"), (372, "0030"), (384, "0001"),
+                           (396, "1000"), (408, "0100"), (432, "0010"), (456, "0002"), (480, "0103"), (504, "0010"),
+                           (528, "1000"), (552, "0200"), (564, "0300"), (576, "0010"), (588, "0001"), (600, "1000"),
+                           (624, "0010"), (648, "0200"), (660, "0300"), (672, "0002"), (696, "0013"), (708, "0100"),
+                           (720, "1000"), (744, "0002"))
+# The feet from the roll of measure 46 to the end of measure 47.
+TRANSFER_ORBIT_FEET = {288: "G", 312: "G", 324: "D", 336: "G", 360: "D", 384: "D", 396: "G", 408: "D", 432: "G",
+                       456: "D", 480: "G", 504: "D", 528: "G", 552: "D"}
+
+
+def test_a_take_of_a_hold_on_its_last_row_is_no_free_way_out_of_crossovers():
+    chart = walk_then(TRANSFER_ORBIT_45_TO_48, BRACKET_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_132)
+    read = dict(zip((row.row - 384 for row in rows), feet_of(chart, TIMING_132)))
+    assert all(row.bracket_style for row in rows)
+    assert {row: read[row] for row in TRANSFER_ORBIT_FEET} == TRANSFER_ORBIT_FEET
+    assert roll_taps(rows, 384) == {300: (2, "D", ["FS"])}
+    assert {row.row - 384: tech for row, tech in zip(rows, annotations) if 288 <= row.row - 384 < 576 and tech} == {
+        384: ["DS"]}
+
+
+# Measures 130 to 132 of Neon Angel (VIP) (Wister MEGAPACK 2, Challenge 16, 174 BPM), from row 0 of measure 130, as
+# read by a player for the Tech profile. In measure 131, rolls of 12ths each ending on the next one, then Left rolled by
+# the right foot (XO), Right by the left one (XO) and Up by the right one: the feet keep taking turns. The engine played
+# a double step there, which it hid with a take of the roll of Down on its last row by the right foot.
+NEON_ANGEL_130_TO_132 = ((0, "1000"), (12, "0100"), (24, "0010"), (36, "0100"), (48, "1000"), (60, "0001"),
+                         (72, "0010"), (84, "0001"), (96, "1000"), (120, "0100"), (132, "0010"), (144, "0002"),
+                         (168, "0103"), (192, "0004"), (208, "0043"), (224, "0430"), (240, "4300"), (256, "3004"),
+                         (272, "0403"), (288, "4300"), (304, "3000"), (320, "0004"), (336, "0003"), (352, "0040"),
+                         (368, "0030"), (384, "M000"), (408, "0M00"), (432, "00M0"), (456, "000M"), (480, "0M00"),
+                         (504, "0M00"), (528, "00M0"), (552, "00M0"), (576, "2002"))
+NEON_ANGEL_131_FEET = "D G D G D G D G D".split()
+NEON_ANGEL_131_TECH = {288: ["XO"], 320: ["XO"], 352: ["XO"]}
+# For the Double step profile, a double step at beat 3 in place of the crossovers, when the profile avoids them at that
+# speed: 12ths at 174 BPM, as fast as 16ths at 130.5 BPM.
+NEON_ANGEL_131_DOUBLE_STEP_FEET = "D G D G D G G D G".split()
+NEON_ANGEL_131_DOUBLE_STEP_TECH = {288: ["DS"]}
+
+
+def test_rolls_of_12ths_ending_on_the_next_one_take_turns_or_double_step_by_profile():
+    chart = walk_then(NEON_ANGEL_130_TO_132, SIDESWITCH_WALK)
+    _, rows, annotations = parity.analyze(chart, TIMING_174)
+    inside = [i for i, row in enumerate(rows) if 192 <= row.row - 384 < 384]
+    read = feet_of(chart, TIMING_174)
+    assert [read[i] for i in inside] == NEON_ANGEL_131_FEET
+    assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == NEON_ANGEL_131_TECH
+    profile = parity.DoubleStepProfile(ds_bpm_min=131.0)
+    _, rows, annotations = parity.analyze(chart, TIMING_174, profile=profile)
+    read = feet_of(chart, TIMING_174, profile=profile)
+    assert [read[i] for i in inside] == NEON_ANGEL_131_DOUBLE_STEP_FEET
+    assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == NEON_ANGEL_131_DOUBLE_STEP_TECH

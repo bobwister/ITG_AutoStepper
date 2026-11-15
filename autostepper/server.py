@@ -291,6 +291,10 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
             held = next(c for c in range(4) if row.hold_mask & (1 << c))
             foot = "l" if row.columns[held] in (parity.LEFT_HEEL, parity.LEFT_TOE) else "r"
             hold_switches.append([row.ghost_row, held, foot, row.ghost_tech])
+        for at, col, part, ghost in row.roll_ghosts:
+            # A tap on a roll, which has no note either: the foot on it again, or the other one taking it (FS, SS, HS).
+            hold_switches.append([at, col, _foot_of_part(part), ghost])
+    hold_switches.sort(key=lambda step: step[0])
     return {
         "tech": {key: counts[key] for key in
                  ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
@@ -325,7 +329,8 @@ def _holds_let_go(rows: list[parity.Row], chart: Chart) -> list[list[int]]:
             foot = _foot_of_part(previous.columns[col])
             if not row.hold_mask & (1 << col) or not foot or (row.row, col) in tails:
                 continue
-            if not (row.columns[col] == parity.NONE or (row.ghost_row >= 0 and _foot_of_part(row.columns[col]) != foot)):
+            steps_back = row.ghost_row >= 0 or (row.roll_let_go and col == row.roll_col)
+            if not (row.columns[col] == parity.NONE or (steps_back and _foot_of_part(row.columns[col]) != foot)):
                 continue
             if any(row.note_mask & (1 << note) and _foot_of_part(row.columns[note]) == foot for note in range(4)):
                 let_go.append([row.row, col])

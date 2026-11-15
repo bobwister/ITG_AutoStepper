@@ -119,6 +119,19 @@ what it answers is "how is this played":
   ends before the step back, the foot just lets go of it for the note. In a stream, a part hitting again the arrow it
   held, right after its other part tapped beside the hold, is a double step, and so labelled. The free foot's second
   step in a row under the other foot's hold is labelled XO when it crosses the feet, which the game misses.
+* A roll is tapped all along, so no foot plays two notes in a row under it: the other foot taps the roll between them,
+  a step with no note, and a stream's gap is too short for that (``ROLL_DOUBLESTEP``). The foot on the roll taps it a
+  step after each note of the other foot, so it plays a note right after only once the other one has taken the roll
+  from it, a footswitch with no note (``_roll_cost``). A roll doesn't force a crossover as a hold does, since it can
+  change feet, and pins no foot, so the runs touching it are streams like any other. The taps are placed after the
+  search (``_mark_roll_ghosts``) and drawn on the roll: they are steps, so no footswitch, jack or double step is counted
+  across them. The engine lets the free foot play every note under a roll, double steps it doesn't charge under a hold.
+* A foot taking a hold on the row where it ends, with nothing else to do, as the other foot leaves it for a note right
+  after its own step, hides that double step from the engine, which sees both feet move. When the take gets the feet
+  out of a crossover, it costs that double step (``phantom_take``).
+* The engine charges a double step the same whatever the way of the foot. Across the pad, Up to Down or Left to Right,
+  it is longer than to the arrow next to it: a foot letting go of a hold as it ends to double step across the pad costs
+  ``ACROSS_DOUBLESTEP`` more, so that another foot's double step to the next arrow goes first.
 
 That corrected reading is the reference, the one of a player who plays all the technique.
 ``analyze(..., profile=DoubleStepProfile(...))`` reads the chart for a player who avoids
@@ -190,6 +203,15 @@ HOLD_RELEASE = 0.0          # how close to its tail the foot can leave a hold: o
 HELD_HOLDSWITCH = 100000.0   # a foot holding an arrow can't take another hold from the other foot: never
 BACKWARD_JUMP = 100000.0     # a crossed jump on Up or Down, back to the screen: a heel on Up or a toe on Down, never
 FORBIDDEN_SPIN = 100000.0    # a spin, the same back to the screen between two steps: a style figure of easy charts, never
+ROLL_DOUBLESTEP = 100000.0   # a double step under a roll, which a foot can't play without dropping it: never
+ACROSS_DOUBLESTEP = 100.0     # a double step across the pad, Up to Down or Left to Right, letting go of a hold: dearer
+                             # than one to the next arrow by more than the few dozen points the engine's distances
+                             # put between them, less than the crossovers it barely charges would take its place for
+ROLL_CROSSOVER = DOUBLESTEP  # the free foot crossing over under a roll, which had the time to change feet instead: as
+                             # dear as a double step, the price the engine puts on the turns a crossover keeps
+ROLL_SWITCH = DOUBLESTEP     # the foot on a roll tapping beside it the arrow the free foot stands on, which that foot
+                             # could play again after a tap of the roll: a bracket tap and a footswitch for nothing
+ROLL_TAP = 0.2               # the longest wait from a note to a tap of the roll right after it: a 16th down to 75 BPM
 GAP_DECIMALS = 6            # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
 PAIR_TOLERANCE = 1e-4       # seconds: two gaps rounded to the microsecond can miss twice a third one by that much
 
@@ -349,6 +371,16 @@ class Row:
     ghost_row: int = -1          # on such a note, the chart row where the other foot steps back onto the hold, a hold
                                  # switch; -1 when the hold ends before, or elsewhere
     ghost_tech: list[str] = field(default_factory=list)  # the techniques of that step back, once it is read: HS, XO
+    roll_col: int = -1           # under a roll, from the row after its head to its tail: its column. -1 elsewhere, and
+                                 # where another hold or roll is active too (see _mark_rolls)
+    roll_unit: int = 0           # the chart rows from a note to a tap of the roll right after it: a step of its stream
+    roll_slot: float = 0.0       # and its seconds
+    roll_room_after: bool = False  # a tap of the roll fits after this row, before the next one and the roll's end
+    roll_end_col: int = -1       # first row after a roll that went on a step at least past its last note: its column
+    roll_end_slot: float = 0.0   # and the step of that roll, in seconds
+    roll_ghosts: list = field(default_factory=list)  # the taps on the roll around this row, once it is read:
+                                                    # (chart row, column, foot as a heel, techniques)
+    roll_let_go: bool = False    # the foot on the roll lets go of it for this note, the other one stepping back onto it
 
 
 # Interning caches shared across charts: the state space is small and finite.
@@ -630,6 +662,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     part_swap_doublestep = False
     off_side_doublestep = False
     plain_doublestep = False
+    across_doublestep = False  # the double step takes the foot across the pad, Up to Down or Left to Right
     if moved_left != moved_right and result.holding_mask == 0 and not did_jump:
         if jacked_left and result.moved[LEFT_HEEL] and result.moved[LEFT_TOE]:
             static += BRACKETJACK
@@ -649,6 +682,15 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 static += DOUBLESTEP
                 plain_doublestep = True
                 off_side_doublestep = placement[SIDE_ARROWS[0]] == NONE and placement[SIDE_ARROWS[1]] == NONE
+                parts = (LEFT_HEEL, LEFT_TOE) if moved_left else (RIGHT_HEEL, RIGHT_TOE)
+                starts = [initial.where[f] for f in parts if initial.where[f] != INVALID]
+                ends = [result.hitting[f] for f in parts if result.hitting[f] != INVALID]
+                # Only from a hold the foot lets go of as it ends: elsewhere, the crossovers the engine barely charges
+                # would take the place of such double steps.
+                released = any(row.release_mask & (1 << col) and not row.hold_mask & (1 << col)
+                               and initial.combined[col] in parts for col in range(N))
+                across_doublestep = released and bool(starts and ends) and min(
+                    DIST[start][end] for start in starts for end in ends) > math.sqrt(2.0) + 1e-6
 
     # A bracket right after a tap of its foot on one of its arrows, no hold anywhere: ``R [DR]`` with the right foot.
     # The foot repeats its note inside the bracket, which nobody plays when anything else will do: see ``_action_cost``.
@@ -851,6 +893,26 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                    and prev_right[0] < prev_left[0])
     entered_crossover = (not row.hold_mask and moved_left != moved_right and end_lh != INVALID and end_rh != INVALID
                          and now_right[0] < now_left[0] and not was_crossed)
+    # The same under a hold, which a roll doesn't force: its foot can give it to the other one (see _roll_cost).
+    crossed_under_hold = (bool(row.hold_mask) and moved_left != moved_right and end_lh != INVALID
+                          and end_rh != INVALID and now_right[0] < now_left[0] and not was_crossed)
+    # A foot taking a hold on the row where it ends, with no note of its own there, as the foot that held it plays a
+    # note right after its own step: nobody needs to hold anything any more, and the take only hides that foot's
+    # double step from the engine, which sees both feet move (see _action_cost). Only when it uncrosses the feet.
+    phantom_take = False
+    uncrossing = _crossed(initial) and not _crossed(result)
+    for c in range(N):
+        if not row.hold_mask & row.release_mask & (1 << c):
+            continue
+        now, before = result.combined[c], initial.combined[c]
+        if now == NONE or before == NONE or _is_left(now) == _is_left(before):
+            continue
+        takers = (LEFT_HEEL, LEFT_TOE) if _is_left(now) else (RIGHT_HEEL, RIGHT_TOE)
+        leavers = (LEFT_HEEL, LEFT_TOE) if _is_left(before) else (RIGHT_HEEL, RIGHT_TOE)
+        notes = [placement[d] for d in range(N) if row.note_mask & (1 << d)]
+        if (not any(part in takers for part in notes) and any(part in leavers for part in notes)
+                and any(initial.moved[f] and not initial.holding[f] for f in leavers)):
+            phantom_take = phantom_take or uncrossing
     adjacent_jump = (not row.hold_mask and lh != INVALID and rh != INVALID and lt == INVALID and rt == INVALID
                      and bracketable(lh, rh))
 
@@ -884,7 +946,87 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep, kept_tap_static,
             kept_tap_over_time, held_jack, hold_switched and not (_crossed(initial) and not _crossed(result)), rolled,
             backward_jump, real_spins, plain_doublestep, tap_then_bracket, hold_switched, free_foot_again,
-            released_for_note, held_retap)
+            released_for_note, held_retap, crossed_under_hold, phantom_take, across_doublestep)
+
+
+def _is_left(part: int) -> bool:
+    return part in (LEFT_HEEL, LEFT_TOE)
+
+
+def _roll_cost(initial: State, placement: tuple[int, ...], row: Row, elapsed: float) -> float:
+    """What this reading of a row under a roll costs on top of the others: ``ROLL_DOUBLESTEP`` for a double step.
+
+    Under a roll, the steps of the feet take turns, the taps of the roll that have no note included (see
+    ``_mark_rolls``). The foot that played the row before is the one that moved without holding, and the foot on the
+    roll the one standing on its arrow. When the free foot played it:
+
+    * the free foot plays again once the foot on the roll has tapped it, a stream's gap after (``FAST_GAP``) at least;
+    * sooner, the foot on the roll plays: its turn. It taps beside the roll, or lets go of it on its tail row, or for
+      the free foot to step back onto it a step after this note, a hold switch;
+    * later, when a step of the roll's stream (``roll_slot``) fits twice in the gap, the foot on the roll taps it a step
+      after that note, as it does after every note of the free foot: every tap that keeps the roll alive is a step. It
+      plays within a double step of that tap (``FOOTSWITCH_CUTOFF``) only once the free foot has taken the roll from
+      it, a step before this note: at measure 33 of MIND, the right foot takes the roll from the left one before the
+      Left that ends it, and at measure 73 of GOCHA GOCHA Ensemble, a player keeps the Down of beat 3.75 for the free
+      foot rather than have the foot on the roll tap it beside its roll, a bracket tap and a footswitch. When the step
+      doesn't fit twice, the foot on the roll plays as on its turn: at measure 30 of Hopes And Dreams (Tech-Bit
+      Adventures 4, 180 BPM), the left foot on the roll taps Left beside it in 8ths, as the right foot plays Up and
+      Right. Nor does it then take the arrow the free foot stands on, which that foot can play again after a tap of the
+      roll (``ROLL_SWITCH``).
+
+    When the foot on the roll played it, its head or a tap beside it, that foot plays again within a double step only
+    once the other one has taken the roll, a stream's gap after at least. Letting go of the roll on its tail row for
+    the note drops nothing: it is a double step like any other, which the other costs settle, as in the rolls of 12ths
+    at measure 131 of Neon Angel (VIP) (Wister MEGAPACK 2, 174 BPM). Slower, a foot playing twice is no double step, and
+    nothing is asked. A crossover of the free foot under a roll costs ``ROLL_CROSSOVER`` on top (see ``_action_cost``):
+    unlike a hold, a roll doesn't force it, since it can change feet, as long as there is the time for that, a stream's
+    gap. At measure 33 of MIND, the Left that ends the roll is the left foot's. In the rolls of 12ths of measure 118 of
+    tau (extended) (ITL Online 2026, 155 BPM), each ending on the next note, the crossovers stay.
+    """
+    c = row.roll_col
+    played_left = any(initial.moved[f] and not initial.holding[f] for f in (LEFT_HEEL, LEFT_TOE))
+    played_right = any(initial.moved[f] and not initial.holding[f] for f in (RIGHT_HEEL, RIGHT_TOE))
+    hitting = {_is_left(placement[col]) for col in range(N) if row.note_mask & (1 << col)}
+    before = initial.combined[c]
+    if played_left == played_right or len(hitting) != 1 or before == NONE:
+        # A jump before or now, or nobody on the roll: nothing to take turns from.
+        return 0.0
+    left = hitting.pop()
+    holder = _is_left(placement[c]) if row.hold_mask & (1 << c) else None  # None: it lets go of it on its tail row
+    room = elapsed >= FAST_GAP
+    if played_left != _is_left(before):
+        # The free foot played the row before.
+        if left == played_left:
+            return 0.0 if room else ROLL_DOUBLESTEP
+        if _steps(row, elapsed) >= 2:
+            # The foot on the roll taps it a step after that note. Within a double step of that tap, it plays only once
+            # the free foot has taken the roll, a step before this note.
+            if elapsed - row.roll_slot < FOOTSWITCH_CUTOFF:
+                return 0.0 if holder == played_left and _steps(row, elapsed) >= 3 else ROLL_DOUBLESTEP
+        elif not (holder in (None, left) or (holder == played_left and row.roll_room_after)):
+            # Its turn: it taps beside the roll, lets go of it on its tail row, or for the free foot to step back.
+            return ROLL_DOUBLESTEP
+        taken = any(row.note_mask & (1 << col) and initial.combined[col] != NONE
+                    and _is_left(initial.combined[col]) == played_left for col in range(N))
+        return ROLL_SWITCH if room and taken and holder != played_left else 0.0
+    # The foot on the roll played it. Letting go of the roll as it ends drops nothing: a double step like any other.
+    # The other foot taking it on that row with no time for a tap before only hides that double step.
+    if left != played_left or elapsed >= FOOTSWITCH_CUTOFF or holder is None:
+        return 0.0
+    return 0.0 if room and holder != left else ROLL_DOUBLESTEP
+
+
+def _steps(row: Row, gap: float) -> float:
+    """How many steps of the roll's stream (``roll_slot``) a gap of ``gap`` seconds holds."""
+    return gap / row.roll_slot + PAIR_TOLERANCE if row.roll_slot > 0 else 0.0
+
+
+def _tap_after(row: Row, gap: float) -> float:
+    """How long after a note the foot on the roll taps it, before a note ``gap`` seconds later: a step of the roll's
+    stream, or halfway when the step doesn't fit."""
+    return row.roll_slot if _steps(row, gap) >= 2 else gap / 2
+
+
 
 
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
@@ -900,15 +1042,31 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
      own_side_note, part_swap_doublestep, profile_cost, bracket_foot_again, switched_mask, feet_placed,
      missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep,
      kept_tap_static, kept_tap_over_time, held_jack, hold_switched, rolled, backward_jump, real_spins,
-     plain_doublestep, tap_then_bracket, any_hold_switch, free_foot_again, released_for_note, held_retap) = terms
+     plain_doublestep, tap_then_bracket, any_hold_switch, free_foot_again, released_for_note, held_retap,
+     crossed_under_hold, phantom_take, across_doublestep) = terms
     # A shared arrow makes it a bracket and a footswitch, which only exists under the cutoff, except in a
     # chart written for brackets, where the feet take turns on them at any speed.
     opposite_rule = opposite_bracket is not None and (
         not shares_bracket_arrow or elapsed < FOOTSWITCH_CUTOFF or _takes_turns(row, elapsed))
     # The hold switch that a pair under a hold calls for: the foot holding it plays the note, the other one steps back
-    # onto the hold (see ``_mark_hold_switches``). Neither a profile nor a chart written for brackets avoids it.
-    wanted_switch = not engine and row.ghost_row >= 0 and released_for_note
+    # onto the hold (see ``_mark_hold_switches``). Neither a profile nor a chart written for brackets avoids it. Nor do
+    # they avoid a roll changing feet: that is how the feet take turns under it (see ``_roll_cost``).
+    wanted_switch = not engine and ((row.ghost_row >= 0 and released_for_note) or row.roll_col >= 0)
     cost = static
+    if not engine and row.roll_col >= 0:
+        cost += _roll_cost(initial, placement, row, elapsed)
+        if crossed_under_hold and elapsed >= FAST_GAP:
+            # With time for the roll to change feet first: forced, as under a hold, only without it.
+            cost += ROLL_CROSSOVER
+    if (phantom_take and not engine and elapsed < FOOTSWITCH_CUTOFF
+            and not (row.roll_col >= 0 and row.release_mask & (1 << row.roll_col))):
+        # The double step that a take on the hold's last row hides, as the label shows it, when the take is a way out of
+        # a crossover, which it would make free. At measure 47 of Transfer Orbit (Maxx Simz #3, 132 BPM), the search
+        # crossed the feet on four notes in a row, then got out that way. Elsewhere in a chain of holds in 8ths, the
+        # take stands for a double step the other way out of which is a crossover, under a hold where the engine charges
+        # none: at measure 57 of Truth Be Known (Wister MEGAPACK), charging it read crossovers instead. A roll's own
+        # rules settle a take of it (see _roll_cost).
+        cost += DOUBLESTEP
     if row.avoids_tech:
         cost += profile_cost + 2 * AVOIDED_TECH * int(any_hold_switch and not wanted_switch)
     if not engine and row.hold_pair and elapsed > 0:
@@ -996,6 +1154,15 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
             cost += FAST_JUMP
     if elapsed > 0:
         cost += (tap_over_time + distance) / elapsed
+    if across_doublestep and not engine and elapsed < FOOTSWITCH_CUTOFF:
+        # The longer the way of a double step, the harder it is: across the pad, Up to Down or Left to Right, the foot
+        # goes sqrt(2) times as far as to the arrow next to it, a side arrow from Up or Down (``ACROSS_DOUBLESTEP``).
+        # At measure 46 of Transfer Orbit (Maxx Simz #3, 132 BPM), a player keeps the left foot on its hold of Down to
+        # its end and has the right foot double step from Up to Right, rather than the left foot let go of its hold to
+        # double step from Down to Up. Only for a foot letting go of a hold as it ends: elsewhere, and at the price of
+        # the way (sqrt(2) times a double step), the crossovers that the engine barely charges took the place of double
+        # steps a chart asks for, as at measure 189 of Mastering the Way of a Cat, where mines on Down mark them.
+        cost += ACROSS_DOUBLESTEP
     if plain_doublestep and not engine and 0 < elapsed < FAST_GAP:
         # The engine charges a double step the same at any speed. In a stream it gets hard: its price grows with the
         # speed, so that the double step goes where the notes are slower, as in an 8th rather than a 16th.
@@ -1037,12 +1204,19 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
     ordered = chart.sorted_rows()
     # Resolve hold durations up front.
     open_heads: dict[int, int] = {}
+    roll_heads: set[tuple[int, int]] = set()
+    rolls: list[tuple[int, int, int]] = []  # (head row, tail row, column) of each roll
     for row_index, line in ordered:
         for c, ch in enumerate(line[:N]):
             if ch in "24":
                 open_heads[c] = row_index
+                if ch == "4" and not timing.is_fake_row(row_index):
+                    roll_heads.add((row_index, c))
             elif ch == "3" and c in open_heads:
-                hold_tails[(open_heads.pop(c), c)] = row_index
+                head = open_heads.pop(c)
+                hold_tails[(head, c)] = row_index
+                if (head, c) in roll_heads:
+                    rolls.append((head, row_index, c))
 
     last_second: Optional[float] = None
     current: Optional[Row] = None
@@ -1127,6 +1301,7 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
         # Not in a jump with a side arrow: that arrow takes the foot of its side, which settles the other one.
         if previous.note_mask in UP_DOWN_MASKS and row.note_mask in (previous.note_mask, UP_DOWN_MASKS[0] | UP_DOWN_MASKS[1]):
             row.repeated_mask = previous.note_mask
+    _mark_rolls(rows, rolls)
     _mark_stream_repeats(rows)
     return rows
 
@@ -1330,7 +1505,8 @@ def _walked_foot(rows: list[Row], index: int, step: int) -> Optional[int]:
 
     Left and Right belong to the foot of their side, alone or in an adjacent jump, and single
     notes on Up or Down alternate from there, except for a slow repeat, which stays on its foot.
-    Another long run, another kind of jump, a note under a hold or a new start leaves it open.
+    Another long run, another kind of jump, a note under a hold or a new start leaves it open, and so does
+    a gap under a roll with time for a tap of it, which may change the foot (``_mark_rolls``).
     """
     flips = repeats = 0
     while 0 <= index < len(rows):
@@ -1346,7 +1522,12 @@ def _walked_foot(rows: list[Row], index: int, step: int) -> Optional[int]:
         repeats = repeats + 1 if repeat else 0
         if repeats >= MAX_RUN:
             return None
-        if not repeat or _gap(rows[min(index, following)], rows[max(index, following)]) < FAST_GAP:
+        later = rows[max(index, following)]
+        gap = _gap(rows[min(index, following)], later)
+        if later.roll_col >= 0 and gap >= FAST_GAP:
+            # Under a roll, a tap of it may come between: either foot may play next (see _mark_rolls).
+            return None
+        if not repeat or gap < FAST_GAP:
             flips += 1
         index = following
     return None
@@ -1631,6 +1812,11 @@ def _mark_held_brackets(rows: list[Row]) -> bool:
     return flagged
 
 
+def _pinning(row: Row) -> int:
+    """The holds of the row that pin a foot: not a roll, which the feet take turns on (see ``_mark_rolls``)."""
+    return row.hold_mask & ~(1 << row.roll_col) if row.roll_col >= 0 else row.hold_mask
+
+
 def _mark_stream_repeats(rows: list[Row]) -> None:
     """Flag the notes that repeat an Up or Down arrow inside a fast stream.
 
@@ -1641,7 +1827,9 @@ def _mark_stream_repeats(rows: list[Row]) -> None:
     a jack: the player has the time to stay on the panel. Holds pin a foot, so they settle the matter
     themselves: a run next to one is left to the engine's costs, unless it ends on a
     hold head with a side arrow under the hold. That arrow goes to the foot of its
-    side, so a jack of that foot onto the head would cross the feet.
+    side, so a jack of that foot onto the head would cross the feet. A roll, which the feet take turns on,
+    pins no foot (``_pinning``): at measure 73 of GOCHA GOCHA Ensemble, Down with the left foot as a roll
+    of Right ends, then a roll of Down a 16th later is a footswitch, not a jack.
     """
     for row in rows:
         row.stream_repeat = False
@@ -1658,9 +1846,9 @@ def _mark_stream_repeats(rows: list[Row]) -> None:
         after = rows[end] if end < len(rows) else None
         start = end
 
-        if len(run) > MAX_RUN or any(row.hold_mask or row.jack_chain for row in run):
+        if len(run) > MAX_RUN or any(_pinning(row) or row.jack_chain for row in run):
             continue
-        if after is not None and after.hold_mask:
+        if after is not None and _pinning(after):
             if after.note_mask in SIDE_NOTE_MASKS:
                 run[-1].crossing_foot = LEFT_HEEL if after.note_mask == SIDE_NOTE_MASKS[0] else RIGHT_HEEL
             continue
@@ -1748,6 +1936,58 @@ def _mark_framed_jumps(rows: list[Row]) -> None:
         i = j if j > i + 1 else i + 1
 
 
+def _mark_rolls(rows: list[Row], rolls: list[tuple[int, int, int]]) -> None:
+    """Flag the rows under each roll: ``roll_col``, from the row after its head to its tail, and its step.
+
+    A roll is tapped all along, so no foot plays two notes in a row under it: the other foot taps the roll between
+    them, or the roll would drop. A player reads it at measures 70 and 71 of GOCHA GOCHA Ensemble (ITL Online 2026,
+    Challenge 13): Right rolled by the right foot, Left with the left one, the right foot taps the roll a 16th later,
+    and Down with the left foot, no double step. The foot on the roll plays a note only once the other one has taken the
+    roll from it, a footswitch with no note: at measure 33 of MIND (Maxx Simz #3, Challenge 12), under Down rolled,
+    [U R] [L U] [U R] three 16ths apart are brackets of the right foot, the left one and the right one. Before each,
+    the foot on the roll taps it a 16th after the bracket before, then the other one takes it (see ``_roll_cost``).
+
+    The step is the largest number of rows that the gaps from the head to the last note under the roll are whole
+    numbers of, halved down to ``ROLL_TAP``: how long after a note a tap of the roll comes, or how long before the next
+    one. Read on the notes, not at all where another hold or roll goes on at the same time, which keeps both feet busy.
+    """
+    for row in rows:
+        row.roll_col, row.roll_unit, row.roll_slot, row.roll_room_after = -1, 0, 0.0, False
+        row.roll_end_col, row.roll_end_slot = -1, 0.0
+    index = {row.row: i for i, row in enumerate(rows)}
+    claimed = [0] * len(rows)
+    spans = []
+    for head, tail, c in rolls:
+        first = index.get(head)
+        if first is None:
+            continue
+        span = []
+        while first + len(span) + 1 < len(rows) and rows[first + len(span) + 1].row <= tail:
+            span.append(first + len(span) + 1)
+        if span:
+            spans.append((first, span, tail, c))
+            for i in span:
+                claimed[i] += 1
+    for first, span, tail, c in spans:
+        chain = [first] + span
+        unit = math.gcd(*(rows[b].row - rows[a].row for a, b in zip(chain, chain[1:])))
+        slot = (rows[span[-1]].second - rows[first].second) * unit / (rows[span[-1]].row - rows[first].row)
+        while slot >= ROLL_TAP and unit % 2 == 0:
+            unit, slot = unit // 2, slot / 2
+        for position, i in enumerate(span):
+            if claimed[i] != 1 or rows[i].hold_mask & ~(1 << c):
+                continue
+            row = rows[i]
+            row.roll_col, row.roll_unit, row.roll_slot = c, unit, slot
+            following = rows[span[position + 1]].row if position + 1 < len(span) else tail + unit
+            row.roll_room_after = following - row.row >= 2 * unit and tail - row.row >= unit
+        last = span[-1]
+        if rows[last].roll_col == c and tail - rows[last].row >= unit and last + 1 < len(rows):
+            # The roll goes on a step past its last note: the foot on it taps it there, before the next row.
+            after = rows[last + 1]
+            after.roll_end_col, after.roll_end_slot = c, slot
+
+
 def _mark_hold_switches(rows: list[Row]) -> None:
     """Flag the notes under a long hold that the foot holding it plays, the other foot stepping back onto the hold.
 
@@ -1785,7 +2025,9 @@ def _mark_hold_switches(rows: list[Row]) -> None:
         held = second.hold_mask
         if (second.new_start or held not in SINGLE_NOTE_MASKS or first.hold_mask != held or second.head_mask
                 or first.note_count != 1 or second.note_count != 1 or first.note_mask not in SINGLE_NOTE_MASKS
-                or second.note_mask not in SINGLE_NOTE_MASKS or first.note_mask == second.note_mask):
+                or second.note_mask not in SINGLE_NOTE_MASKS or first.note_mask == second.note_mask
+                or second.roll_col >= 0):
+            # Under a roll, its own taps take turns already (see _mark_rolls).
             continue
         gap = _gap(first, second)
         if not 0 < gap < FAST_GAP:
@@ -2101,6 +2343,76 @@ def _hold_switch(row: Row, previous: Row) -> tuple[int, int]:
     return held, RIGHT_HEEL if gone[0] == LEFT_HEEL else LEFT_HEEL
 
 
+def _feet_of_notes(row: Row) -> set[bool]:
+    """The feet hitting the notes of a reading's row, as ``_is_left``."""
+    return {_is_left(row.columns[c]) for c in range(N) if row.note_mask & (1 << c) and row.columns[c] != NONE}
+
+
+def _mark_roll_ghosts(rows: list[Row]) -> None:
+    """Place the taps on each roll that a reading makes, which have no note: ``roll_ghosts`` (see ``_roll_cost``).
+
+    The foot on the roll taps it a step after each note of the other foot that this foot follows with a note of its own,
+    as long as the roll goes on: every press that keeps the roll alive is a step. When the roll changes feet between
+    two notes, the other foot takes it a step before the note, a footswitch with no note (SS on Left or Right), after a
+    tap of the foot on it a step after the note before, if that one was the other foot's and the take comes within a
+    double step of it. With no time for that, the foot on the roll lets go of it for the note (``roll_let_go``), and
+    the other one steps back onto it a step after: a hold switch (HS). A step of the roll's stream that doesn't fit
+    between the notes is halved, or the taps share the gap evenly. When the roll goes on past its last note, the foot on
+    it taps it a step after that note, if the other foot played it (``roll_end_col``). Each tap is kept on the row of a
+    note next to it.
+    """
+    for row in rows:
+        row.roll_ghosts = []
+        row.roll_let_go = False
+    holder: Optional[bool] = None  # the foot on the roll, as _is_left: None when no foot is on it
+    for previous, row in zip(rows, rows[1:]):
+        c = row.roll_col
+        before, hitting = _feet_of_notes(previous), _feet_of_notes(row)
+        gap, rows_between = _gap(previous, row), row.row - previous.row
+
+        def tap(seconds: float, foot: bool, column: int) -> None:
+            """A tap of ``foot`` on the roll, ``seconds`` after the note before."""
+            nonlocal holder
+            tech = [] if holder == foot else ["HS"] if holder is None else ["SS" if column in SIDE_ARROWS else "FS"]
+            at = previous.row + round(rows_between * seconds / gap) if gap > 0 else previous.row
+            row.roll_ghosts.append((at, column, LEFT_HEEL if foot else RIGHT_HEEL, tech))
+            holder = foot
+
+        end = row.roll_end_col
+        if end >= 0 and previous.roll_col == end and holder is not None and len(before) == 1 and holder not in before:
+            # The roll went on past the note before, the other foot's: the foot on it taps it a step after that note.
+            tap(row.roll_end_slot, holder, end)
+        if c < 0:
+            continue
+        if previous.roll_col != c:
+            # The row before is the roll's head.
+            holder = _is_left(previous.columns[c]) if previous.columns[c] != NONE else None
+        now = _is_left(row.columns[c]) if row.hold_mask & (1 << c) and row.columns[c] != NONE else None
+        if len(before) != 1 or len(hitting) != 1 or holder is None:
+            holder = now
+            continue
+        (played,), (left,) = before, hitting
+
+        if now is not None and now != holder and now != left:
+            # The roll changes feet before the note: the other foot takes it a step before, or right after the note.
+            # When that foot played the note before, the foot on the roll taps it first, a step after that note.
+            retap = played == now
+            if gap >= (1.5 if retap else 1.0) * FAST_GAP:
+                if retap:
+                    fits = _steps(row, gap) >= 3
+                    tap(row.roll_slot if fits else gap / 3, holder, c)
+                    tap(gap - row.roll_slot if fits else 2 * gap / 3, now, c)
+                else:
+                    tap(gap - _tap_after(row, gap), now, c)
+            else:
+                row.roll_let_go = True
+                holder = None
+                tap(gap + row.roll_slot, now, c)
+        elif played == left and played != holder and gap >= FAST_GAP:
+            tap(_tap_after(row, gap), holder, c)
+        holder = now
+
+
 def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                 as_the_game: bool = False, engine: bool = False) -> tuple[dict[str, int], list[list[str]]]:
     """Port of ``TechCounts::CalculateTechCountsFromRows``, plus the kick switches.
@@ -2121,8 +2433,17 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
         doublestep_cutoff = FOOTSWITCH_CUTOFF
     if engine and footswitch_cutoff == FOOTSWITCH_CUTOFF:
         footswitch_cutoff = F_FOOTSWITCH_CUTOFF
+    if not engine:
+        _mark_roll_ghosts(rows)
     for i, row in enumerate(rows):
         tech: list[str] = []
+        if not engine and footswitch_cutoff >= SWITCH_LABEL_CUTOFF:
+            # The taps on a roll, with no note: counted with the others, not in the walks that tell a chart's style.
+            for _, column, _, ghost in row.roll_ghosts:
+                for name in ghost:
+                    if name == "FS":
+                        counts["up_footswitches" if column in UP_ARROWS else "down_footswitches"] += 1
+                    counts[{"FS": "footswitches", "SS": "sideswitches", "HS": "holdswitches"}[name]] += 1
         # ITGmania 1.2.1 starts its count at the second row: a bracket on the first one isn't counted.
         if row.parity_notes >= 2 and not (engine and i == 0):
             if row.where[LEFT_HEEL] != INVALID and row.where[LEFT_TOE] != INVALID:
@@ -2171,8 +2492,19 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
         # The foot that let go of its hold for the note before plays this one: the other foot stepped back onto the
         # hold between them, so the feet took turns.
         released_before = NONE if engine else _hold_switch(previous, rows[i - 2] if i > 1 else previous)[1]
-
-        if row.parity_notes == 1 and previous.parity_notes == 1:
+        # Taps on a roll between the two rows are steps too (see _mark_roll_ghosts): the row before isn't the step
+        # before of either foot, so no footswitch, jack or double step from it. A foot playing right after its own tap
+        # does make a double step. The walks that tell a chart's style keep the count of the rows.
+        ghosts = sorted(g for g in row.roll_ghosts if g[0] < row.row) if not engine else []
+        tapped = bool(ghosts) and footswitch_cutoff >= SWITCH_LABEL_CUTOFF
+        if tapped:
+            at, column, ghost_foot, _ = ghosts[-1]
+            since = elapsed * (row.row - at) / (row.row - previous.row) if row.row > previous.row else elapsed
+            if (_feet_of_notes(row) == {_is_left(ghost_foot)} and not row.note_mask & (1 << column)
+                    and since < doublestep_cutoff):
+                counts["doublesteps"] += 1
+                tech.append("DS")
+        elif row.parity_notes == 1 and previous.parity_notes == 1:
             # The engine compares each part of a foot. The corrected reading compares the foot, whichever part hits:
             # its heel and toe are only named by their place (see ``_untwist``).
             pairs = ([(row.where[part], previous.where[part], part) for part in FEET] if engine else
@@ -2186,6 +2518,10 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                         counts["jacks"] += 1
                         tech.append("JA")
                 elif released_before != NONE and released_before != foot:
+                    continue
+                elif any(at < row.row and _is_left(ghost_foot) != _is_left(foot)
+                         for at, _, ghost_foot, _ in row.roll_ghosts):
+                    # The other foot tapped the roll between the two notes: the feet took turns.
                     continue
                 elif (not engine and previous.columns[now] in (foot, OTHER_PART[foot])
                       and not (previous.hold_mask & (1 << now) and elapsed < FAST_GAP)):
@@ -2205,7 +2541,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
         # A player doesn't count a change of foot on Up or Down between two jumps of both feet as a footswitch:
         # ``[L U] [U R]`` in jumps. The walks that tell a chart's style keep the engine's count.
         jumps = (not engine and footswitch_cutoff >= SWITCH_LABEL_CUTOFF
-                 and _both_feet_hit(row) and _both_feet_hit(previous))
+                 and _both_feet_hit(row) and _both_feet_hit(previous)) or tapped
         for c in UP_ARROWS:
             if not jumps and _is_footswitch(c, row, previous, elapsed, cutoff):
                 counts["up_footswitches"] += 1
@@ -2217,7 +2553,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                 counts["footswitches"] += 1
                 tech.append("FS")
         for c in SIDE_ARROWS:
-            if _is_footswitch(c, row, previous, elapsed, cutoff):
+            if not tapped and _is_footswitch(c, row, previous, elapsed, cutoff):
                 counts["sideswitches"] += 1
                 tech.append("SS")
         for c in range(N):

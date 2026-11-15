@@ -458,14 +458,17 @@ def test_the_robot_is_told_which_notes_the_foot_on_a_hold_plays_alone():
 
 
 def test_a_hold_the_other_foot_takes_with_its_note_is_not_let_go():
-    # MIND (Maxx Simz #3, Challenge 12, 125 BPM), measure 34: Down rolled by the right foot, [LU] by the left foot, then
-    # [UR] by the right foot as the left one takes the roll, and back (BR and FS). The roll changes feet on a note row,
-    # with no hold switch: not a hold the robot lets go of, whose key would go off while the reading holds it.
+    # MIND (Maxx Simz #3, Challenge 12, 125 BPM), measure 34: Down rolled, [LU] by the left foot, then [UR] by the
+    # right foot, and back (BR). As a player reads it, the roll changes feet before each bracket: the foot on it
+    # taps it a 16th after the bracket before, then the other one takes it a 16th before the next, a tap with no note
+    # (FS), sent with the steps back of the hold switches. Not a hold the robot lets go of, whose key would go off.
     chart = simfile.Chart()
     chart.rows.update({192: "1000", 204: "0011", 216: "0400", 240: "1010", 276: "0011", 312: "1010", 348: "0302"})
     reading = server._reading_dict(chart, simfile.Timing(offset=0.0, bpms=[(0.0, 125.0)]))
-    assert reading["feet"][276] == "--rr" and reading["tech_rows"][276] == ["BR", "FS"]
-    assert reading["hold_switches"] == [] and reading["holds_let_go"] == []
+    assert reading["feet"][276] == "--rr" and reading["tech_rows"][276] == ["BR"]
+    assert [step for step in reading["hold_switches"] if step[0] < 300] == [
+        [228, 1, "r", ["FS"]], [252, 1, "r", []], [264, 1, "l", ["FS"]]]
+    assert reading["holds_let_go"] == []
 
 
 def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):
