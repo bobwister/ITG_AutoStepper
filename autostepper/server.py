@@ -296,7 +296,38 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
         "feet": feet,
         "tech_rows": tech_rows,
         "hold_switches": hold_switches,
+        "holds_let_go": _holds_let_go(rows, chart),
     }
+
+
+def _foot_of_part(part: int) -> str:
+    """l or r for a heel or a toe, empty for no part."""
+    return "l" if part in (parity.LEFT_HEEL, parity.LEFT_TOE) else "r" if part in (parity.RIGHT_HEEL, parity.RIGHT_TOE) else ""
+
+
+def _holds_let_go(rows: list[parity.Row], chart: Chart) -> list[list[int]]:
+    """The notes that the foot on a hold plays by letting go of it before its end: ``[row, held column]``, in order.
+
+    A foot tapping beside its hold keeps it, as in a bracket tap. Not in a hold switch (HS): there it lets go of it
+    for the note, and the other foot steps back onto the hold a gap later (``hold_switches``), or nobody does, the
+    hold ending before (``parity._mark_hold_switches``). On Paradial Resonator (ITL Online 2026), measure 61, Right
+    held by the right foot, Up, then Down with the right foot alone, the left foot stepping back onto Right; Down,
+    then Up with the left foot alone, Right ending a 16th later. Read on the reading: the held arrow's part of the
+    row before is the foot that plays this note, and on this row nobody holds it, or the other foot steps back onto
+    it after the note. Not when the other foot takes the hold on the note's row (a footswitch out of a bracket),
+    nor on the hold's tail row, where any foot leaves its hold for its next note."""
+    tails = {(row, col) for row, line in chart.rows.items() for col, note in enumerate(line[:4]) if note == "3"}
+    let_go = []
+    for previous, row in zip(rows, rows[1:]):
+        for col in range(4):
+            foot = _foot_of_part(previous.columns[col])
+            if not row.hold_mask & (1 << col) or not foot or (row.row, col) in tails:
+                continue
+            if not (row.columns[col] == parity.NONE or (row.ghost_row >= 0 and _foot_of_part(row.columns[col]) != foot)):
+                continue
+            if any(row.note_mask & (1 << note) and _foot_of_part(row.columns[note]) == foot for note in range(4)):
+                let_go.append([row.row, col])
+    return let_go
 
 
 def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, rated: Optional[float] = None) -> dict:
@@ -323,14 +354,8 @@ def _report_dict(chart: Chart, timing: Timing, analysis: generate.SongAnalysis, 
 
 def _feet_of(row: parity.Row) -> str:
     """One character per column: l/r for the foot on a note of this row."""
-    out = []
-    for column in range(4):
-        if row.note_mask & (1 << column):
-            foot = row.columns[column]
-            out.append("l" if foot in (parity.LEFT_HEEL, parity.LEFT_TOE) else "r" if foot else "-")
-        else:
-            out.append("-")
-    return "".join(out)
+    return "".join((_foot_of_part(row.columns[column]) or "-") if row.note_mask & (1 << column) else "-"
+                   for column in range(4))
 
 
 def _chart_dict(entry: SongEntry, slot: str) -> dict:

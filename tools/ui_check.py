@@ -295,7 +295,7 @@ async def check_pad_feet(page: Page) -> None:
             {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.773), ("3", 0.833, 1.167)]},
         "no analysis: the keys follow the notes": {"l": [], "r": []},
     }
-    async def motion_of(rows, holds, tempo, steps_back=()):
+    async def motion_of(rows, holds, tempo, steps_back=(), holds_let_go=()):
         feet = {row: foot for row, _, foot in rows if foot}
         config = {"offset": 0, "bpms": tempo[0] if tempo else [(0, 60)], "stops": [], "delays": [], "warps": []}
         return await page.eval(f"""Promise.all([import('/static/pad.js'), import('/static/playfield.js')]).then(([{{ padMotion }}, {{ Timing }}]) => {{
@@ -303,7 +303,7 @@ async def check_pad_feet(page: Page) -> None:
           const holds = {json.dumps([{"col": col, "head": head, "tail": tail} for col, head, tail in holds])};
           const timing = new Timing({json.dumps(config)});
           const motion = padMotion([...rows.keys()], rows, holds, {json.dumps(feet or None)}, (row) => timing.beatToSec(row / 48),
-            {json.dumps([list(step) for step in steps_back])});
+            {json.dumps([list(step) for step in steps_back])}, {json.dumps([list(note) for note in holds_let_go])});
           const round = (second) => +second.toFixed(3);
           return {{
             spans: motion.spans.map((spans) => spans.map((span) => span.map(round))),
@@ -320,13 +320,27 @@ async def check_pad_feet(page: Page) -> None:
     expect(not set(steps) - {case[0] for case in cases}, "every foot case is a case")
 
     # TECHNOPHOBIA, measure 58: Up held by the right foot, Left, then Down with the right foot, which lets go of Up, and
-    # the left foot steps back onto it a 16th later, with no note (a hold switch). The Up key stays lit all along.
+    # the left foot steps back onto it a 16th later, with no note (a hold switch). The Up key is off in between: the
+    # game counts the hold held, but no foot is on it.
     result = await motion_of([(0, "0020", "--r-"), (24, "1000", "l---"), (36, "0100", "-r--"), (72, "0001", "---r"),
-                              (96, "0030", "----")], [(2, 0, 96)], (), [(48, 2, "l")])
-    expect(result["spans"] == [[[0.5, 0.809]], [[0.75, 1.309]], [[0, 2], [1, 3]], [[1.5, 3]]],
-           f"hold switch: the key stays lit {result['spans']}")
+                              (96, "0030", "----")], [(2, 0, 96)], (), [(48, 2, "l")], [(36, 2)])
+    expect(result["spans"] == [[[0.5, 0.809]], [[0.75, 1.309]], [[0, 0.53], [1, 3]], [[1.5, 3]]],
+           f"hold switch: the key is off while no foot is on it {result['spans']}")
     expect(result["steps"] == {"l": [["0", 0.5, 0.809], ["2", 1, 3]], "r": [["2", 0, 0.53], ["1", 0.75, 1.309], ["3", 1.5, 3]]},
            f"  and the free foot steps back onto the hold: {result['steps']}")
+
+    # Paradial Resonator, measure 61, at 156 BPM: Right held by the right foot, Up, then Down with the right foot, which
+    # lets go of Right though it could keep it in a bracket, the left foot stepping back onto it (HS and XO); Down, then
+    # Up with the left foot, which lets go of Right a 16th before its end; then Right. Each foot plays its note alone,
+    # and keeps the hold until the other one has landed on the note before. Right is lit only while a foot is on it.
+    result = await motion_of([(0, "0002", "---r"), (24, "0010", "--l-"), (36, "0100", "-r--"), (72, "0100", "-r--"),
+                              (84, "0010", "--l-"), (90, "0003", "----"), (96, "0001", "---r")], [(3, 0, 90)],
+                             ([(0, 156)],), [(48, 3, "l")], [(36, 3), (84, 3)])
+    expect(result["spans"] == [[], [[0.288, 0.517], [0.577, 0.673]], [[0.192, 0.288], [0.673, 1.154]],
+                               [[0, 0.192], [0.385, 0.577], [0.769, 1.154]]], f"hold switch on a side arrow: the keys {result['spans']}")
+    expect(result["steps"] == {"l": [["2", 0.192, 0.288], ["3", 0.385, 0.577], ["2", 0.673, 1.154]],
+                               "r": [["3", 0, 0.192], ["1", 0.288, 0.517], ["1", 0.577, 0.673], ["3", 0.769, 1.154]]},
+           f"  and the foot on the hold lets go of it for its note, no bracket: {result['steps']}")
 
 
 async def check_pad_lights(page: Page, out: Path) -> None:

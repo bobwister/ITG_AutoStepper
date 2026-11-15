@@ -46,11 +46,17 @@ const UNKNOWN_FOOT = "?";
  *
  * `feet` gives, per row, one character per column (l, r or -). `secondOf` converts a row.
  * `stepsBack` lists the hold switches, `[row, col, foot]`: on that row, which has no note, the foot steps back onto
- * the held key `col`, which the other foot let go of for a note. The key stays lit with its hold all along.
+ * the held key `col`, which the other foot let go of for a note. The key is off in between, no foot on it.
+ * `holdsLetGo` lists the notes that the foot on a hold plays by letting go of it, `[row, col]`, where it could have kept
+ * it beside its note: in a hold switch, the note before the other foot steps back onto the hold, or before the hold
+ * ends. It plays that note alone, and keeps its hold until the note before has landed, the other foot's: the hold is
+ * never left with both feet in the air. The key goes off as it lifts, though the game counts the hold held meanwhile:
+ * the pad shows where the feet are.
  * `anticipation`: how early, in seconds, a foot sets off from Left for Down (ANTICIPATION by default), every other
  * way in proportion. Never before half the time it was down all the same.
  */
-export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [], anticipation = ANTICIPATION) {
+export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [], holdsLetGo = [],
+  anticipation = ANTICIPATION) {
   const spans = [[], [], [], []];
   const downSince = [null, null, null, null];
   const holdEnd = [-Infinity, -Infinity, -Infinity, -Infinity];
@@ -64,7 +70,7 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
   let busyUntilRow = -Infinity;
   let restAt = Infinity;
 
-  // A hold keeps its key down to its end, whatever the foot does meanwhile.
+  // A hold keeps its key down to its end, whatever the foot does meanwhile, unless it lets go of it in a hold switch.
   const release = (col, second) => {
     spans[col].push([downSince[col], Math.max(second, holdEnd[col])]);
     downSince[col] = null;
@@ -142,6 +148,11 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
     backAt.get(row).push([col, foot]);
   }
   const allRows = backAt.size ? [...new Set([...sortedRows, ...backAt.keys()])].sort((a, b) => a - b) : sortedRows;
+  const letGoAt = new Map();
+  for (const [row, col] of holdsLetGo || []) {
+    if (!letGoAt.has(row)) letGoAt.set(row, []);
+    letGoAt.get(row).push(col);
+  }
 
   for (const row of allRows) {
     const line = rows.get(row) ?? "0000";
@@ -172,6 +183,15 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       landing[foot].push(col);
       backOn.add(col);
     }
+    // Holds whose foot lets go of them for its note on this row (holdsLetGo), the hold going on without it: not
+    // before the note before has landed.
+    const lettingGo = new Set();
+    for (const col of letGoAt.get(row) || []) {
+      if (holdEnd[col] <= second || !landing[holder[col]]?.length || holder[col] === UNKNOWN_FOOT) continue;
+      holder[col] = null;
+      lettingGo.add(col);
+    }
+    const noteBefore = notesPlayed ? secondOf(noteRows[notesPlayed - 1]) : -Infinity;
     for (const [foot, cols] of Object.entries(landing)) {
       if (!cols.length) continue;
       // When the foot is off each key it stood on: it lifts a little before landing on its next arrow,
@@ -183,6 +203,7 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
         if (cols.includes(col)) continue;
         // Not before it last changed footing (off a bracket's key for a mine, off a hold at its end): it leaves from there.
         let off = Math.max(offBefore(col, second, flight), placed[foot]?.down ?? -Infinity);
+        if (lettingGo.has(col)) off = Math.max(off, noteBefore);
         offs.set(col, off);
         if (holder[col] === foot && holdEnd[col] > off && holdEnd[col] <= second) off = Math.max(off, holdEnd[col] - HOLD_LET_GO);
         release(col, off);
@@ -240,7 +261,15 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       for (const col of placed[foot]?.cols || []) {
         if (leaving.has(col) || place.includes(col)) continue;
         // A key it only held: off at the end of the hold, or as it leaves if it can't keep it.
-        leaving.set(col, holdEnd[col] <= second ? Math.min(second, Math.max(lifted, holdEnd[col] - HOLD_LET_GO)) : offs.get(col) ?? lifted);
+        leaving.set(col, holdEnd[col] <= second ? Math.min(second, Math.max(lifted, holdEnd[col] - HOLD_LET_GO))
+          : offs.get(col) ?? (lettingGo.has(col) ? Math.max(lifted, noteBefore) : lifted));
+      }
+      // A hold it lets go of for this note (holdsLetGo): its key goes off as the foot lifts, until the other foot
+      // steps back onto it, if it does. The game counts the hold held meanwhile, but the pad shows where the feet are.
+      for (const [col, at] of leaving) {
+        if (!lettingGo.has(col) || place.includes(col) || downSince[col] !== null) continue;
+        const span = spans[col][spans[col].length - 1];
+        if (span && span[1] > at) span[1] = Math.max(span[0], at);
       }
       settle(foot, leaving, place, second);
     }

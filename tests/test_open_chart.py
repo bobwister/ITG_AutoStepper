@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from autostepper import server, simfile
+from autostepper import parity, server, simfile
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "_example" / "Exquisite"
 needs_example = pytest.mark.skipif(not (EXAMPLE / "Exquisite.ogg").exists(), reason="example song not available")
@@ -407,7 +407,7 @@ def test_a_profile_reads_a_chart_without_touching_its_report(client, opened):
 
     route = f"/api/songs/{song}/charts/Hard/reading"
     tech = client.post(route, json={"profile": "tech", "ds_bpm_min": 140, "ja_bpm_max": 120}).json()
-    assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows", "hold_switches")}
+    assert tech == {key: reference[key] for key in ("tech", "feet", "tech_rows", "hold_switches", "holds_let_go")}
 
     # 16ths at 140 BPM: above this limit, the player plays the crossover.
     above = client.post(route, json={"profile": "double_step", "ds_bpm_min": 120, "ja_bpm_max": 120}).json()
@@ -428,11 +428,44 @@ def test_the_engine_profile_reads_a_chart_as_the_game_does(client, opened):
     route = f"/api/songs/{song}/charts/Hard/reading"
     reference = client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"]
     engine = client.post(route, json={"profile": "engine", "ds_bpm_min": 140}).json()
-    assert set(engine) == {"tech", "feet", "tech_rows", "hold_switches"} and engine["tech"]["kickswitches"] == 0
+    assert set(engine) == {"tech", "feet", "tech_rows", "hold_switches", "holds_let_go"}
+    assert engine["tech"]["kickswitches"] == 0
     assert engine["tech"]["holdswitches"] == 0 and engine["hold_switches"] == []
     assert not any("KS" in tags for tags in engine["tech_rows"].values())
     assert engine["feet"].keys() == reference["feet"].keys()
     assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == reference
+
+
+# Measure 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), from measure 2: Right held by the
+# right foot, Up, Down, Down, Up, then Right as the hold ends, and a run.
+PARADIAL_61 = {192: "0002", 216: "0010", 228: "0100", 264: "0100", 276: "0010", 282: "0003", 288: "0001", 300: "1000",
+               312: "0100", 324: "0010", 336: "0001"}
+TIMING_156 = simfile.Timing(offset=0.0, bpms=[(0.0, 156.0)])
+
+
+def test_the_robot_is_told_which_notes_the_foot_on_a_hold_plays_alone():
+    # Down with the right foot, which lets go of Right for the left foot to step back onto it (HS and XO), then Up with
+    # the left foot, which lets go of Right a 16th before its end: neither foot keeps the hold in a bracket.
+    chart = simfile.Chart()
+    chart.rows.update(PARADIAL_61)
+    tech = server._reading_dict(chart, TIMING_156)
+    assert tech["feet"][228] == "-r--" and tech["feet"][276] == "--l-"
+    assert tech["hold_switches"] == [[240, 3, "l", ["HS", "XO"]]]
+    assert tech["holds_let_go"] == [[228, 3], [276, 3]]
+    # A player who avoids crossovers taps Down twice beside Right, keeping it (BT): no foot lets go of it.
+    double_step = server._reading_dict(chart, TIMING_156, profile=parity.DoubleStepProfile())
+    assert double_step["tech_rows"] == {228: ["BT"], 264: ["BT"]} and double_step["holds_let_go"] == []
+
+
+def test_a_hold_the_other_foot_takes_with_its_note_is_not_let_go():
+    # MIND (Maxx Simz #3, Challenge 12, 125 BPM), measure 34: Down rolled by the right foot, [LU] by the left foot, then
+    # [UR] by the right foot as the left one takes the roll, and back (BR and FS). The roll changes feet on a note row,
+    # with no hold switch: not a hold the robot lets go of, whose key would go off while the reading holds it.
+    chart = simfile.Chart()
+    chart.rows.update({192: "1000", 204: "0011", 216: "0400", 240: "1010", 276: "0011", 312: "1010", 348: "0302"})
+    reading = server._reading_dict(chart, simfile.Timing(offset=0.0, bpms=[(0.0, 125.0)]))
+    assert reading["feet"][276] == "--rr" and reading["tech_rows"][276] == ["BR", "FS"]
+    assert reading["hold_switches"] == [] and reading["holds_let_go"] == []
 
 
 def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):

@@ -284,7 +284,7 @@ export class Playfield {
   _placeFeet() {
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
     const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
-      this.report && this.report.hold_switches, this.anticipation);
+      this.report && this.report.hold_switches, this.report && this.report.holds_let_go, this.anticipation);
     this.padSpans = motion.spans;
     this.padSteps = motion.steps;
   }
