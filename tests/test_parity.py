@@ -3132,3 +3132,99 @@ def test_long_runs_with_an_open_end_stay_jacks_elsewhere():
     chart = chart_of((row + 384, line) for row, line in GOCHA_11_TO_13)
     _, rows, annotations = parity.analyze(chart, TIMING_150)
     assert [rows[i].row - 384 for i, tech in enumerate(annotations) if "JA" in tech] == [300, 312, 324, 348, 360, 372]
+
+
+
+# Measures 25 to 61 of TECHNOPHOBIA (ITL Online 2026 Unlocks, Challenge 12, FS+ XO GH SS-, 152 BPM), as numbered by the
+# editor, at their rows in the chart: alone, they read as in the whole chart. Two passages a player checked, note by
+# note. Measures 48 to 61 are dense with technique: crossovers, sideswitches, footswitches and hold switches. Measures
+# 25 to 37 have, from measure 34, Down or Up held under pairs of 16ths: three hold switches per hold, the mines on Left
+# and Right at each step back telling the free foot to leave its arrow for the hold. In measures 34 and 36, the third
+# pair was a bracket tap, the foot keeping Down to have its toe hand Right to its heel on the hold's tail row, where the
+# engine sees no jack, and in measure 36 the Right after it a sideswitch, with crossovers into measure 37.
+TECHNOPHOBIA_25_TO_61 = (
+    "0010 0000 M000 0000 0010 0000 0001 0000 0100 0000 00M0 0000 0100 0000 1000 0000 0100 0000 0010 0000 0001 0000 0010 0000 2000 0000 0000 3000 0010 0000 0001 0000",  # 25
+    "1000 0000 0000 0000 0001 0000 1000 0000 0010 0000 0100 0000 0001 0000 0100 0000 2000 0000 0000 3000 0100 0000 0001 0000 0100 0000 0100 0000 1000 0000 0000 0000",  # 26
+    "0010 0000 0000 0000 1000 0000 0001 0000 0010 0000 0100 0000 1000 0000 0100 0000 0002 0000 0000 0003 0100 0000 1000 0000 0100 0000 0100 0000 0010 0000 0000 0000",  # 27
+    "0001 MM00 0001 0000 0100 00MM 0100 0000 1000 0000 0010 0100 0010 1000 0001 0000",  # 28
+    "0100 0000 0001 0010 0001 0000 0100 0010 1000 0000 0100 0010 0001 0000 0100 0000",  # 29
+    "0001 0000 0000 0000 1000 0000 0001 0000 0010 0000 0100 0000 1000 0000 0100 0000 0002 0000 0000 0003 0100 0000 1000 0000 0100 0000 0100 0000 0001 0000 0000 0000",  # 30
+    "0010 0000 0000 0000 0001 0000 1000 0000 0010 0000 0100 0000 0001 0000 0010 0000 2000 0000 0000 3000 0010 0000 0001 0000 0010 0000 0010 0000 0100 0000 0000 0000",  # 31
+    "1000 00MM 1000 0000 0010 MM00 0010 0000 0001 0000 0100 0010 0100 0001 1000 0000",  # 32
+    "0010 0M00 0010 0001 0100 00M0 0100 1000 0100 0100 0010 0100 0001 0000 0040 0030",  # 33
+    "0200 0000 1000 0001 M000 0000 0001 1000 000M 0000 1000 0001 M000 0000 0301 1000",  # 34
+    "0020 0000 1000 0001 M000 0000 0001 1000 000M 0000 1000 0001 M000 0000 0031 1000",  # 35
+    "0200 0000 1000 0001 M000 0000 0001 1000 000M 0000 1000 0001 M000 0000 0301 1000",  # 36
+    "0020 0000 0000 0030 0100 0000 0000 0000 0020 0000 0000 0030 1000 0000 0000 0000 0020 0000 0000 0030 0100 0000 0000 0000 0MM0 0000 0000 0000 0000 0000 0000 0000",  # 37
+    "1000 0001 0100 0010 1000 0100 0010 0000",  # 38
+    "0001 1000 0100 0010 0001 0100 0010 0000",  # 39
+    "1000 0000 0000 0000 0010 0000 0000 0000 0100 0000 0000 0000 0010 0000 0000 0000 1000 0000 0000 0000 0001 0000 0000 0000 0020 0000 0000 0030 0100 0000 0000 0000",  # 40
+    "0020 0000 0000 0030 0000 0000 0000 0000 0020 0000 0000 0030 0000 0000 0000 0000 0020 0000 0000 0030 0000 0000 0000 0000 1002 0000 0000 0000 0000 0000 0000 0003",  # 41
+    "0010 000M 0010 0000 1000 0001 0100 0010 0100 M000 0100 0000 1000 0001 0010 0100",  # 42
+    "0010 M000 0010 0000 1000 0001 0100 0010 0100 M000 0100 0000 0010 0001 0400 0300",  # 43
+    "0010 M000 0010 0000 0001 1000 0100 0010 0100 000M 0100 0000 0001 1000 0010 0100",  # 44
+    "0010 000M 0010 0000 0001 1000 0100 0010 0100 000M 0100 0000 0010 1000 0400 0300",  # 45
+    "0010 000M 0010 0000 0100 0001 1000 0010 0100 000M 0100 0000 0010 0001 1000 0100",  # 46
+    "0010 000M 0010 0000 0100 0001 1000 0010 0100 000M 0100 0000 0010 0001 0400 0300",  # 47
+    "0020 0000 0130 0001 0020 0000 0130 1000 0002 0000 0103 0010 2000 0000 3001 0100",  # 48
+    "2000 0000 3200 0000 0320 0000 2030 3200",  # 49
+    "0301 M000 0001 0010 0M00 0010 1000 0000 0001 1000 0100 0000 1000 0000 0001 0100",  # 50
+    "1000 000M 1000 0010 0M00 0010 0001 0000 1000 0001 0100 0000 0001 0000 0010 0000",  # 51
+    "1000 0M0M 1000 0000 0100 M0M0 0100 0000 0001 0000 0010 0100 0010 0001 1000 0000",  # 52
+    "0100 0000 1000 0010 1000 0000 0100 0010 0001 0000 0100 0010 1000 0000 0400 0300",  # 53
+    "1000 0001 0100 0100 1000 0001 0010 0010 1000 0001 0100 0100 1000 0001 0010 0010",  # 54
+    "1000 0100 0010 0010 1000 0001 0010 0010 1000 0010 0100 0100 1000 0001 0100 0100",  # 55
+    "0010 0001 0100 0100 1000 0010 0100 0100 0010 0001 0100 0100 1000 0010 0100 0100",  # 56
+    "1000 0000 0010 0000 0100 0000 0010 0000 1000 0000 0100 0000 0010 0000 0100 0000 1000 0000 0010 0000 0100 0000 0001 0000 0020 0000 0000 0030 0001 0000 1000 0000",  # 57
+    "0020 0000 1000 0100 M000 0000 0001 0100 000M 0000 1000 0100 M000 0000 0031 1000",  # 58
+    "0200 0000 1000 0010 M000 0000 0001 0010 000M 0000 1000 0010 M000 0000 0301 1000",  # 59
+    "0020 0000 1000 0100 M000 0000 0001 0100 000M 0000 1000 0100 M000 0000 0031 1000",  # 60
+    "0200 0000 0000 0000 1000 0000 0010 0000 M000 0000 0000 0000 0001 0000 0010 0000 000M 0000 0000 0000 1000 0000 0010 0000 M000 0000 0000 0000 0302 0000 0000 0003",  # 61
+)
+# For each passage, first and last measure: the feet of each measure, G or D on each note, the labels by (measure,
+# beat), and the steps back of the hold switches by (measure, beat).
+TECHNOPHOBIA_REFERENCE = {
+    (25, 37): (
+        ("D G D G D G D G D G D G D", "G D G D G D G D G D G D G", "D G D G D G D G D G D G D", "G D G D G D G D G D",
+         "G D G D G D G D G D G", "D G D G D G D G D G D G D", "G D G D G D G D G D G D G", "D G D G D G D G D G",
+         "D G D G D G D G D G D G", "D G D D G G D D G", "D G D D G G D D G", "D G D D G G D D G", "D G D G D G"),
+        {(25, 1.5): ["FS"], (25, 2.5): ["FS"], (25, 4.0): ["XO"], (26, 3.0): ["XO"], (26, 4.25): ["FS"],
+         (27, 3.0): ["XO"], (27, 4.25): ["FS"], (28, 1.0): ["XO"], (28, 1.5): ["SS"], (28, 2.5): ["FS"],
+         (30, 3.0): ["XO"], (30, 4.25): ["FS"], (31, 3.0): ["XO"], (31, 4.25): ["FS"], (32, 1.0): ["XO"],
+         (32, 1.5): ["SS"], (32, 2.5): ["FS"], (33, 1.5): ["FS"], (33, 2.5): ["FS"], (33, 3.25): ["FS"]},
+        [(m, beat) for m in (34, 35, 36) for beat in (2.0, 3.0, 4.0)]),
+    (48, 61): (
+        ("D G D G D G D G D G D G", "D G D G D", "G D G D G D G D G D G", "D G D G D G D G D G", "D G D G D G D G D G",
+         "D G D G D G D G D G D", "G D G D G D G D G D G D G D G D", "G D G D G D G D G D G D G D G D",
+         "G D G D G D G D G D G D G D G D", "G D G D G D G D G D G D G D G", "D G D D G G D D G", "D G D D G G D D G",
+         "D G D D G G D D G", "D G D D G G D D"),
+        {(49, 1.0): ["XO"], (50, 1.0): ["XO"], (50, 1.5): ["SS"], (50, 2.25): ["FS"], (51, 1.0): ["XO"],
+         (51, 1.5): ["SS"], (51, 2.25): ["FS"], (52, 1.0): ["XO"], (52, 1.5): ["SS"], (52, 2.5): ["FS"],
+         **{(m, beat): ["FS"] for m in (54, 55, 56) for beat in (1.75, 2.75, 3.75, 4.75)}},
+        [(m, beat) for m in (58, 59, 60, 61) for beat in (2.0, 3.0, 4.0)]),
+}
+
+
+def measure_and_beat(row: int) -> tuple[int, float]:
+    """A chart row as the editor numbers it: (measure from 1, beat from 1)."""
+    return row // 192 + 1, (row % 192) / 48 + 1
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("first, last", list(TECHNOPHOBIA_REFERENCE))
+def test_the_reference_passages_of_technophobia(first, last, mirror):
+    lines = measure_lines(TECHNOPHOBIA_25_TO_61, 24 * 192)
+    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_152)
+    feet, tech, steps_back = TECHNOPHOBIA_REFERENCE[first, last]
+    inside = [i for i, row in enumerate(rows) if first <= measure_and_beat(row.row)[0] <= last]
+    read: dict[int, list[str]] = {}
+    for i in inside:
+        hit = {rows[i].columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+               for c in range(4) if rows[i].note_mask & (1 << c)}
+        read.setdefault(measure_and_beat(rows[i].row)[0], []).append(
+            "".join(name for name, is_left in (("G", True), ("D", False)) if is_left in hit))
+    turn = swapped if mirror else (lambda f: f)
+    assert {m: " ".join(turn(f)) for m, f in read.items()} == dict(zip(range(first, last + 1), feet))
+    assert {measure_and_beat(rows[i].row): annotations[i] for i in inside if annotations[i]} == tech
+    assert [measure_and_beat(rows[i].ghost_row) for i in inside if "HS" in rows[i].ghost_tech] == steps_back
+    assert all(rows[i].ghost_tech == ["HS"] for i in inside if rows[i].ghost_tech)

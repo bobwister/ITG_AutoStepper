@@ -368,6 +368,7 @@ class Row:
     hold_mask: int = 0
     release_mask: int = 0        # holds of hold_mask whose tail is close enough for the foot to leave them here
     mine_mask: int = 0
+    mine_lines: tuple = ()       # the mines of mine_mask, one mask per chart row they lie on
     head_mask: int = 0           # the notes of note_mask that start a hold or a roll
     note_count: int = 0          # non-empty notes on this row, lifts included
     previous_hold_active: bool = False
@@ -396,6 +397,7 @@ class Row:
     new_start: bool = False      # the feet are free: first row, single note after a long silence, or row after_mines
     avoids_tech: bool = False    # the player's profile rules out crossovers and sideswitches at this speed
     bracket_style: bool = False  # the chart is written for brackets: see _leans_on_brackets
+    walk_read: bool = False      # the walk that decides the chart's style is read: see assign_feet
     mines_lift: bool = False     # a mine beside a jack of a side arrow by its own foot asks for no switch: see _action_cost
     hold_tail: float = math.inf  # when the holds of hold_mask end, in seconds: the earliest of their tails
     hold_pair: bool = False      # second note of a pair under a hold, which the feet take turns on: see _mark_hold_switches
@@ -403,6 +405,8 @@ class Row:
     ghost_row: int = -1          # on such a note, the chart row where the other foot steps back onto the hold, a hold
                                  # switch; -1 when the hold ends before, or elsewhere
     ghost_tech: list[str] = field(default_factory=list)  # the techniques of that step back, once it is read: HS, XO
+    step_back: tuple = ()        # on the row after such a note: (held arrow, arrow of that note, arrow the free foot left
+                                 # to step back), the mines there that the step back explains (see _action_cost)
     roll_col: int = -1           # under a roll, from the row after its head to its tail: its column. -1 elsewhere, and
                                  # where another hold or roll is active too (see _mark_rolls)
     roll_unit: int = 0           # the chart rows from a note to a tap of the roll right after it: a step of its stream
@@ -614,6 +618,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     # before and stays put while the other one plays this row: both simply lift.
     lifted_mine: Optional[float] = None  # what the mine costs in place of the engine's, when the foot lifts
     crossing_lift = False                # a foot lifts where the switch would cross the feet
+    line_lift = False                    # and the other foot leaves an arrow mined on the same row as its own
     if row.mine_mask:
         mined = [i for i in range(N) if result.combined[i] != NONE and row.mine_mask & (1 << i)]
         if mined:
@@ -624,6 +629,13 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 if all(cost is not None for cost in lifts):
                     lifted_mine = max(lifts)
                     crossing_lift = CROSSING_LIFT in lifts
+                    # A line of mines under both feet, on one row, tells both to go: it singles out neither of them to
+                    # cross over (see ``_action_cost``).
+                    line_lift = crossing_lift and any(
+                        initial.where[f] != INVALID and result.where[f] != initial.where[f]
+                        and any(line & (1 << i) and line & (1 << initial.where[f]) for line in row.mine_lines)
+                        for i in mined for f in ((RIGHT_HEEL, RIGHT_TOE) if _is_left(result.combined[i])
+                                                 else (LEFT_HEEL, LEFT_TOE)))
                 else:
                     static += MINE
 
@@ -1000,7 +1012,7 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             kept_tap_over_time, held_jack, hold_switched and not (_crossed(initial) and not _crossed(result)), rolled,
             backward_jump, real_spins, plain_doublestep, tap_then_bracket, hold_switched, free_foot_again,
             released_for_note, held_retap, crossed_under_hold, phantom_take, across_doublestep, swapped_sides,
-            missed_static)
+            missed_static, line_lift)
 
 
 def _is_left(part: int) -> bool:
@@ -1086,7 +1098,8 @@ def _tap_after(row: Row, gap: float) -> float:
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
                  engine: bool = False) -> float:
     key = (initial.index, result.index, placement, row.hold_mask, row.mine_mask,
-           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask, row.after_jump, row.after_tap)
+           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask, row.after_jump, row.after_tap,
+           row.mine_lines)
     terms = _cost_cache.get(key)
     if terms is None:
         terms = _cost_terms(initial, result, placement, row)
@@ -1097,7 +1110,7 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
      missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep,
      kept_tap_static, kept_tap_over_time, held_jack, hold_switched, rolled, backward_jump, real_spins,
      plain_doublestep, tap_then_bracket, any_hold_switch, free_foot_again, released_for_note, held_retap,
-     crossed_under_hold, phantom_take, across_doublestep, swapped_sides, missed_static) = terms
+     crossed_under_hold, phantom_take, across_doublestep, swapped_sides, missed_static, line_lift) = terms
     # A shared arrow makes it a bracket and a footswitch, which only exists under the cutoff, except in a
     # chart written for brackets, where the feet take turns on them at any speed.
     opposite_rule = opposite_bracket is not None and (
@@ -1173,9 +1186,26 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
     if engine:
         cost += same_foot_sideswitches * SIDESWITCH + displaced_spins * SPIN + (MINE if lifted_mine is not None else 0.0)
     elif lifted_mine is not None:
-        cost += MINE if crossing_lift and not row.mines_lift else max(lifted_mine, 0.0)
+        # A line of mines under both feet, on one row, tells both to go: it singles out neither of them to cross over,
+        # even in a chart written for sideswitches. At the end of measure 37 of TECHNOPHOBIA, mines on Down and Up under
+        # both feet, then Left: the left foot leaves Down for it, the right one just lifts off Up. Mines on those arrows
+        # one after the other still say which foot goes first (In The Groove, Zodiac, m39). Not in the walk that
+        # decides the chart's style, whose mines all ask for the switch: that walk stays the one the tags validated.
+        asks_switch = crossing_lift and not row.mines_lift and not (line_lift and row.walk_read)
+        cost += MINE if asks_switch else max(lifted_mine, 0.0)
     elif opposite_rule and opposite_bracket is False:
         cost += OPPOSITE_BRACKET
+    if missed_static and not engine and row.step_back:
+        # The mines on the arrow the free foot left to step back onto the hold are what told it to go: at measure 34 of
+        # TECHNOPHOBIA, a mine on Left at the step back of the left foot onto Down. They ask nothing more of the note
+        # after it, the foot that played the pair's second note playing again. Charging the engine's missed footswitch
+        # there, the search kept the hold with the foot that plays the pair, a bracket tap, to have its toe hand that
+        # arrow to its heel on the hold's tail row, where the engine sees no jack.
+        held, played, left_arrow = row.step_back
+        if (not row.mine_mask & ~(1 << left_arrow) and initial.combined[held] != NONE
+                and initial.combined[played] != NONE
+                and _is_left(initial.combined[held]) != _is_left(initial.combined[played])):
+            cost -= MISSED_FOOTSWITCH
     if missed_elsewhere and (engine or not row.mines_lift):
         # In a chart written for sideswitches, such a mine still calls for one, as the engine reads it.
         cost += MISSED_FOOTSWITCH
@@ -1276,6 +1306,7 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
     rows: list[Row] = []
     active: list[Optional[tuple[int, int]]] = [None] * N  # (head row, tail row)
     pending_mines = 0
+    pending_lines: list[int] = []
     hold_tails: dict[tuple[int, int], int] = {}
 
     ordered = chart.sorted_rows()
@@ -1316,6 +1347,8 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
         if not has_note:
             # A mine-only (or tail-only) row attaches to the next row with notes.
             pending_mines |= mine_here
+            if mine_here:
+                pending_lines.append(mine_here)
             pending_mine_line = pending_mine_line or mine_here == (1 << N) - 1
             continue
 
@@ -1325,9 +1358,11 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
             if current is not None:
                 finish(current)
             current = Row(second=second, beat=beat, row=row_index, mine_mask=pending_mines | mine_here,
-                          rest=max(round(second - busy_until, GAP_DECIMALS), 0.0), after_mines=pending_mine_line)
+                          rest=max(round(second - busy_until, GAP_DECIMALS), 0.0), after_mines=pending_mine_line,
+                          mine_lines=tuple(pending_lines) + ((mine_here,) if mine_here else ()))
             busy_until = max(busy_until, second)
             pending_mines = 0
+            pending_lines = []
             pending_mine_line = False
             last_second = second
             for c in range(N):
@@ -1335,6 +1370,8 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
                     active[c] = None
         else:
             current.mine_mask |= mine_here
+            if mine_here:
+                current.mine_lines += (mine_here,)
 
         for c, ch in enumerate(line[:N]):
             if ch in "124L":
@@ -1987,6 +2024,7 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     mines_lift = not sideswitching and any(row.mine_mask for row in rows)
     for row in rows:
         row.mines_lift = mines_lift
+        row.walk_read = True
     if _leans_on_brackets(rows):
         for row in rows:
             row.bracket_style = True
@@ -1999,8 +2037,10 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
             row.avoids_tech = not row.new_start and profile.avoids(_gap(previous, row))
         _search_feet(rows, engine)
     ja_bpm_max = profile.ja_bpm_max if profile is not None else JA_BPM_MAX
+    # Lines of mines on several arrows lift both feet only once the style is read (see ``_action_cost``).
+    mine_lines = not mines_lift and any(line & (line - 1) for row in rows for line in row.mine_lines)
     # Each of these can flag something, so all of them must run.
-    marks = [_mark_jack_chains(rows, sideswitching, ja_bpm_max, footswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
+    marks = [mine_lines, _mark_jack_chains(rows, sideswitching, ja_bpm_max, footswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
              _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows)]
     if any(marks):
         _mark_stream_repeats(rows)
@@ -2184,6 +2224,7 @@ def _mark_hold_switches(rows: list[Row]) -> None:
     for row in rows:
         row.ghost_row = -1
         row.hold_pair = row.pair_opening = False
+        row.step_back = ()
     pairs: dict[int, bool] = {}  # second note of each pair: whether the foot steps back onto the hold after it
     for i in range(1, len(rows)):
         first, second = rows[i - 1], rows[i]
@@ -2214,6 +2255,9 @@ def _mark_hold_switches(rows: list[Row]) -> None:
         second.hold_pair = first.pair_opening = True
         if steps_back:
             second.ghost_row = 2 * second.row - first.row
+            if i + 1 < len(rows):
+                rows[i + 1].step_back = (second.hold_mask.bit_length() - 1, second.note_mask.bit_length() - 1,
+                                         first.note_mask.bit_length() - 1)
         else:
             # The hold ends before the step back: the foot holding it may let go of it for the note.
             second.release_mask |= second.hold_mask
