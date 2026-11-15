@@ -405,6 +405,8 @@ class Row:
     roll_room_after: bool = False  # a tap of the roll fits after this row, before the next one and the roll's end
     roll_end_col: int = -1       # first row after a roll that went on a step at least past its last note: its column
     roll_end_slot: float = 0.0   # and the step of that roll, in seconds
+    twin_roll: tuple = ()        # on the head of a roll that starts while another one goes on, no note under the two
+                                 # up to the end of both: (its column, its tail row, the other one's column and tail)
     roll_ghosts: list = field(default_factory=list)  # the taps on the roll around this row, once it is read:
                                                     # (chart row, column, foot as a heel, techniques)
     roll_let_go: bool = False    # the foot on the roll lets go of it for this note, the other one stepping back onto it
@@ -1449,7 +1451,8 @@ def _jacks_before(rows: list[Row]) -> list[bool]:
     return found
 
 
-def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: Optional[float] = JA_BPM_MAX) -> bool:
+def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: Optional[float] = JA_BPM_MAX,
+                      footswitching: bool = False) -> bool:
     """Flag the notes that repeat an arrow inside a sequence of jacks, or in sideswitches.
 
     A chain is a series of runs with no other note between them, like ``D D D L L L``,
@@ -1517,7 +1520,10 @@ def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: 
                 runs.append((start, end))
         burst = any(is_burst(start, end) for start, end in runs)
         long_run = any(end - start > MAX_RUN for start, end in runs)
-        if burst or (long_run and len(runs) > 1 and _long_run_makes_jacks(rows, runs)):
+        chained = long_run and len(runs) > 1
+        # A pair on Left or Right in the chain is a jack of its foot, which keeps the chain one of jacks.
+        switching = footswitching and all(rows[start].note_mask in UP_DOWN_MASKS for start, end in runs)
+        if burst or (chained and _long_run_makes_jacks(rows, runs, switching)):
             footswitches = _repeats_a_bracket(rows, runs[0][0])
             for start, end in runs:
                 for row in rows[start:end]:
@@ -1525,6 +1531,13 @@ def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: 
                         row.alternates = row.note_mask in (1 << DOWN_ARROWS[0], 1 << UP_ARROWS[0])
                     elif row is not rows[start]:
                         row.jack_chain = True
+            flagged = True
+        elif (chained and switching and None in _feet_around(rows, runs[0][0], runs[-1][1])
+              and not any(row.mine_mask for start, end in runs for row in rows[start + 1:end])):
+            # With an open end, the chart's style made it no sequence of jacks: a series of footswitches, every run of it.
+            for start, end in runs:
+                for row in rows[start:end]:
+                    row.alternates = row.note_mask in UP_DOWN_MASKS
             flagged = True
         chain.clear()
 
@@ -1610,16 +1623,23 @@ def _feet_around(rows: list[Row], start: int, end: int) -> tuple[Optional[int], 
     return before, after
 
 
-def _long_run_makes_jacks(rows: list[Row], runs: list[tuple[int, int]]) -> bool:
+def _long_run_makes_jacks(rows: list[Row], runs: list[tuple[int, int]], footswitching: bool = False) -> bool:
     """Whether a sequence with no burst is one of jacks, each run taking the foot that didn't play the one before.
 
     Not when that leaves the feet wrong at either end. Nor when a mine lies on a repeat, which
-    asks for a footswitch: a foot staying on its arrow would have to lift over it.
+    asks for a footswitch: a foot staying on its arrow would have to lift over it. With an open end,
+    jacks and footswitches both land right, so the chart's style decides, as in ``_mark_slow_runs``:
+    jacks, except in a chart written for footswitches (``footswitching``), where a chain of runs on Up and Down
+    alternates, every run of it: ``L D D D D U U U U`` before a silence (GOCHA GOCHA Ensemble, Challenge 13,
+    measure 12, as a player plays it). A pair on Left or Right in the chain is jacked by its foot, which keeps
+    the chain one of jacks (Boogie Woogie Splatter Show, Challenge 14, measures 15 to 17).
     """
     if any(row.mine_mask for start, end in runs for row in rows[start + 1:end]):
         return False
     before, after = _feet_around(rows, runs[0][0], runs[-1][1])
-    return before is None or after is None or (before == after) == (len(runs) % 2 == 1)
+    if before is None or after is None:
+        return not footswitching
+    return (before == after) == (len(runs) % 2 == 1)
 
 
 def _mark_long_runs(rows: list[Row]) -> bool:
@@ -1974,7 +1994,7 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
         _search_feet(rows, engine)
     ja_bpm_max = profile.ja_bpm_max if profile is not None else JA_BPM_MAX
     # Each of these can flag something, so all of them must run.
-    marks = [_mark_jack_chains(rows, sideswitching, ja_bpm_max), _mark_bracket_runs(rows), _mark_long_runs(rows),
+    marks = [_mark_jack_chains(rows, sideswitching, ja_bpm_max, footswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
              _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows)]
     if any(marks):
         _mark_stream_repeats(rows)
@@ -2076,7 +2096,20 @@ def _mark_rolls(rows: list[Row], rolls: list[tuple[int, int, int]]) -> None:
     for row in rows:
         row.roll_col, row.roll_unit, row.roll_slot, row.roll_room_after = -1, 0, 0.0, False
         row.roll_end_col, row.roll_end_slot = -1, 0.0
+        row.twin_roll = ()
     index = {row.row: i for i, row in enumerate(rows)}
+    for head, tail, c in rolls:
+        # Two rolls at once, one per foot, with no note under them up to the end of both: the feet take turns tapping
+        # them (see _tap_twin_rolls). Marked on the head of the second one, whichever started first. With a note
+        # before the end of the other one, the roll left goes on under it, as any roll.
+        i = index.get(head)
+        if i is None:
+            continue
+        for other_head, other_tail, other in rolls:
+            if other == c or not other_head <= head < other_tail or (other_head == head and other < c):
+                continue
+            if i + 1 >= len(rows) or rows[i + 1].row >= max(tail, other_tail):
+                rows[i].twin_roll = (c, tail, other, other_tail)
     claimed = [0] * len(rows)
     spans = []
     for head, tail, c in rolls:
@@ -2544,6 +2577,11 @@ def _mark_roll_ghosts(rows: list[Row]) -> None:
             row.roll_ghosts.append((at, column, LEFT_HEEL if foot else RIGHT_HEEL, tech))
             holder = foot
 
+        if previous.twin_roll:
+            # Two rolls at once with no note under them: their own taps fill the gap.
+            _tap_twin_rolls(previous, row)
+            holder = None
+            continue
         end = row.roll_end_col
         if end >= 0 and previous.roll_col == end and holder is not None and len(before) == 1 and holder not in before:
             # The roll went on past the note before, the other foot's: the foot on it taps it a step after that note.
@@ -2577,6 +2615,48 @@ def _mark_roll_ghosts(rows: list[Row]) -> None:
         elif played == left and played != holder and gap >= FAST_GAP:
             tap(_tap_after(row, gap), holder, c)
         holder = now
+    if rows and rows[-1].twin_roll:
+        _tap_twin_rolls(rows[-1], rows[-1])
+
+
+def _tap_twin_rolls(head: Row, after: Row) -> None:
+    """The taps of two rolls at once, one per foot, with no note under them (``twin_roll``), kept on ``after``.
+
+    The feet take turns in 16ths, each on its own roll, from the head of the second roll: a stream with no note. At
+    measure 60 of GOCHA GOCHA Ensemble (ITL Online 2026, Challenge 13), Right rolled, Left rolled a 16th later, both to
+    the same tail: right, left, right, left... as a player plays it. The foot of the roll that started first taps first,
+    or the right one on a jump. Once a roll is over, its foot skips its turns, and the other one goes on tapping its own
+    roll at its turns, up to its end or the next note: the note after it is the other foot's step of the stream, no
+    double step.
+    """
+    own, own_tail, other, other_tail = head.twin_roll
+    if NONE in (head.columns[own], head.columns[other]):
+        return
+    feet = {own: head.columns[own], other: head.columns[other]}
+    if _is_left(feet[own]) == _is_left(feet[other]):
+        return
+    tails = {own: own_tail, other: other_tail}
+    first_head = not head.head_mask & (1 << other)  # the other roll started before this row
+    turn = other if first_head or not _is_left(feet[other]) else own
+    step = ROWS_PER_BEAT // 4
+    at = head.row + step
+    end = min(max(own_tail, other_tail), after.row if after is not head else math.inf)
+    taps = []
+    while at < end:
+        if at < tails[turn]:
+            taps.append((at, turn, LEFT_HEEL if _is_left(feet[turn]) else RIGHT_HEEL, []))
+        turn = own if turn == other else other
+        at += step
+    if taps and after is not head and after.row > head.row:
+        # The next note is the foot's that tapped last, a double step from that tap: the player leaves it out, that
+        # roll tapped two steps before it ends, or not at all when it is that short. The next note follows the other
+        # foot's tap, or an earlier one of its own.
+        last, column, part, _ = taps[-1]
+        since = (after.second - head.second) * (after.row - last) / (after.row - head.row)
+        if (_feet_of_notes(after) == {_is_left(part)} and not after.note_mask & (1 << column)
+                and since < FOOTSWITCH_CUTOFF):
+            taps.pop()
+    after.roll_ghosts.extend(taps)
 
 
 def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,

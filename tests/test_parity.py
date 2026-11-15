@@ -2514,6 +2514,57 @@ GOCHA_70_TECH = {180: ['FS'], 276: ['FS'], 720: ['FS'], 768: ['FS'], 948: ['FS']
 GOCHA_70_TAPS = {120: (3, 'D', []), 216: (3, 'D', []), 696: (3, 'D', []), 744: (1, 'D', []), 792: (2, 'D', []),
                  888: (0, 'G', []), 984: (0, 'G', [])}
 
+# Measures 38 to 41 of GOCHA GOCHA Ensemble (as numbered by the editor), from row 0 of measure 37, with measure 42
+# after them: the reading as it stands (feet, labels, taps of the rolls), kept to be reproduced. Autotest result, not a
+# judgement of the player yet.
+GOCHA_38_TO_42 = ((193, "0M00"), (198, "MM00"), (204, "0M00"), (210, "0M00"), (216, "0M00"), (222, "0M00"), (228, "0M00"),
+                  (234, "0M00"), (240, "1002"), (336, "1103"), (348, "0100"), (360, "0100"), (372, "0100"), (384, "0100"),
+                  (396, "0100"), (408, "1000"), (420, "0001"), (432, "0010"), (444, "0100"), (456, "0100"), (468, "0100"),
+                  (480, "0100"), (492, "0100"), (504, "1000"), (516, "0010"), (528, "1100"), (540, "0100"), (552, "0100"),
+                  (564, "0100"), (576, "0100"), (588, "0100"), (600, "1000"), (612, "0001"), (624, "1000"), (636, "0100"),
+                  (648, "0010"), (660, "0001"), (672, "0100"), (684, "0010"), (696, "1000"), (708, "0001"), (720, "1100"),
+                  (732, "0100"), (744, "0100"), (756, "0100"), (768, "0100"), (780, "0100"), (792, "0020"), (840, "0031"),
+                  (864, "0100"), (888, "0010"), (912, "1100"), (936, "0001"), (960, "1010"), (984, "0101"), (1008, "1100"),
+                  (1104, "1100"), (1116, "0001"), (1128, "0100"), (1140, "0010"))
+GOCHA_38_FEET = ('GD G D G D G D G D G D G D G D G D G D G D G D G D G D G D G '
+                 'D G D G D G D G D G D G D G D').split()
+GOCHA_38_TECH = {336: ['BR'], 348: ['FS'], 360: ['FS'], 372: ['FS'], 384: ['FS'], 396: ['FS'], 456: ['FS'], 468: ['FS'],
+                 480: ['FS'], 492: ['FS'], 528: ['BR'], 540: ['FS'], 552: ['FS'], 564: ['FS'], 576: ['FS'], 588: ['FS'],
+                 720: ['BR'], 732: ['FS'], 744: ['FS'], 756: ['FS'], 768: ['FS'], 780: ['FS'], 912: ['BR']}
+GOCHA_38_TAPS = {}
+
+# Measures 60 to 75 of GOCHA GOCHA Ensemble, from row 0 of measure 59, with measure 76 after them: the reading as it
+# stands, kept to be reproduced. It takes in the passages of 60-61 and 70-75 tested above, and the silence between.
+GOCHA_60_TO_76 = ((0, "0011"), (48, "1000"), (60, "0100"), (72, "0010"), (84, "0001"), (96, "0100"), (108, "0010"),
+                  (120, "0100"), (132, "0001"), (144, "0010"), (156, "0100"), (168, "1000"), (180, "0001"), (192, "1100"),
+                  (240, "0004"), (252, "4000"), (432, "3003"), (1009, "MM00"), (1014, "00M0"), (1020, "00M0"), (1026, "00M0"),
+                  (1032, "MM00"), (1038, "00M0"), (1044, "00M0"), (1050, "00M0"), (1056, "MM00"), (1585, "0MMM"), (1590, "000M"),
+                  (1596, "000M"), (1602, "000M"), (1608, "0MMM"), (1614, "0M00"), (1620, "0M00"), (1626, "0M00"), (1632, "0MMM"),
+                  (2161, "0M00"), (2166, "MM00"), (2172, "0M00"), (2178, "0M00"), (2184, "0M00"), (2190, "0M00"), (2196, "0M00"),
+                  (2202, "0M00"), (2208, "0004"), (2220, "1000"), (2244, "0103"), (2256, "0010"), (2268, "1000"), (2280, "0100"),
+                  (2292, "0100"), (2304, "0004"), (2316, "1000"), (2340, "0103"), (2352, "0010"), (2364, "1000"), (2376, "0100"),
+                  (2388, "0100"), (2400, "0001"), (2412, "1000"), (2424, "0010"), (2436, "1000"), (2448, "0100"), (2460, "1000"),
+                  (2472, "0010"), (2484, "1000"), (2496, "0001"), (2508, "0010"), (2520, "0100"), (2532, "1000"), (2544, "0001"),
+                  (2556, "0100"), (2568, "0010"), (2580, "0100"), (2592, "0001"), (2604, "1000"), (2616, "0100"), (2628, "1000"),
+                  (2640, "0010"), (2652, "1000"), (2664, "0001"), (2676, "0010"), (2688, "0100"), (2700, "1000"), (2712, "0001"),
+                  (2724, "0100"), (2736, "0010"), (2748, "0100"), (2760, "0001"), (2772, "1000"), (2784, "0004"), (2796, "0100"),
+                  (2820, "0103"), (2832, "0400"), (2844, "0010"), (2868, "0310"), (2880, "0040"), (2892, "1000"), (2916, "1030"),
+                  (2928, "0001"), (2952, "0001"), (2976, "4000"), (2988, "0001"), (3012, "3100"), (3024, "0010"), (3036, "0001"),
+                  (3048, "0100"), (3060, "0100"), (3072, "4000"), (3084, "0001"), (3108, "3100"), (3120, "0010"), (3132, "0001"),
+                  (3144, "0100"), (3156, "0100"), (3168, "1000"), (3180, "0001"), (3192, "0100"), (3204, "0001"), (3216, "0010"),
+                  (3228, "0001"), (3240, "0100"), (3252, "0001"), (3264, "1000"), (3276, "0100"), (3288, "0010"), (3300, "0001"),
+                  (3312, "1000"), (3324, "0010"), (3336, "0100"), (3348, "0010"), (3360, "1000"), (3372, "0001"), (3384, "0100"),
+                  (3396, "0001"), (3408, "0010"), (3420, "0001"), (3432, "1000"), (3444, "0100"))
+GOCHA_60_FEET = ('G D G D G G D G D G D G G D G D G D G D G D G D G D G D G D '
+                 'G D G D G D G D G D G D G D G D G D G D G G D G G D G G D D '
+                 'G D D G D G D G D D G D G D G D G D G D G D').split()
+GOCHA_60_TECH = {192: ['BR'], 2292: ['FS'], 2388: ['FS'], 2832: ['FS'], 2880: ['FS'], 3060: ['FS'], 3156: ['FS']}
+GOCHA_60_TAPS = {264: (3, 'D', []), 276: (0, 'G', []), 288: (3, 'D', []), 300: (0, 'G', []), 312: (3, 'D', []),
+                 324: (0, 'G', []), 336: (3, 'D', []), 348: (0, 'G', []), 360: (3, 'D', []), 372: (0, 'G', []),
+                 384: (3, 'D', []), 396: (0, 'G', []), 408: (3, 'D', []), 420: (0, 'G', []), 2232: (3, 'D', []),
+                 2328: (3, 'D', []), 2808: (3, 'D', []), 2856: (1, 'D', []), 2904: (2, 'D', []), 3000: (0, 'G', []),
+                 3096: (0, 'G', [])}
+
 # Measures 16 to 19 of MIND (Maxx Simz #3, Challenge 12, 125 BPM), from row 0 of measure 16, as read by a player. In 17
 # and 18, a stream in 8ths under rolls of Down and Up, the right foot on the roll tapping it between the notes of the
 # left one: no double step.
@@ -2556,6 +2607,8 @@ MIND_31_TAPS = {456: (1, 'G', ['FS']), 480: (1, 'G', []), 492: (1, 'D', ['FS']),
                 756: (1, 'G', ['FS'])}
 ROLL_PASSAGES = {
     "GOCHA GOCHA Ensemble 70-75": (GOCHA_70_TO_76, TIMING_150, 96, 1152, GOCHA_70_FEET, GOCHA_70_TECH, GOCHA_70_TAPS),
+    "GOCHA GOCHA Ensemble 38-41": (GOCHA_38_TO_42, TIMING_150, 192, 960, GOCHA_38_FEET, GOCHA_38_TECH, GOCHA_38_TAPS),
+    "GOCHA GOCHA Ensemble 60-75": (GOCHA_60_TO_76, TIMING_150, 192, 3264, GOCHA_60_FEET, GOCHA_60_TECH, GOCHA_60_TAPS),
     "MIND 17-18": (MIND_16_TO_19, TIMING_125, 192, 576, MIND_16_FEET, MIND_16_TECH, MIND_16_TAPS),
     "MIND 33-34": (MIND_31_TO_35, TIMING_125, 384, 769, MIND_31_FEET, MIND_31_TECH, MIND_31_TAPS),
 }
@@ -2594,6 +2647,31 @@ def test_the_engine_never_taps_a_roll(passage):
     for reading in (parity.analyze(walk_then(lines, BRACKET_WALK), timing, engine=True),
                     parity.analyze_as_the_game(walk_then(lines, BRACKET_WALK), timing)):
         assert not any(row.roll_ghosts for row in reading[1])
+
+
+# Measures 59 to 61 of GOCHA GOCHA Ensemble (ITL Online 2026, Challenge 13, 150 BPM), as numbered by the editor, from
+# row 0 of measure 59, then the stream of measure 70 after a silence. A 16th stream, then [L U], Right rolled at beat 2
+# of measure 60, Left rolled a 16th later, both to beat 2 of measure 61, no note under them: the feet take turns in
+# 16ths, each on its own roll, right, left, right, left... up to the tails, as a player plays it. Not a single tap of
+# Right, placed from the note ten measures later.
+GOCHA_59_TO_60 = ((0, "0011"), (48, "1000"), (60, "0100"), (72, "0010"), (84, "0001"), (96, "0100"), (108, "0010"),
+                  (120, "0100"), (132, "0001"), (144, "0010"), (156, "0100"), (168, "1000"), (180, "0001"),
+                  (192, "1100"), (240, "0004"), (252, "4000"), (432, "3003"), (2112, "0004"), (2124, "1000"),
+                  (2148, "0103"), (2160, "0010"))
+GOCHA_59_TAPS = {at: (3 if (at - 264) % 24 == 0 else 0, "D" if (at - 264) % 24 == 0 else "G", [])
+                 for at in range(264, 432, 12)}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_two_rolls_at_once_are_tapped_in_turns(mirror):
+    chart = walk_then(mirrored_lines(GOCHA_59_TO_60) if mirror else GOCHA_59_TO_60, BRACKET_WALK)
+    counts, rows, annotations = parity.analyze(chart, TIMING_150)
+    side = {0: 3, 3: 0} if mirror else {}
+    turned = swapped if mirror else (lambda f: f)
+    taps = {at: tap for at, tap in roll_taps(rows, 384).items() if at < 1000}
+    assert taps == {at: (side.get(col, col), turned([foot])[0], labels)
+                    for at, (col, foot, labels) in GOCHA_59_TAPS.items()}
+    assert not any("DS" in tech for tech in annotations)
 
 
 
@@ -2974,3 +3052,35 @@ def test_a_double_step_goes_where_it_has_more_time_and_crossovers_count_after_tw
     assert [read[i] for i in inside] == (swapped(GARGOYLE_119_TO_123_FEET) if mirror else GARGOYLE_119_TO_123_FEET)
     assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == GARGOYLE_119_TO_123_TECH
     assert not any(swapped_stance(rows[i]) for i in inside)
+
+
+# Measures 11 to 13 of GOCHA GOCHA Ensemble (ITL Online 2026, Challenge 13, 150 BPM, tagged FS+), as numbered by the
+# editor, from row 0 of measure 11. At measure 12, beat 3, Down four times in 16ths, then Up four times, before the
+# silence of measure 13: a chain of two long runs with an open end, where jacks and footswitches both land right. The
+# chart is written for footswitches, so a player alternates through all eight, as through the rest of its streams.
+GOCHA_11_TO_13 = ((0, "0001"), (36, "0001"), (48, "1000"), (84, "0001"), (96, "0010"), (120, "0100"), (144, "1000"),
+                  (156, "0001"), (168, "0100"), (192, "0001"), (204, "0100"), (216, "0010"), (228, "1000"),
+                  (240, "0100"), (252, "0010"), (264, "0001"), (276, "1000"), (288, "0100"), (300, "0100"),
+                  (312, "0100"), (324, "0100"), (336, "0010"), (348, "0010"), (360, "0010"), (372, "0010"),
+                  (432, "M000"), (480, "000M"), (528, "0MM0"))
+FOOTSWITCH_WALK = "L D D R U U " * 4
+GOCHA_12_FEET = "D G D G D G D G D G D G D G D G".split()
+GOCHA_12_TECH = {300: ["FS"], 312: ["FS"], 324: ["FS"], 348: ["FS"], 360: ["FS"], 372: ["FS"]}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_long_runs_with_an_open_end_alternate_in_a_chart_written_for_footswitches(mirror):
+    lines = list(mirrored_lines(GOCHA_11_TO_13)) if mirror else GOCHA_11_TO_13
+    chart = walk_then(lines, FOOTSWITCH_WALK, shift=768)
+    _, rows, annotations = parity.analyze(chart, TIMING_150)
+    inside = [i for i, row in enumerate(rows) if 192 <= row.row - 768 < 2 * 192]
+    read = feet_of(chart, TIMING_150)
+    assert [read[i] for i in inside] == (swapped(GOCHA_12_FEET) if mirror else GOCHA_12_FEET)
+    assert {rows[i].row - 768: annotations[i] for i in inside if annotations[i]} == GOCHA_12_TECH
+
+
+def test_long_runs_with_an_open_end_stay_jacks_elsewhere():
+    # The same passage alone says nothing of footswitches: the chain stays a sequence of jacks.
+    chart = chart_of((row + 384, line) for row, line in GOCHA_11_TO_13)
+    _, rows, annotations = parity.analyze(chart, TIMING_150)
+    assert [rows[i].row - 384 for i, tech in enumerate(annotations) if "JA" in tech] == [300, 312, 324, 348, 360, 372]

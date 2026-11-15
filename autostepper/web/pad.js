@@ -46,7 +46,8 @@ const UNKNOWN_FOOT = "?";
  *
  * `feet` gives, per row, one character per column (l, r or -). `secondOf` converts a row.
  * `stepsBack` lists the hold switches, `[row, col, foot]`: on that row, which has no note, the foot steps back onto
- * the held key `col`, which the other foot let go of for a note. The key is off in between, no foot on it.
+ * the held key `col`, which the other foot let go of for a note. The key is off in between, no foot on it. It also
+ * lists the taps of the rolls: one by the foot already on the roll lifts it and lands it there again.
  * `holdsLetGo` lists the notes that the foot on a hold plays by letting go of it, `[row, col]`, where it could have kept
  * it beside its note: in a hold switch, the note before the other foot steps back onto the hold, or before the hold
  * ends. It plays that note alone, and keeps its hold until the note before has landed, the other foot's: the hold is
@@ -178,8 +179,17 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       landing[foot in standing ? foot : UNKNOWN_FOOT].push(col);
     }
     const backOn = new Set();
+    // Taps of a roll by the foot already on it: it lifts and lands on it again, as on a jack. The key goes off
+    // meanwhile (the pad shows where the feet are), and the roll goes on under that foot.
+    const retapping = new Set();
     for (const [col, foot] of backAt.get(row) || []) {
-      if (!(foot in placed) || holdEnd[col] <= second || standing[foot].has(col)) continue;
+      if (!(foot in placed) || holdEnd[col] <= second) continue;
+      if (holder[col] === foot && (standing[foot].has(col) || placed[foot]?.cols.includes(col))) {
+        landing[foot].push(col);
+        retapping.add(col);
+        continue;
+      }
+      if (standing[foot].has(col)) continue;
       landing[foot].push(col);
       backOn.add(col);
     }
@@ -198,7 +208,11 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       // to travel there. Not before the end of its hold, or nearly: the key stays lit up to there.
       const leaving = new Map();
       const offs = new Map();
-      const flight = standing[foot].size ? flightTime(placed[foot]?.cols ?? [...standing[foot]], cols) : 0;
+      // Back on keys it already stands on (the Left of its bracket [L D], tapped again): the whole foot lifts as off a
+      // jack, all its keys at once, rather than turn onto that key a flight earlier.
+      const inPlace = cols.every((col) => standing[foot].has(col));
+      const flight = !standing[foot].size ? 0 : inPlace ? RELANDING
+        : flightTime(placed[foot]?.cols ?? [...standing[foot]], cols);
       for (const col of standing[foot]) {
         if (cols.includes(col)) continue;
         // Not before it last changed footing (off a bracket's key for a mine, off a hold at its end): it leaves from there.
@@ -244,8 +258,14 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
         }
         if (downSince[col] !== null) {
           const off = given ?? offBefore(col, second, RELANDING);
-          if (standing[foot].has(col)) leaving.set(col, off);
-          release(col, off);
+          if (standing[foot].has(col) || retapping.has(col)) leaving.set(col, off);
+          if (retapping.has(col)) {
+            // Off its own roll for an instant, not to the roll's end as `release` would keep it.
+            spans[col].push([downSince[col], off]);
+            downSince[col] = null;
+          } else {
+            release(col, off);
+          }
         }
         standing[foot].add(col);
         downSince[col] = second;
