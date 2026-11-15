@@ -2675,6 +2675,30 @@ def test_two_rolls_at_once_are_tapped_in_turns(mirror):
 
 
 
+TIMING_147 = simfile.Timing(offset=0.0, bpms=[(0.0, 147.246)])
+
+# Measures 4 to 7 of Esperanza (In The Groove 3, Expert 9, 147 BPM), as numbered by the editor, from row 0 of measure
+# 4. At beat 4 of measures 5 and 6, Up rolled for a beat, no note under it, its tail on a note of the other foot: one
+# press keeps a roll alive 0.35 s in the game, and the beat lasts 0.41 s, so the foot on the roll taps it again an 8th
+# after its head, at 4.50, as a player does. The left foot at measure 5, the right one at measure 6.
+ESPERANZA_4_TO_7 = ((0, "1MM1"), (72, "0010"), (84, "1000"), (96, "0002"), (132, "0003"), (144, "1001"),
+                    (192, "01M0"), (216, "0001"), (240, "0010"), (288, "0002"), (336, "0040"), (360, "0003"),
+                    (384, "0130"), (408, "1000"), (432, "0010"), (480, "0200"), (528, "0040"), (564, "0300"),
+                    (576, "1030"), (600, "0100"), (624, "0010"), (672, "0020"), (720, "0004"), (756, "0030"),
+                    (768, "0103"))
+ESPERANZA_TAPS = {360: (2, "G", []), 552: (2, "D", [])}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_roll_longer_than_a_press_keeps_it_is_tapped_again(mirror):
+    lines = [(row + 384, line) for row, line in ESPERANZA_4_TO_7]
+    chart = chart_of(mirrored_lines(lines) if mirror else lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_147)
+    turned = swapped if mirror else (lambda f: f)
+    taps = {at: tap for at, tap in roll_taps(rows, 384).items() if at < 720}
+    assert taps == {at: (col, turned([foot])[0], labels) for at, (col, foot, labels) in ESPERANZA_TAPS.items()}
+
+
 TIMING_96 = simfile.Timing(offset=0.0, bpms=[(0.0, 96.0)])
 TIMING_132 = simfile.Timing(offset=0.0, bpms=[(0.0, 132.0)])
 
@@ -2847,6 +2871,30 @@ def test_jumps_sharing_an_arrow_with_a_jump_of_both_feet_are_plain_jumps(mirror)
     for measure, feet in TRUTH_BE_KNOWN_FEET.items():
         first = start + 192 * (measure - 25) + 120
         assert tuple(feet_on_arrows(at[first + 24 * i]) for i in range(len(feet))) == tuple(map(turn, feet)), measure
+
+
+# The whole excerpt, as the reading stands: nothing but plain jumps (GD), no footswitch and no bracket anywhere. Autotest
+# reference that must not move.
+TRUTH_BE_KNOWN_FEET_ALL = (
+    "D G D G D G D GD GD D G D G D G D G D GD GD G D G D G D G D G GD GD D G D G D G D G D GD GD G D G D "
+    "G D G D G GD GD D G D G D G D G D GD GD G D G D G D G D G GD GD D G D G D G D G D G D G D G D G D G "
+    "D G D G D GD GD D G D G D G D G D GD GD G D G D G D G D G GD GD D G D G D G D G D GD GD G D G D G D "
+    "G D G GD GD G D G D G D G D G GD GD D G D G D G D G D GD GD G D G D G D G D G D G D G").split()
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_truth_be_known_25_to_40_stays_plain_jumps_without_fs_or_br(mirror):
+    start = 192 * 8
+    lines = PLAIN_JUMPS + tuple(measure_lines(TRUTH_BE_KNOWN_25_TO_40, start))
+    chart = chart_of(mirrored_lines(lines) if mirror else lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_148)
+    inside = [i for i, row in enumerate(rows) if row.row >= start]
+    assert not any(rows[i].bracket_style for i in inside)
+    assert not any(annotations[i] for i in inside)
+    assert not any(row.ghost_tech or row.roll_ghosts for row in rows)
+    turned = swapped if mirror else (lambda f: f)
+    read = feet_of(chart, TIMING_148)
+    assert [read[i] for i in inside] == turned(TRUTH_BE_KNOWN_FEET_ALL)
 
 
 def test_the_engine_still_brackets_jumps_sharing_an_arrow_with_a_jump_of_both_feet():

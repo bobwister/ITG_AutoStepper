@@ -135,7 +135,9 @@ what it answers is "how is this played":
   from it, a footswitch with no note (``_roll_cost``). A roll doesn't force a crossover as a hold does, since it can
   change feet, and pins no foot, so the runs touching it are streams like any other. The taps are placed after the
   search (``_mark_roll_ghosts``) and drawn on the roll: they are steps, so no footswitch, jack or double step is counted
-  across them. The engine lets the free foot play every note under a roll, double steps it doesn't charge under a hold.
+  across them. A roll left longer than a press keeps it (``ROLL_WINDOW``) is tapped again by the foot on it
+  (``_keep_rolls_alive``). The engine lets the free foot play every note under a roll, double steps it doesn't
+  charge under a hold.
 * A foot taking a hold on the row where it ends, with nothing else to do, as the other foot leaves it for a note right
   after its own step, hides that double step from the engine, which sees both feet move. When the take gets the feet
   out of a crossover, it costs that double step (``phantom_take``).
@@ -159,6 +161,7 @@ ENGINE profile: the faithful port, counted as the game counts.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import threading
 from dataclasses import dataclass, field, replace
@@ -237,6 +240,8 @@ ROLL_CROSSOVER = DOUBLESTEP  # the free foot crossing over under a roll, which h
 ROLL_SWITCH = DOUBLESTEP     # the foot on a roll tapping beside it the arrow the free foot stands on, which that foot
                              # could play again after a tap of the roll: a bracket tap and a footswitch for nothing
 ROLL_TAP = 0.2               # the longest wait from a note to a tap of the roll right after it: a 16th down to 75 BPM
+ROLL_WINDOW = 0.35           # seconds a roll lives after a press in ITGmania (TimingWindowSecondsRoll): from a press to
+                             # the next one or to its tail, it drops past that
 GAP_DECIMALS = 6            # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
 PAIR_TOLERANCE = 1e-4       # seconds: two gaps rounded to the microsecond can miss twice a third one by that much
 
@@ -407,6 +412,7 @@ class Row:
     roll_end_slot: float = 0.0   # and the step of that roll, in seconds
     twin_roll: tuple = ()        # on the head of a roll that starts while another one goes on, no note under the two
                                  # up to the end of both: (its column, its tail row, the other one's column and tail)
+    roll_heads: tuple = ()       # on a row starting rolls: (its column, its tail row) for each
     roll_ghosts: list = field(default_factory=list)  # the taps on the roll around this row, once it is read:
                                                     # (chart row, column, foot as a heel, techniques)
     roll_let_go: bool = False    # the foot on the roll lets go of it for this note, the other one stepping back onto it
@@ -2097,7 +2103,11 @@ def _mark_rolls(rows: list[Row], rolls: list[tuple[int, int, int]]) -> None:
         row.roll_col, row.roll_unit, row.roll_slot, row.roll_room_after = -1, 0, 0.0, False
         row.roll_end_col, row.roll_end_slot = -1, 0.0
         row.twin_roll = ()
+        row.roll_heads = ()
     index = {row.row: i for i, row in enumerate(rows)}
+    for head, tail, c in rolls:
+        if head in index:
+            rows[index[head]].roll_heads += ((c, tail),)
     for head, tail, c in rolls:
         # Two rolls at once, one per foot, with no note under them up to the end of both: the feet take turns tapping
         # them (see _tap_twin_rolls). Marked on the head of the second one, whichever started first. With a note
@@ -2617,6 +2627,57 @@ def _mark_roll_ghosts(rows: list[Row]) -> None:
         holder = now
     if rows and rows[-1].twin_roll:
         _tap_twin_rolls(rows[-1], rows[-1])
+    _keep_rolls_alive(rows)
+
+
+def _keep_rolls_alive(rows: list[Row]) -> None:
+    """Add the taps a roll needs when it would drop between two presses: longer than ``ROLL_WINDOW`` with no press.
+
+    The foot that pressed it last taps it again, at even steps, halving the gap until each one fits in the window, as
+    long as it plays no note before the next press. At measure 5 of Esperanza (In The Groove 3, Expert 9, 147 BPM), as
+    numbered by the editor, Up rolled by the left foot for a beat, its tail on a note of the right foot, no note under
+    it: one press would drop it, 0.41 s, so the left foot taps it again an 8th after its head. The same at measure 6,
+    with the right foot. Each tap is kept on the next row.
+    """
+    taps_on: dict[int, list[tuple[int, bool]]] = {}
+    for row in rows:
+        for at, column, part, _ in row.roll_ghosts:
+            taps_on.setdefault(column, []).append((at, _is_left(part)))
+    for taps in taps_on.values():
+        taps.sort()
+
+    def second_at(at: int, i: int) -> float:
+        """The time of a chart row, from the rows around it, looked for from ``rows[i]`` on."""
+        while i + 1 < len(rows) and rows[i + 1].row <= at:
+            i += 1
+        a, b = rows[i], rows[min(i + 1, len(rows) - 1)]
+        if b.row == a.row:
+            return a.second
+        return a.second + (b.second - a.second) * (at - a.row) / (b.row - a.row)
+
+    for start, head in enumerate(rows):
+        for c, tail in head.roll_heads:
+            if head.columns[c] == NONE:
+                continue
+            presses = [(head.row, _is_left(head.columns[c]))]
+            presses += [(at, foot) for at, foot in taps_on.get(c, ()) if head.row < at < tail]
+            ends = [at for at, _ in presses[1:]] + [tail]
+            for (at, foot), until in zip(presses, ends):
+                gap = second_at(until, start) - second_at(at, start)
+                if gap <= ROLL_WINDOW:
+                    continue
+                between = itertools.takewhile(lambda row: row.row < until, rows[start + 1:])
+                if any(row.row > at and foot in _feet_of_notes(row) for row in between):
+                    continue
+                pieces = 2
+                while gap / pieces > ROLL_WINDOW:
+                    pieces *= 2
+                for k in range(1, pieces):
+                    tap = at + round((until - at) * k / pieces)
+                    after = next((row for row in rows[start + 1:] if row.row > tap), rows[-1])
+                    after.roll_ghosts.append((tap, c, LEFT_HEEL if foot else RIGHT_HEEL, []))
+    for row in rows:
+        row.roll_ghosts.sort(key=lambda ghost: ghost[0])
 
 
 def _tap_twin_rolls(head: Row, after: Row) -> None:
