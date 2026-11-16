@@ -110,9 +110,13 @@ what it answers is "how is this played":
 * In a chart written for brackets, the foot holding a side arrow taps Up or Down with its other part when it's its
   turn: such a tap costs what any bracket does, and a hold switch costs a double step, unless it uncrosses the feet.
   The free foot going to Up or Down right after its own step, which the holding foot could have tapped, pays its move
-  twice, and any double step of the free foot there loses a tie with taking turns. The part tapping beside the hold
-  rolls back onto it for nothing. A tap that starts a hold on the row where the held one ends is the other foot's,
-  unless the tapping part stayed on that arrow since its last tap: it starts the hold without moving. Such a tap is
+  twice, and any double step of the free foot there loses a tie with taking turns. When the notes under the hold take
+  turns between one arrow beside it and the others up to its end, the free foot playing that arrow pays a full double
+  step (``_mark_beside_turns``), and so does the holding foot playing a note on the row where the hold ends, right
+  after its turn: it is the free foot's. A part tapping again the arrow it just tapped beside the hold is a jack of that
+  part, not a new bracket tap. The part tapping beside the hold rolls back onto it for nothing. A tap that starts a hold
+  on the row where the held one ends is the other foot's, unless the tapping part stayed on that arrow since its last
+  tap: it starts the hold without moving. Such a tap is
   labelled BT, a bracket tap, apart from the brackets, but not on the row where the hold ends: it is over there, and
   the note is a step like any other. Nor is the other foot then taking that arrow a kick switch, when the foot that
   held it hit a note as it ended: that foot already left it. A part that taps again the arrow it held until then, while its
@@ -141,11 +145,21 @@ what it answers is "how is this played":
 * A foot taking a hold on the row where it ends, with nothing else to do, as the other foot leaves it for a note right
   after its own step, hides that double step from the engine, which sees both feet move. When the take gets the feet
   out of a crossover, it costs that double step (``phantom_take``).
+* The engine forgives a double step right after a hold, which leaves the free foot playing alone. Not after a hold over
+  a single note of the free foot, over before the next one: the foot that held it has its turn again, and the free foot
+  playing twice is a double step, faster than quarters (``hold_turn``). Unless that note is on the arrow of the hold,
+  ended within a stream's gap, a kick switch, or on the side arrow opposite it, which the foot that held it would cross
+  the pad to reach. In a chain of such holds, the feet take turns as on taps, crossing over where the turns bring them
+  (Funk Factory, In The Groove 2, Expert 9). So does a take of a hold that goes on past its row, the foot that just
+  started it leaving it to the other one to play the next note across the pad, or onto the arrow the other one left
+  (``taken_doublestep``): a hold shorter than a stream's gap is a tap, which its foot leaves a little early.
 * Two crossovers in a row can swap the feet, the right one on Left and the left one on Right, which the engine prices
   like any crossed position. The first foot crossed behind the second one if that one stood on Up, in front of it on
   Down, so the second one's leg is in the way of the arrow it left: a note there next is never the first foot's
   (``SWAPPED_SIDES``). Only the other arrow of Up and Down untangles the feet on the next note: any other note keeps
-  them swapped, dearer than a double step (``SWAPPED_STANCE``).
+  them swapped, dearer than a double step (``SWAPPED_STANCE``). Unless the second foot crossed onto a hold that goes
+  on past that note, and the first one only presses again its own arrow: nothing else could play it, and Up or Down
+  untangles the feet on the note after (Funk Factory m20).
 * A double step onto the arrow the other foot stands on makes that foot leave it: a kick switch (KS), not a DS. A
   crossover after two notes of the other foot in a row counts from the last step of the crossing foot: the game looks
   two rows back only, and misses it.
@@ -239,10 +253,12 @@ ROLL_CROSSOVER = DOUBLESTEP  # the free foot crossing over under a roll, which h
                              # dear as a double step, the price the engine puts on the turns a crossover keeps
 ROLL_SWITCH = DOUBLESTEP     # the foot on a roll tapping beside it the arrow the free foot stands on, which that foot
                              # could play again after a tap of the roll: a bracket tap and a footswitch for nothing
+HOLD_TURN_CUTOFF = 0.39      # under a quarter note at 150 BPM: after a hold over a single note of the free foot, the
+                             # feet take turns, and that foot playing again is a double step (see _action_cost)
 ROLL_TAP = 0.2               # the longest wait from a note to a tap of the roll right after it: a 16th down to 75 BPM
 ROLL_WINDOW = 0.35           # seconds a roll lives after a press in ITGmania (TimingWindowSecondsRoll): from a press to
                              # the next one or to its tail, it drops past that
-GAP_DECIMALS = 6            # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
+GAP_DECIMALS = 6           # at exactly 150 BPM a 16th lasts 0.09999999999999 s or 0.10000000000001 s: a jack costs a fortune or nothing
 PAIR_TOLERANCE = 1e-4       # seconds: two gaps rounded to the microsecond can miss twice a third one by that much
 
 # Player profiles (see ``DoubleStepProfile``).
@@ -252,6 +268,7 @@ SIXTEENTH_BEATS = 0.25        # the note value the speeds of a profile are expre
 SPEED_DECIMALS = 1            # the gaps are rounded to the microsecond: 16ths at 200 BPM must not read 199.99
 
 SINGLE_NOTE_MASKS = tuple(1 << c for c in range(N))
+SWAP_PRESSED_AGAIN = 1 << (N + 1)  # in ``swapped_sides``: the foot keeping the feet swapped pressed its arrow again
 SIDE_NOTE_MASKS = tuple(1 << c for c in SIDE_ARROWS)
 UP_DOWN_MASKS = (1 << DOWN_ARROWS[0], 1 << UP_ARROWS[0])
 # Left and Right, alone or in an adjacent jump, and the foot of their side.
@@ -372,6 +389,8 @@ class Row:
     head_mask: int = 0           # the notes of note_mask that start a hold or a roll
     note_count: int = 0          # non-empty notes on this row, lifts included
     previous_hold_active: bool = False
+    hold_turn: bool = False      # the holds of previous_hold_active covered a single note of the free foot, and the foot
+                                 # that held them has its turn again: see build_rows
     columns: tuple[int, ...] = (NONE, NONE, NONE, NONE)
     where: list[int] = field(default_factory=lambda: [INVALID] * 5)
     parity_notes: int = 0
@@ -393,6 +412,7 @@ class Row:
     after_jump: bool = False     # the row before has notes on two arrows or more
     after_tap: bool = False      # the row before is a single note, neither a hold head nor under a hold
     rest: float = 0.0            # seconds since the last note or hold tail, zero under a hold
+    previous_gap: float = 0.0    # seconds from the row before the previous one to the previous one, 0 on the first two
     after_mines: bool = False    # comes after a line of mines on all four arrows
     new_start: bool = False      # the feet are free: first row, single note after a long silence, or row after_mines
     avoids_tech: bool = False    # the player's profile rules out crossovers and sideswitches at this speed
@@ -402,6 +422,11 @@ class Row:
     hold_tail: float = math.inf  # when the holds of hold_mask end, in seconds: the earliest of their tails
     hold_pair: bool = False      # second note of a pair under a hold, which the feet take turns on: see _mark_hold_switches
     pair_opening: bool = False   # first note of such a pair: the free foot plays it, and the hold stays with its foot
+    bracket_turns: bool = False  # on the second note of such a pair: the notes take turns on it and the others up to
+                                 # the hold's end, so the foot that brackets it there keeps its hold (_turns_on_a_bracket)
+    beside_turn: bool = False    # a note beside a hold whose notes take turns on that arrow and others from its head to
+                                 # its end: the holding foot's turn (_mark_beside_turns)
+    beside_tail: bool = False    # the row where such a hold ends, after the holding foot's turn: the free foot's turn
     ghost_row: int = -1          # on such a note, the chart row where the other foot steps back onto the hold, a hold
                                  # switch; -1 when the hold ends before, or elsewhere
     ghost_tech: list[str] = field(default_factory=list)  # the techniques of that step back, once it is read: HS, XO
@@ -415,12 +440,18 @@ class Row:
     roll_end_col: int = -1       # first row after a roll that went on a step at least past its last note: its column
     roll_end_slot: float = 0.0   # and the step of that roll, in seconds
     twin_roll: tuple = ()        # on the head of a roll that starts while another one goes on, no note under the two
-                                 # up to the end of both: (its column, its tail row, the other one's column and tail)
+                                 # up to the end of both: (its column, its tail row, the other one's column and tail,
+                                 # (column, tail) of any third one going on the same way)
     roll_heads: tuple = ()       # on a row starting rolls: (its column, its tail row) for each
     roll_ghosts: list = field(default_factory=list)  # the taps on the roll around this row, once it is read:
                                                     # (chart row, column, foot as a heel, techniques)
     roll_let_go: bool = False    # the foot on the roll lets go of it for this note, the other one stepping back onto it
     next_mask: int = 0           # the notes of the row after, 0 on the last row
+    relay_mask: int = 0          # holds the foot on them may let go of for this note, the other foot taking them
+    relay_take: int = 0          # back on the next note, in a bracket with it: see _mark_hold_relays
+    next_hold_mask: int = 0      # the holds of the row after: those of hold_mask still held there
+    held_past_next: int = 0      # the holds and rolls starting on this row that go on past the row after
+    short_hold_mask: int = 0     # the holds of hold_mask shorter than a stream's gap, head to tail
 
 
 # Interning caches shared across charts: the state space is small and finite.
@@ -546,6 +577,24 @@ def _one_foot_hits_the_notes(placement: tuple[int, ...], note_mask: int) -> bool
     return len(feet) == 1
 
 
+def _taps_where_it_rests(initial: State, placement: tuple[int, ...], hold_mask: int) -> bool:
+    """Whether the foot on a hold taps beside it with its other part, which stood on that arrow already.
+
+    The hold started in a bracket, or that part tapped there last: from Right held under the right heel, the toe that
+    rests on Up taps it again. At measure 47 of Godspeed (ITL Online 2026 Unlocks, Challenge 12 FX BT+, 139 BPM), the
+    hold of Right starts in a bracket with Up, and under it Left, Up, Down, Up, Down, Up: the feet take turns, the
+    right toe tapping Up beside the hold, with no hold switch, kick switch or double step.
+    """
+    for c in range(N):
+        part = placement[c]
+        if part == NONE or hold_mask & (1 << c) or initial.where[part] != c:
+            continue
+        other = OTHER_PART[part]
+        if other in placement and hold_mask & (1 << placement.index(other)):
+            return True
+    return False
+
+
 def _brackets_opposite_a_hold(placement: tuple[int, ...], hold_mask: int) -> bool:
     """Whether the free foot brackets an adjacent jump opposite a held side arrow."""
     arrows = [c for c in range(N) if placement[c] != NONE and not hold_mask & (1 << c)]
@@ -556,6 +605,11 @@ def _brackets_opposite_a_hold(placement: tuple[int, ...], hold_mask: int) -> boo
         if hold_mask & (1 << side) and placement[side] in parts and all(placement[c] in free_parts for c in arrows):
             return True
     return False
+
+
+def other_parts_of(heel_part: int) -> tuple[int, int]:
+    """The parts of the other foot than the one whose heel is ``heel_part``."""
+    return (RIGHT_HEEL, RIGHT_TOE) if heel_part == LEFT_HEEL else (LEFT_HEEL, LEFT_TOE)
 
 
 def _lift_cost(initial: State, result: State, part: int) -> Optional[float]:
@@ -641,7 +695,12 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
 
     # Hold switch
     hold_switched = holding_foot_takes_hold = False
+    tail_swap = None  # the feet swapping arrows where a hold ends: (its column, the taker played the row before)
+    arrows_swapped = False  # the foot taking a hold left the arrow that the foot giving it goes to
     kept_tap_static = kept_tap_over_time = 0.0  # the part of the bracket taps under a hold the foot keeps
+    kept_jack_static = 0.0  # the part of kept_tap_static that a part tapping again its arrow beside the hold makes
+    kept_swing_static = kept_swing_over_time = 0.0  # the part of both that a foot swinging from Up to Down makes
+    swing_stands = False  # and the free foot stands on the arrow of that note
     if row.hold_mask:
         for c in range(N):
             if not row.hold_mask & (1 << c):
@@ -663,13 +722,18 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 others = (RIGHT_HEEL, RIGHT_TOE) if now in (LEFT_HEEL, LEFT_TOE) else (LEFT_HEEL, LEFT_TOE)
                 came_from = {initial.where[f] for f in parts} - {INVALID}
                 went_to = {result.hitting[f] for f in others} - {INVALID}
-                holding_foot_takes_hold = holding_foot_takes_hold or bool(row.release_mask & (1 << c) and came_from & went_to)
+                # A roll is the exception: the other foot takes it by a tap before this note (see _action_cost).
+                if row.release_mask & (1 << c) and came_from & went_to:
+                    tail_swap = (c, any(initial.moved[f] and not initial.holding[f] for f in parts))
+                arrows_swapped = arrows_swapped or bool(came_from & went_to)
                 # Nor does a foot take the hold while its other part hits a note: it would land on both at once, one of
                 # them still pressed by the other foot. A foot steps back onto a hold by a step of its own (a hold
                 # switch), not inside a bracket: at measure 55 of Levitation Minneapolis, the right foot hitting Down
                 # took Right held by the left one, a bracket tap that hid the switch to come onto Right.
-                holding_foot_takes_hold = holding_foot_takes_hold or any(
+                # Unless nobody holds it any more: the other foot let go of it for the note before (a relay).
+                holding_foot_takes_hold = holding_foot_takes_hold or (any(
                     d != c and placement[d] in parts and not row.hold_mask & (1 << d) for d in range(N))
+                    and not (row.relay_take & (1 << c) and before == NONE))
 
         # Bracket tap
         for heel, toe, heel_part, toe_part in ((lh, lt, LEFT_HEEL, LEFT_TOE), (rh, rt, RIGHT_HEEL, RIGHT_TOE)):
@@ -691,9 +755,32 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 # any other. So is a tap where it ends, but not a new hold, which the other foot takes in turn, unless
                 # the tapping part already stands on it: at measure 37 of Temporal Veil, the right toe that tapped Up
                 # beside the held Right starts the hold of Up on the row where Right ends, without moving.
-                its_turn = not (left_active if heel_part == LEFT_HEEL else right_active)
+                # Nor a part tapping again the arrow it just tapped beside the hold: a jack of that part, the bracket
+                # paid on its first tap (Red Hot Chili Samba, ITL Online 2025 Unlocks, m14: Down held by the left foot,
+                # Left, Left; ENDYMION, DDR Ace, Hard 18, m102 and m106: Left three times beside Down then Up held by
+                # the left foot, the last one where the hold ends). Right after the hold's head, only while the hold
+                # goes on, on a row with no head: at measure 43 of Retrograde (Eventual Ascension 5, Hard 11), [U R]
+                # with Right held, then Up, the right toe taps it again. Not where the hold ends: the note there is the
+                # bracket's own, played again (YARDIE, ITL Online 2025, m13: [L D] with Left held, then Down as Left
+                # ends, then Down: a jump, then the right foot on Down), nor a new hold or roll (Mermaid Island, Tachyon
+                # Alpha, m3). Only a single note: in a jump, the foot lands with the other one (Waluigi Pinball,
+                # Tech-Bit Adventures 5, Challenge 11, m30: [L D R] where Up held by the left foot ends, after its
+                # Left). Nor after the second note of a pair under the hold, where the free foot steps back onto it, a
+                # hold switch: the foot that tapped beside it let go of it (Paradial Resonator m57).
+                turn = not (left_active if heel_part == LEFT_HEEL else right_active)
+                tapped = (1 << toe) if row.hold_mask & (1 << heel) else (1 << heel)
+                held_on = bool(row.hold_mask & ~row.release_mask & ((1 << heel) | (1 << toe)))
+                jack_beside = (not turn and retap and row.note_mask == tapped and not row.step_back
+                               and (row.previous_hold_active or held_on and not row.head_mask))
+                its_turn = turn or jack_beside
                 kept_hold = its_turn and bool(row.hold_mask & ~row.release_mask & ((1 << heel) | (1 << toe))
                                               or not row.head_mask & ((1 << heel) | (1 << toe)) or resting)
+                # A foot that crosses from Up to Down or back to tap, pivoting on its hold, keeps no bracket when the
+                # free foot has the time to play the note, or stands on its arrow already (see _action_cost).
+                swings = any({initial.where[part], tapped.bit_length() - 1} == {UP_ARROWS[0], DOWN_ARROWS[0]}
+                             for part in (heel_part, toe_part))
+                if swings and any(initial.where[f] == tapped.bit_length() - 1 for f in other_parts_of(heel_part)):
+                    swing_stands = True
                 # Right after its own step, the foot taps in a hurry, as the engine charges it. Not after a jump, where
                 # both feet just landed on notes, nor when the part taps again the arrow it just tapped, a jack of
                 # that part: 0.29 s after the first tap, the engine charges it 1 389, more than a double step.
@@ -702,14 +789,17 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
                 if (initial.moved[heel_part] or initial.moved[toe_part]) and not landed and not retap:
                     tap_over_time += BRACKETTAP * count
                     kept_tap_over_time += BRACKETTAP * count if kept_hold else 0.0
+                    kept_swing_over_time += BRACKETTAP * count if kept_hold and swings else 0.0
                 else:
                     static += BRACKETTAP * count
                     kept_tap_static += BRACKETTAP * count if kept_hold else 0.0
+                    kept_jack_static += BRACKETTAP * count if kept_hold and jack_beside else 0.0
+                    kept_swing_static += BRACKETTAP * count if kept_hold and swings else 0.0
 
     # Bracket jack and doublestep
     part_swap_doublestep = False
     off_side_doublestep = False
-    plain_doublestep = False
+    plain_doublestep = turn_doublestep = False
     across_doublestep = False  # the double step takes the foot across the pad, Up to Down or Left to Right
     if moved_left != moved_right and result.holding_mask == 0 and not did_jump:
         if jacked_left and result.moved[LEFT_HEEL] and result.moved[LEFT_TOE]:
@@ -720,7 +810,14 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             moved_right and not jacked_right and right_active)
         # A hold forgives the double step when a foot still holds it. Not when the foot let go of it for the note
         # before, which it plays again now: nobody holds anything any more (see ``_mark_hold_switches``).
-        if doublestepped and not (row.previous_hold_active and initial.holding_mask):
+        forgiven = bool(row.previous_hold_active and initial.holding_mask)
+        # Not either when that hold covered a single note of this foot and is over: the foot that held it has its turn
+        # again, and this one plays twice in a row (``row.hold_turn``, see ``_action_cost``).
+        turn_doublestep = doublestepped and forgiven and (row.hold_turn or row.beside_tail) and not (
+            (lh != INVALID and initial.combined[lh] == LEFT_TOE) or (lt != INVALID and initial.combined[lt] == LEFT_HEEL)
+            or (rh != INVALID and initial.combined[rh] == RIGHT_TOE)
+            or (rt != INVALID and initial.combined[rt] == RIGHT_HEEL))
+        if doublestepped and not forgiven:
             # The engine doesn't see a jack when a foot stays on its arrow with its other part.
             if ((lh != INVALID and initial.combined[lh] == LEFT_TOE) or (lt != INVALID and initial.combined[lt] == LEFT_HEEL)
                     or (rh != INVALID and initial.combined[rh] == RIGHT_TOE)
@@ -743,8 +840,9 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     # A foot crossing over to the side arrow of the other side while the other foot has just played the other side
     # arrow: the feet swap sides in two steps. The first foot passed behind this one if this one stood on Up, in front
     # of it if on Down, so it can't reach the arrow this one leaves without its leg going through the other one:
-    # ``swapped_sides`` is that arrow, as a mask, with ``1 << N`` set for the swap (see ``_action_cost``). Not a foot
-    # left on a side arrow long before.
+    # ``swapped_sides`` is that arrow, as a mask, with ``1 << N`` set for the swap, and ``SWAP_PRESSED_AGAIN`` when this
+    # foot only pressed again the side arrow it stood on (see ``_action_cost``). Not a foot left on a side arrow long
+    # before.
     swapped_sides = 0
     if moved_left != moved_right and not did_jump:
         movers, others = ((LEFT_HEEL, LEFT_TOE), (RIGHT_HEEL, RIGHT_TOE)) if moved_left else (
@@ -752,8 +850,9 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
         far, near = (SIDE_ARROWS[1], SIDE_ARROWS[0]) if moved_left else (SIDE_ARROWS[0], SIDE_ARROWS[1])
         if (any(result.hitting[f] == far for f in movers)
                 and any(initial.moved[f] and initial.where[f] == near and result.combined[near] == f for f in others)):
-            swapped_sides = (1 << N) | sum(
-                1 << c for c in {initial.where[f] for f in movers if initial.where[f] != INVALID} if c != far)
+            started = {initial.where[f] for f in movers if initial.where[f] != INVALID}
+            swapped_sides = (1 << N) | sum(1 << c for c in started if c != far) | (
+                SWAP_PRESSED_AGAIN if started == {far} else 0)
 
     # A bracket right after a tap of its foot on one of its arrows, no hold anywhere: ``R [DR]`` with the right foot.
     # The foot repeats its note inside the bracket, which nobody plays when anything else will do: see ``_action_cost``.
@@ -964,10 +1063,16 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
     # A foot taking a hold on the row where it ends, with no note of its own there, as the foot that held it plays a
     # note right after its own step: nobody needs to hold anything any more, and the take only hides that foot's
     # double step from the engine, which sees both feet move (see _action_cost). Only when it uncrosses the feet.
+    # Taking a hold that goes on past this row hides the double step the same way (``taken_doublestep``, see
+    # _action_cost): 1 when the foot giving the hold goes to the next arrow, 2 across the pad, from its arrow to the
+    # opposite one, 3 when the feet swap arrows, the foot giving the hold going to the arrow the one taking it left. Not
+    # from a hold shorter than a stream's gap, which its foot plays as a tap, letting go of it a little early as the game
+    # allows: at measure 85 of Go Back (ITL Online 2025 Unlocks, 174 BPM), a 32nd past the next 16th.
     phantom_take = False
+    taken_doublestep = 0
     uncrossing = _crossed(initial) and not _crossed(result)
     for c in range(N):
-        if not row.hold_mask & row.release_mask & (1 << c):
+        if not row.hold_mask & (1 << c):
             continue
         now, before = result.combined[c], initial.combined[c]
         if now == NONE or before == NONE or _is_left(now) == _is_left(before):
@@ -977,7 +1082,14 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
         notes = [placement[d] for d in range(N) if row.note_mask & (1 << d)]
         if (not any(part in takers for part in notes) and any(part in leavers for part in notes)
                 and any(initial.moved[f] and not initial.holding[f] for f in leavers)):
-            phantom_take = phantom_take or uncrossing
+            if row.release_mask & (1 << c):
+                phantom_take = phantom_take or uncrossing
+                # It hides the double step a hold over a single note no longer forgives (``turn_doublestep``).
+                turn_doublestep = turn_doublestep or (row.hold_turn and bool(initial.holding_mask))
+            elif not row.short_hold_mask & (1 << c):
+                across = any(placement[d] in leavers and row.note_mask & (1 << d) and DIST[c][d] > math.sqrt(2.0) + 1e-6
+                             for d in range(N))
+                taken_doublestep = max(taken_doublestep, 3 if arrows_swapped else 2 if across else 1)
     adjacent_jump = (not row.hold_mask and lh != INVALID and rh != INVALID and lt == INVALID and rt == INVALID
                      and bracketable(lh, rh))
 
@@ -1012,7 +1124,8 @@ def _cost_terms(initial: State, result: State, placement: tuple[int, ...], row: 
             kept_tap_over_time, held_jack, hold_switched and not (_crossed(initial) and not _crossed(result)), rolled,
             backward_jump, real_spins, plain_doublestep, tap_then_bracket, hold_switched, free_foot_again,
             released_for_note, held_retap, crossed_under_hold, phantom_take, across_doublestep, swapped_sides,
-            missed_static, line_lift)
+            missed_static, line_lift, taken_doublestep, turn_doublestep, tail_swap, kept_jack_static,
+            kept_swing_static, kept_swing_over_time, swing_stands)
 
 
 def _is_left(part: int) -> bool:
@@ -1098,7 +1211,7 @@ def _tap_after(row: Row, gap: float) -> float:
 def _action_cost(initial: State, result: State, placement: tuple[int, ...], row: Row, elapsed: float,
                  engine: bool = False) -> float:
     key = (initial.index, result.index, placement, row.hold_mask, row.mine_mask,
-           row.note_count, row.previous_hold_active, row.release_mask, row.head_mask, row.after_jump, row.after_tap,
+           row.note_count, row.previous_hold_active, row.hold_turn, row.beside_tail, bool(row.step_back), row.next_mask, row.short_hold_mask, row.release_mask, row.head_mask, row.after_jump, row.after_tap,
            row.mine_lines)
     terms = _cost_cache.get(key)
     if terms is None:
@@ -1110,7 +1223,9 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
      missed_elsewhere, crossing_lift, holding_foot_takes_hold, holding_doublestep, crossing_doublestep, free_doublestep,
      kept_tap_static, kept_tap_over_time, held_jack, hold_switched, rolled, backward_jump, real_spins,
      plain_doublestep, tap_then_bracket, any_hold_switch, free_foot_again, released_for_note, held_retap,
-     crossed_under_hold, phantom_take, across_doublestep, swapped_sides, missed_static, line_lift) = terms
+     crossed_under_hold, phantom_take, across_doublestep, swapped_sides, missed_static, line_lift,
+     taken_doublestep, turn_doublestep, tail_swap, kept_jack_static, kept_swing_static, kept_swing_over_time,
+     swing_stands) = terms
     # A shared arrow makes it a bracket and a footswitch, which only exists under the cutoff, except in a
     # chart written for brackets, where the feet take turns on them at any speed.
     opposite_rule = opposite_bracket is not None and (
@@ -1134,6 +1249,14 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         # none: at measure 57 of Truth Be Known (Wister MEGAPACK), charging it read crossovers instead. A roll's own
         # rules settle a take of it (see _roll_cost).
         cost += DOUBLESTEP
+    if taken_doublestep and not engine and row.roll_col < 0 and (elapsed < HOLD_TURN_CUTOFF or taken_doublestep == 3):
+        # The same take of a hold that goes on: the foot that just started it leaves it to the other one, only to play
+        # the next note too. At measure 20 of Funk Factory (In The Groove 2, Expert 9, 130 BPM), the left foot on the head
+        # of Up, the right one taking that hold as the left one goes to Down: a double step, with a hold switch. Not on
+        # quarter notes, where a crossover would take its place (Hands Up, In The Groove 3, Easy 4, 150 BPM), unless the
+        # feet swap arrows: at measure 23 of Funk Factory, the left foot leaving Right for the hold of Down as the right
+        # one goes to Right, rather than press Right again.
+        cost += DOUBLESTEP
     if row.avoids_tech:
         cost += profile_cost + 2 * AVOIDED_TECH * int(any_hold_switch and not wanted_switch)
     if not engine and row.hold_pair and elapsed > 0:
@@ -1151,6 +1274,25 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
     if not engine:
         if holding_foot_takes_hold:
             cost += HELD_HOLDSWITCH
+        if row.relay_take and any(row.relay_take & (1 << c) and initial.combined[c] == NONE
+                                  and OTHER_PART[placement[c]] not in placement for c in range(N)):
+            # A hold let go of for the note before is taken back in a bracket with this note, by the other foot, or
+            # never: alone, the foot would leave its hold only to double step (ELEVATOR OPERATOR, kiwi, m29).
+            cost += HELD_HOLDSWITCH
+        elif tail_swap is not None:
+            # On a roll, the feet don't swap arrows as it ends when the foot taking it played the note before, alone and
+            # holding nothing: the foot on the roll taps it a step after that note, and the other one takes it a step
+            # before this one, by a tap of its own (as _mark_roll_ghosts places them), when there is the time for both
+            # and the foot on the roll plays this note within a double step of its tap (see _roll_cost). At measure 49
+            # of MIND (Maxx Simz #3, Challenge 12, 125 BPM), Up rolled to the [D R] of beat 3.50, which the right foot
+            # brackets: the left foot, which bracketed [L D] at 2.75, takes the roll at 3.25, after a tap of the right
+            # foot at 3.00. Not after two rolls started at once, where the taps take turns between them, nor slower,
+            # where the free foot plays the note itself: at measure 240 of Soldiers of The Wasteland (Dragonforce, 200
+            # BPM), two beats after the left foot's Down, the right foot keeps Right rolled to its end.
+            column, played_before = tail_swap
+            if (column != row.roll_col or not played_before or elapsed < 1.5 * FAST_GAP
+                    or elapsed - row.roll_slot >= FOOTSWITCH_CUTOFF):
+                cost += HELD_HOLDSWITCH
         if backward_jump:
             cost += BACKWARD_JUMP
         cost += real_spins * (FORBIDDEN_SPIN - SPIN)
@@ -1165,9 +1307,38 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
             # cross the pad from one to the other, or give its hold to the other foot, unless that uncrosses the feet.
             # The part it taps with rolls back onto the hold for nothing: the foot never left it. Not on a pair under a
             # hold, which the feet take turns on through the hold: there a tap beside it costs what the engine says.
-            pair = row.hold_pair
-            cost += (DOUBLESTEP * int(hold_switched and not wanted_switch) + STAYING_FOOT * int(free_doublestep)
+            # Unless that part never left the arrow it taps, and the notes take turns on it up to the hold's end: the
+            # foot is a bracket there already, and keeps it.
+            # Nor on the take of a hold the other foot let go of for the note before (``_mark_hold_relays``): the foot
+            # brackets that hold with this note, its turn, and no double step hides behind that hold switch.
+            relay = any(row.relay_take & (1 << c) and initial.combined[c] == NONE and placement[c] != NONE
+                        for c in range(N))
+            pair = row.hold_pair and not relay and not (
+                row.bracket_turns and _taps_where_it_rests(initial, placement, row.hold_mask))
+            cost += (DOUBLESTEP * int(hold_switched and not wanted_switch and not relay) + STAYING_FOOT * int(free_doublestep)
                      - (0.0 if pair else kept_tap_static))
+            if not pair and elapsed < FAST_GAP:
+                # A jack of the tapping part in a stream is no bracket kept: it pays as any tap (SMD, Hard-Boiled Eggs 2).
+                cost += kept_jack_static
+            if not pair and (elapsed >= FOOTSWITCH_CUTOFF
+                             or (swing_stands and elapsed >= FAST_GAP
+                                 and (row.previous_gap >= FOOTSWITCH_CUTOFF or row.note_mask not in SINGLE_NOTE_MASKS))):
+                # Nor is a foot swinging from Up to Down or back on its hold, when the free foot had the time to play
+                # the note: at measure 156 of Black Dragon (Custom, Challenge 13), Right held by the right heel, its
+                # toe on Up, then Down a quarter note after the left foot's Left. The left foot plays it, a double step
+                # on quarter notes, rather than the right foot going from a bracket on Up and Right to one on Down and
+                # Right without letting go of the hold. In 8ths, the holding foot taps it (Godspeed m19), unless the
+                # free foot stands on that arrow, having come onto it slower than a footswitch: it plays it again
+                # (Black Dragon m156 4.50). Not in a run where the feet take turns: at measures 78 and 79 of Matt
+                # Silver (Jorts Remix) (High Chance of Stamtech, Easy 10, 146 BPM), 8ths under Right held by the right
+                # heel, its toe taps Up, Down and Up at its turns, the left foot Down and Left at its own: no double step.
+                # A jump is the free foot's still, a bracket of its arrows (SOLAR ECLIPSE, ITL Online 2026 Unlocks,
+                # Challenge 13, m69: [L D] where Right held by the right heel ends, its toe on Up, after Down).
+                cost += kept_swing_static
+                tap_over_time += kept_swing_over_time
+            if free_doublestep and row.beside_turn:
+                # The holding foot's turn beside its hold: the free foot playing it double steps (_mark_beside_turns).
+                cost += DOUBLESTEP
             tap_over_time -= (0.0 if pair else kept_tap_over_time) - DISTANCE * crossing_doublestep + rolled
     if tap_then_bracket and not engine:
         # A tap, then a bracket of the same foot on that arrow and another: a double step, whatever the parts, the speed
@@ -1252,10 +1423,21 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         # come back to Up. The chart asks for a kick switch there, at each mine (``SWAPPED_SIDES``). Any other next note
         # keeps the feet swapped, which costs more than a double step (``SWAPPED_STANCE``): at measure 120 of Gargoyle
         # Full Song (Wister MEGAPACK 2, 150 BPM), a player double steps on a quarter rather than stay so for a measure.
+        # When this foot starts a hold there that goes on past the next note, the other foot playing again the side arrow
+        # it stands on is all there is to do, and doesn't move: the swap is judged on that note, which finds the feet
+        # still swapped. At measure 20 of Funk Factory (In The Groove 2, Expert 9, 130 BPM), the left foot on its hold of
+        # Right, the right one from Up to its hold of Left, the left foot pressing Right again, and the right one back
+        # to Up. Not when this foot is free by then: at Gargoyle's measure 120, the feet would stay swapped for a measure.
+        # On that note, the foot pressing again the arrow it stands on leaves no arrow behind: Up and Down both untangle
+        # the feet then. Not a foot that crossed the pad from the other side arrow, which nothing untangles on the next
+        # note (Butterfly, Tech-Bit Adventures 5, Easy 4, No Tech).
         untangling = (UP_DOWN_MASKS[0] | UP_DOWN_MASKS[1]) & ~swapped_sides
+        staying = sum(1 << c for c in SIDE_ARROWS if not row.note_mask & (1 << c))
+        pinned = bool(row.held_past_next & row.note_mask & (SIDE_NOTE_MASKS[0] | SIDE_NOTE_MASKS[1]))
+        pressed_again = bool(swapped_sides & SWAP_PRESSED_AGAIN) and row.next_mask in UP_DOWN_MASKS
         if swapped_sides & row.next_mask:
             cost += SWAPPED_SIDES
-        elif row.next_mask != untangling:
+        elif not (row.next_mask == staying and pinned) and row.next_mask != untangling and not pressed_again:
             cost += SWAPPED_STANCE
     if across_doublestep and not engine and elapsed < FOOTSWITCH_CUTOFF:
         # The longer the way of a double step, the harder it is: across the pad, Up to Down or Left to Right, the foot
@@ -1274,6 +1456,17 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         # Slower too, the more time the foot has, the easier: at measure 119 of Gargoyle Full Song (Wister MEGAPACK 2,
         # 150 BPM), a player keeps alternating through the 8ths and double steps on the quarter after them.
         cost += TIGHT_DOUBLESTEP * (FOOTSWITCH_CUTOFF / elapsed - 1.0)
+    if turn_doublestep and not engine and 0 < elapsed < HOLD_TURN_CUTOFF and (row.hold_turn or row.bracket_style):
+        # The engine forgives a double step right after a hold, which leaves the free foot playing alone. Not when the
+        # free foot played a single note under it and the hold is over: the foot that held it is free for its turn. At
+        # measures 19 to 27 of Funk Factory (In The Groove 2, Expert 9, 130 BPM), a chain of short holds in 8ths and
+        # dotted 8ths, which the feet take turns on, crossing over: the double steps the engine found there were free.
+        # Not on quarter notes, where playing twice in a row is just walking, and a crossover would take its place
+        # (Toxicity, YASD Worldtour pack, Easy 2, 80 BPM). In a chart written for brackets, the same goes for the row
+        # where a hold ends after its foot's turn beside it (``row.beside_tail``, see ``_mark_beside_turns``).
+        cost += DOUBLESTEP + TIGHT_DOUBLESTEP * max(FOOTSWITCH_CUTOFF / elapsed - 1.0, 0.0)
+        if elapsed < FAST_GAP:
+            cost += DOUBLESTEP * (FAST_GAP / elapsed - 1.0)
     # In a chart written for brackets, the bracket the rule of opposite jumps imposes pays neither for being slow nor
     # for its footswitch: it is played whatever the cost, which would only fall back on the bracket before it, and the
     # walk would then avoid that one, even crossing the feet. Not when the bracket before knocked a foot off its arrow,
@@ -1390,6 +1583,8 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
                 current.hold_tail = min(current.hold_tail, tail_second)
                 if round(tail_second - second, GAP_DECIMALS) <= HOLD_RELEASE:
                     current.release_mask |= 1 << c
+                if round(tail_second - timing.row_to_sec(active[c][0]), GAP_DECIMALS) < FAST_GAP:
+                    current.short_hold_mask |= 1 << c
 
     if current is not None:
         finish(current)
@@ -1403,15 +1598,34 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
         prev = rows[i - 1]
         if not prev.hold_mask:
             continue
+        spans = []
         for c in range(N):
             if prev.hold_mask & (1 << c):
                 for head, tail in tails_by_col.get(c, ()):
                     if head < prev.row <= tail and tail > prev.row:
                         rows[i].previous_hold_active = True
+                        spans.append((c, head, tail))
                         break
+        # Those holds all started on the row before the previous one and are over before this one: the free foot
+        # played a single note under them, and the foot that held them is free again for its turn (see _cost_terms).
+        # Not for a note on the arrow of such a hold that ended within a stream's gap of it: the foot that held it
+        # would lift and press it again in a hurry, so the other one takes it, a kick switch (Chemical Plant Zone m25,
+        # FTW m13, both tagged KS+). Nor for a side arrow opposite such a hold: its foot would cross the pad and the
+        # other foot, where a double step goes to the next arrow (Gargoyle Full Song m124, Wister MEGAPACK 2).
+        row = rows[i]
+        if i >= 2 and spans and all(head == rows[i - 2].row and tail < row.row for _, head, tail in spans):
+            kicked = any(row.note_mask & (1 << c) and round(row.second - timing.row_to_sec(tail), GAP_DECIMALS) < FAST_GAP
+                         for c, _, tail in spans)
+            across = any(row.note_mask & OPPOSITE_SIDE.get(1 << c, 0) for c, _, _ in spans)
+            row.hold_turn = not kicked and not across
+    for before, previous, row in zip(rows, rows[1:], rows[2:]):
+        row.previous_gap = previous.second - before.second
     for previous, row in zip(rows, rows[1:]):
         row.after_tap = previous.note_mask in SINGLE_NOTE_MASKS and not previous.head_mask and not previous.hold_mask
         previous.next_mask = row.note_mask
+        previous.next_hold_mask = row.hold_mask
+        previous.held_past_next = sum(1 << c for c in range(N) if previous.head_mask & (1 << c)
+                                      and hold_tails.get((previous.row, c), previous.row) > row.row)
     for previous, row in zip(rows, rows[1:]):
         # Not in a jump with a side arrow: that arrow takes the foot of its side, which settles the other one.
         if previous.note_mask in UP_DOWN_MASKS and row.note_mask in (previous.note_mask, UP_DOWN_MASKS[0] | UP_DOWN_MASKS[1]):
@@ -1492,6 +1706,30 @@ def _jacks_before(rows: list[Row]) -> list[bool]:
             jacked = True
         position = end
     return found
+
+
+def _pairs_take_turns(rows: list[Row], runs: list[tuple[int, int]]) -> bool:
+    """Whether a chain is three pairs in a stream of single notes, on a side arrow, on Up or Down, then on the other
+    side arrow, one side pair of which the reading jacks, at least two of them played with both feet.
+
+    ``L L U U R R`` in 16ths: a chart written for sideswitches keeps the feet taking turns through them, the side pairs
+    in sideswitches, as the Up or Down one in footswitches. The engine jacks a side pair, which it charges nothing above
+    0.1 s, to save a crossover: at measure 104 of Dream War (Stamina RPG 8, Challenge 15, 138 BPM),
+    ``L L U U R R D U L L D D R R U L``, a player alternates all along, XO and SS on each side pair, where the engine
+    jacked the second Right and the second Left. Not a longer chain of pairs, a figure of its own: changing feet on
+    every pair there only moves the jacks elsewhere (Heartbreak Armageddon, Fury of The Storm). Nor right after a jump
+    on the first side arrow, a burst of three then (Comet skater, DDR A3). It needs the feet of a first reading.
+    """
+    return (len(runs) == 3 and all(end - start == 2 for start, end in runs)
+            and rows[runs[0][0]].note_mask in SIDE_NOTE_MASKS and rows[runs[1][0]].note_mask in UP_DOWN_MASKS
+            and rows[runs[2][0]].note_mask == OPPOSITE_SIDE[rows[runs[0][0]].note_mask]
+            and any(_same_foot(rows[start], rows[end - 1]) for start, end in (runs[0], runs[2]))
+            and all(0 <= i < len(rows) and rows[i].note_mask in SINGLE_NOTE_MASKS and not rows[i].new_start
+                    and _gap(rows[min(i, j)], rows[max(i, j)]) < FAST_GAP
+                    for i, j in ((runs[0][0] - 1, runs[0][0]), (runs[2][1], runs[2][1] - 1)))
+            and all(end == start for (_, end), (start, _) in zip(runs, runs[1:]))
+            and all(_gap(rows[end - 1], rows[end]) < FAST_GAP for _, end in runs[:-1])
+            and 2 * sum(not _same_foot(rows[start], rows[end - 1]) for start, end in runs) > len(runs))
 
 
 def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: Optional[float] = JA_BPM_MAX,
@@ -1581,6 +1819,12 @@ def _mark_jack_chains(rows: list[Row], sideswitching: bool = False, ja_bpm_max: 
             for start, end in runs:
                 for row in rows[start:end]:
                     row.alternates = row.note_mask in UP_DOWN_MASKS
+            flagged = True
+        elif sideswitching and _pairs_take_turns(rows, runs):
+            # Three pairs that mostly change feet: both side pairs change feet, the jacked one, and the other one so
+            # that the jack doesn't move there. Each is then left as a burst in sideswitches is (see tech_counts).
+            for start, end in (runs[0], runs[2]):
+                rows[end - 1].side_switch = True
             flagged = True
         chain.clear()
 
@@ -1884,6 +2128,21 @@ def _mark_wanted_brackets(rows: list[Row]) -> bool:
         if (gap < FAST_GAP and other_foot_played and second.note_mask == first.note_mask & ~side and not first.mine_mask
                 and third is not None and third.note_mask == side and not third.new_start and _gap(second, third) < FAST_GAP):
             want(first)
+    for before, jump, after in zip(rows, rows[1:], rows[2:]):
+        # In a chart written for brackets, a note on Up or Down, then right away an adjacent jump on that arrow: the
+        # foot of the jump's side brackets it, taking that arrow from the other one, a BR+FS. At measure 27 of
+        # Spellbound (ITL Online 2026 Unlocks, Challenge 12 BXF SS+, 130 BPM), Down then [D R] on beat 2, and Down
+        # then [L D] on beat 4, the same figure on the other side, which a plain jump read as a jack of Down. Not when
+        # that arrow starts a hold: the foot on it stays and holds it, a plain jump (ENDYMION, DDR Ace, Hard 18, m105).
+        # And only when a single note on another arrow follows, which the other foot plays in turn: at m143 of
+        # ENDYMION, the same jump comes again, and the bracket only led to a crossover and a sideswitch.
+        if (is_jump(jump) and jump.bracket_style and not jump.new_start and before.note_mask in UP_DOWN_MASKS
+                and before.note_mask & jump.note_mask & ~jump.head_mask and before.parity_notes == 1
+                and _gap(before, jump) < FAST_GAP and after.note_mask in SINGLE_NOTE_MASKS
+                and not after.note_mask & jump.note_mask and not after.new_start
+                and (before.where[LEFT_HEEL] != INVALID or before.where[LEFT_TOE] != INVALID)
+                == (JUMP_FOOT[jump.note_mask] == RIGHT_HEEL)):
+            want(jump)
     for index, (first, middle, second) in enumerate(zip(rows, rows[1:], rows[2:]), start=2):
         if (is_jump(second) and second.note_mask == first.note_mask and _is_bracket(first) and not second.mine_mask
                 and middle.note_mask in SINGLE_NOTE_MASKS and not middle.note_mask & first.note_mask
@@ -2015,6 +2274,8 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
         _mark_framed_jumps(rows)
         _mark_jump_repeats(rows)
         _mark_hold_switches(rows)
+        _mark_hold_relays(rows)
+        _mark_beside_turns(rows)
     if not _search_feet(rows, engine):
         return False
     if engine:
@@ -2155,11 +2416,19 @@ def _mark_rolls(rows: list[Row], rolls: list[tuple[int, int, int]]) -> None:
         i = index.get(head)
         if i is None:
             continue
+        twins = []
         for other_head, other_tail, other in rolls:
             if other == c or not other_head <= head < other_tail or (other_head == head and other < c):
                 continue
-            if i + 1 >= len(rows) or rows[i + 1].row >= max(tail, other_tail):
-                rows[i].twin_roll = (c, tail, other, other_tail)
+            # Notes that only start holds or rolls keep the stream going: at measure 3 of Mermaid Island (Tachyon
+            # Alpha, Easy 16), Down rolled, Up rolled, then Left rolled while Up goes on: a 16th stream throughout.
+            under = itertools.takewhile(lambda row: row.row < max(tail, other_tail), rows[i + 1:])
+            if all(not row.note_mask & ~row.head_mask for row in under):
+                twins.append((other, other_tail))
+        if twins:
+            # With a third roll going on, the others are kept too: a foot may hold two of them in a bracket.
+            other, other_tail = twins[-1]
+            rows[i].twin_roll = (c, tail, other, other_tail, tuple(twins[:-1]))
     claimed = [0] * len(rows)
     spans = []
     for head, tail, c in rolls:
@@ -2193,6 +2462,43 @@ def _mark_rolls(rows: list[Row], rolls: list[tuple[int, int, int]]) -> None:
             after.roll_end_col, after.roll_end_slot = c, slot
 
 
+def _mark_hold_relays(rows: list[Row]) -> None:
+    """Flag the notes the foot on a hold may let go of it for, the other foot taking it back on the next note.
+
+    Under a hold, a single note the foot holding it can't tap beside it (Up or Down when it holds the other one, or the
+    side arrow across), then a stream's gap later a single note beside the hold: the foot on the hold leaves it for the
+    first note, and the other foot takes it back in a bracket with the second, well within the game's hold window. At
+    measure 146 of Tunnel Vision (High Chance of Stamtech, Medium 11 BT+, 163 BPM), Down held by the right heel from
+    the bracket [D R]: Left, then Up with the right foot, which lets go of Down, then Left with the left foot, which
+    brackets it with Down, a BR+FS. ``relay_mask`` is set on the first note, ``relay_take`` on the second. Only in
+    charts written for brackets (see ``_search_feet``).
+    """
+    for row in rows:
+        row.relay_mask = row.relay_take = 0
+    heads: dict[int, Row] = {}
+    for first, second in zip(rows, rows[1:]):
+        for c in range(N):
+            if first.head_mask & (1 << c):
+                heads[c] = first
+        held = first.hold_mask & second.hold_mask
+        if (held not in SINGLE_NOTE_MASKS or first.note_count != 1 or second.note_count != 1 or second.new_start
+                or first.note_mask not in SINGLE_NOTE_MASKS or second.note_mask not in SINGLE_NOTE_MASKS
+                or first.head_mask or second.head_mask or not 0 < _gap(first, second) < FAST_GAP
+                or round(second.hold_tail - second.second, GAP_DECIMALS) <= 0):
+            continue
+        column, first_arrow, second_arrow = (m.bit_length() - 1 for m in (held, first.note_mask, second.note_mask))
+        head = heads.get(column)
+        # The hold started in a bracket, and the take is the bracket on the other side of the held arrow: the feet
+        # take turns on brackets. Not a hold started alone (Escape, ITL Online 2026, Challenge 12, m49), nor one
+        # taken back in the same bracket (Shakkiiin!!, ITL Online 2026 Unlocks, Challenge 13, m80).
+        if (head is None or head.note_count != 2 or head.note_mask not in JUMP_FOOT or not head.note_mask & held
+                or JUMP_FOOT.get(held | second.note_mask) in (None, JUMP_FOOT[head.note_mask])):
+            continue
+        if not bracketable(column, first_arrow) and bracketable(column, second_arrow):
+            first.relay_mask = held
+            second.relay_take = held
+
+
 def _mark_hold_switches(rows: list[Row]) -> None:
     """Flag the notes under a long hold that the foot holding it plays, the other foot stepping back onto the hold.
 
@@ -2219,11 +2525,12 @@ def _mark_hold_switches(rows: list[Row]) -> None:
     Read on the notes, before the first walk. ``hold_pair`` is set on the second note of the pair, ``pair_opening`` on
     the first, and ``ghost_row`` on the second too when there is a step back: its chart row, one gap after that note.
     The search then charges the free foot playing that note as a double step in a stream, and the holding foot tapping
-    it beside its hold as any bracket tap, even in a chart written for brackets (see ``_action_cost``).
+    it beside its hold as any bracket tap, even in a chart written for brackets (see ``_action_cost``), unless that
+    foot brackets the note's arrow already and the notes take turns on it up to the hold's end (``bracket_turns``).
     """
     for row in rows:
         row.ghost_row = -1
-        row.hold_pair = row.pair_opening = False
+        row.hold_pair = row.pair_opening = row.bracket_turns = False
         row.step_back = ()
     pairs: dict[int, bool] = {}  # second note of each pair: whether the foot steps back onto the hold after it
     for i in range(1, len(rows)):
@@ -2253,6 +2560,7 @@ def _mark_hold_switches(rows: list[Row]) -> None:
                                                                       and rows[i + 2].hold_mask == second.hold_mask):
             continue
         second.hold_pair = first.pair_opening = True
+        second.bracket_turns = _turns_on_a_bracket(rows, i)
         if steps_back:
             second.ghost_row = 2 * second.row - first.row
             if i + 1 < len(rows):
@@ -2261,6 +2569,63 @@ def _mark_hold_switches(rows: list[Row]) -> None:
         else:
             # The hold ends before the step back: the foot holding it may let go of it for the note.
             second.release_mask |= second.hold_mask
+
+
+def _turns_on_a_bracket(rows: list[Row], index: int) -> bool:
+    """Whether the notes under the hold of the pair whose second note is ``rows[index]`` take turns, from the pair's
+    first note to the hold's end, between that note's arrow, beside the hold, and the others.
+
+    The foot on the hold can bracket that arrow each time, and the other foot plays the rest: nothing calls for a hold
+    switch. Under Right held at measure 47 of Godspeed (ITL Online 2026 Unlocks), Down, Up, Down, Up as the hold ends.
+    Not under Down held at measure 29 of ELEVATOR OPERATOR (kiwi), where Up, Left, Up, Left come after the pair on
+    Up and Right: out of reach of the foot on Down, they need the hold switch, or the free foot double steps.
+    """
+    held, beside = rows[index].hold_mask, rows[index].note_mask
+    if not bracketable(held.bit_length() - 1, beside.bit_length() - 1):
+        return False
+    for k, row in enumerate(rows[index - 1:]):
+        if not row.hold_mask & held or row.head_mask & held:
+            break
+        if row.note_count != 1 or row.note_mask not in SINGLE_NOTE_MASKS or (row.note_mask == beside) != (k % 2 == 1):
+            return False
+    return True
+
+
+def _mark_beside_turns(rows: list[Row]) -> None:
+    """Flag the notes beside a hold that the foot holding it plays in turn (``beside_turn``).
+
+    From the row after the hold's head to the one before its tail, single notes take turns between other arrows and
+    one arrow the holding foot brackets beside its hold, the other arrows first: the free foot plays those, the holding
+    foot taps the bracket arrow with its other part. At measure 19 of Godspeed (ITL Online 2026 Unlocks, Challenge 12),
+    Left held from a bracket with Up, Right, Down, Right, Down, Right, Down, then Up on the hold's tail row: the left
+    foot taps every Down, the right one plays Right and the Up after. The engine forgives the free foot's double step
+    under a hold, so the search had the right foot kick switch onto the last Down, leaving the Up to the left toe and
+    the Left after it to the left heel, a double step of its own. In a chart written for brackets, the free foot
+    playing such a note pays a double step (see ``_action_cost``).
+    """
+    for row in rows:
+        row.beside_turn = row.beside_tail = False
+    for i, head in enumerate(rows):
+        held = head.head_mask
+        if held not in SINGLE_NOTE_MASKS:
+            continue
+        under = []
+        tail = None
+        for row in rows[i + 1:]:
+            if not row.hold_mask & held or row.head_mask or row.release_mask & held:
+                tail = row if row.release_mask & held else None
+                break
+            under.append(row)
+        if len(under) < 4 or any(row.note_count != 1 or row.note_mask not in SINGLE_NOTE_MASKS for row in under):
+            continue
+        beside = under[1].note_mask
+        if not bracketable(held.bit_length() - 1, beside.bit_length() - 1):
+            continue
+        if all((row.note_mask == beside) == (k % 2 == 1) for k, row in enumerate(under)):
+            for row in under[1::2]:
+                row.beside_turn = True
+            if tail is not None and len(under) % 2 == 0:
+                tail.beside_tail = True
 
 
 def _land_jumps(rows: list[Row]) -> None:
@@ -2382,6 +2747,42 @@ def _leaves_its_holds(initial: State, placement: tuple[int, ...], released: int)
                for c in range(N) if released & (1 << c))
 
 
+def _held_by_its_toe(initial: State, placement: tuple[int, ...], row: Row) -> tuple[int, ...]:
+    """The placement, with each hold that a toe holds kept by that toe while its foot plays nothing else.
+
+    The engine places a foot alone on a hold with its heel: after ``[L U]`` with Up held, the left heel would leave
+    Left for Up on the next row, and tap Left again in a hurry, as if it had just stepped. It never left Left: the toe
+    holds Up and the heel rests beside it, a bracket still. At measure 49 of Godspeed (ITL Online 2026 Unlocks,
+    Challenge 12 FX BT+), the left foot holds Up that way and its heel taps Left in turn, with no double step.
+    Only when the heel's arrow comes next under that hold: elsewhere the engine's reading stays. The engine still
+    charges that move of the heel onto the hold, and our corrections rely on it: without it, a bracket holding with its
+    toe would cost less than the plain jump, and the free foot would double step under the hold for nothing.
+    """
+    kept = None
+    for c in range(N):
+        heel = placement[c]
+        if not row.hold_mask & (1 << c) or heel not in (LEFT_HEEL, RIGHT_HEEL):
+            continue
+        toe = OTHER_PART[heel]
+        rest = initial.where[heel]
+        if (initial.combined[c] == toe and rest not in (INVALID, c) and placement[rest] == NONE and toe not in placement
+                and row.next_mask & (1 << rest) and row.next_hold_mask & (1 << c)):
+            kept = kept or list(placement)
+            kept[c] = toe
+    return tuple(kept) if kept else placement
+
+
+def _with_toes_on_holds(initial: State, permutations: list[tuple[int, ...]], row: Row) -> list[tuple[int, ...]]:
+    """The placements of a row, and next to each one the same with its holds kept by their toes (``_held_by_its_toe``).
+
+    Both stay: the search keeps the toe on the hold where it costs less, as when its heel taps beside it again. In a
+    chart written for brackets only, like the bracket taps it makes cheaper (see ``_action_cost``): elsewhere a tap
+    beside a hold costs what the engine says, and keeping the toe there only moved brackets and double steps around.
+    """
+    kept = [_held_by_its_toe(initial, placement, row) for placement in permutations]
+    return permutations + [placement for placement, original in zip(kept, permutations) if placement is not original]
+
+
 def _permutations_of(table: dict[int, list[tuple[int, ...]]], row: Row) -> list[tuple[int, ...]]:
     permutations = table.get(row.note_mask | row.hold_mask)
     return permutations if permutations is not None else table.get(row.note_mask, [])
@@ -2428,13 +2829,15 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
                                 and not _turn_of_brackets(before, previous))
         before, previous = previous, row
         variants = [(row, _permutations_of(table, row), 0)]
-        if not engine and row.release_mask and row.note_mask in SINGLE_NOTE_MASKS:
+        releasable = row.release_mask | (row.relay_mask if row.bracket_style else 0)
+        if not engine and releasable and row.note_mask in SINGLE_NOTE_MASKS:
             # The foot on a hold ending here can leave it for this note, or keep it: each choice is a row of its own.
-            subset = row.release_mask
+            # So can the foot on a hold the other one takes back on the next note (``_mark_hold_relays``).
+            subset = releasable
             while subset:
                 released = replace(row, hold_mask=row.hold_mask & ~subset)
                 variants.append((released, _permutations_of(table, released), subset))
-                subset = (subset - 1) & row.release_mask
+                subset = (subset - 1) & releasable
         second = row.engine_second if engine else row.second
         elapsed = f32(second - previous_second) if engine else round(second - previous_second, GAP_DECIMALS)
         best: dict[int, tuple[float, int]] = {}
@@ -2450,6 +2853,8 @@ def _search_feet(rows: list[Row], engine: bool) -> bool:
             nodes = [(_INITIAL, 0.0)]
         for initial, total in nodes:
             for variant, permutations, released in variants:
+                if not engine and variant.hold_mask and variant.bracket_style:
+                    permutations = _with_toes_on_holds(initial, permutations, variant)
                 for placement in permutations:
                     if released and not _leaves_its_holds(initial, placement, released):
                         continue
@@ -2734,32 +3139,80 @@ def _tap_twin_rolls(head: Row, after: Row) -> None:
     roll at its turns, up to its end or the next note: the note after it is the other foot's step of the stream, no
     double step.
     """
-    own, own_tail, other, other_tail = head.twin_roll
-    if NONE in (head.columns[own], head.columns[other]):
+    own, own_tail, other, other_tail, more = head.twin_roll
+    if head.columns[own] == NONE:
         return
+    mate, mate_tail = -1, -1
+    # With a third roll, the foot of the new roll may hold another one in a bracket, and the other foot the third: the
+    # bracket taps both its arrows at its turns, the other foot its own roll at the others. At measure 113 of Cry For
+    # Eternity (Dragonforce 2013 (2024), Hard 15), Right and Down rolled by the right foot and the left one, taking
+    # turns in 16ths, then Up rolled by the right toe: the right foot taps Up and Right together, the left one Down.
+    held = [(column, tail) for column, tail in ((other, other_tail),) + more if head.columns[column] != NONE]
+    same = [(column, tail) for column, tail in held if _is_left(head.columns[column]) == _is_left(head.columns[own])]
+    apart = [(column, tail) for column, tail in held if _is_left(head.columns[column]) != _is_left(head.columns[own])]
+    if same and apart:
+        (mate, mate_tail), (other, other_tail) = same[0], apart[0]
     feet = {own: head.columns[own], other: head.columns[other]}
-    if _is_left(feet[own]) == _is_left(feet[other]):
+    # When the foot of the new roll held the other one, the other foot takes that one on its first turn, a footswitch
+    # with no note (Mermaid Island m4: Left rolled by the left foot, which held Up rolled; the right foot takes Up).
+    # Not two rolls started together in one foot's bracket (Kiss Me, Wister MEGAPACK 2, m87).
+    take = feet[other] == NONE or _is_left(feet[own]) == _is_left(feet[other])
+    if take and head.head_mask & (1 << other):
         return
+    if take:
+        feet[other] = LEFT_HEEL if not _is_left(feet[own]) else RIGHT_HEEL
     tails = {own: own_tail, other: other_tail}
+    own_tail = max(own_tail, mate_tail)
     first_head = not head.head_mask & (1 << other)  # the other roll started before this row
     turn = other if first_head or not _is_left(feet[other]) else own
     step = ROWS_PER_BEAT // 4
     at = head.row + step
     end = min(max(own_tail, other_tail), after.row if after is not head else math.inf)
+    # Each turn of the stream is a foot's on a roll: (roll, foot). A roll handed over moves to the other turn.
+    slots = {own: own, other: other}
+    next_feet = _feet_of_notes(after) if after is not head else set()
+    if take and turn == other and at + step >= end and next_feet == {_is_left(feet[other])}:
+        # The take would be that foot's only step before its own note, a double step: it leaves the roll where it is
+        # (Chromatic Blitz, Tachyon Alpha, Challenge 14, m18).
+        return
     taps = []
     while at < end:
-        if at < tails[turn]:
-            taps.append((at, turn, LEFT_HEEL if _is_left(feet[turn]) else RIGHT_HEEL, []))
+        column = slots[turn]
+        part = LEFT_HEEL if _is_left(feet[column]) else RIGHT_HEEL
+        if at < tails[column]:
+            tech = []
+            if take and column == other:
+                tech = ["SS" if other in SIDE_ARROWS else "FS"]
+                take = False
+            taps.append((at, column, part, tech))
+            if column == own and at < mate_tail:
+                taps.append((at, mate, part, []))
+        else:
+            # This foot's roll is over. When the next note is the other foot's, which holds a roll that goes on past
+            # it, this one takes that roll at its turn, a footswitch with no note, and the other one is free for its
+            # note: at measure 56 of Hands Up (In The Groove 3, Medium 7), Down rolled by the left foot, Right by the
+            # right one until 3.00, then Up rolled at 3.50: the right foot takes Down.
+            mate = own if turn == other else other
+            kept = slots[mate]
+            if (at < tails[kept] and tails[kept] > end and next_feet == {_is_left(feet[kept])}
+                    and _is_left(feet[kept]) != _is_left(part)):
+                taps.append((at, kept, part, ["SS" if kept in SIDE_ARROWS else "FS"]))
+                feet[kept] = part
+                slots[turn], slots[mate] = kept, column
         turn = own if turn == other else other
         at += step
     if taps and after is not head and after.row > head.row:
         # The next note is the foot's that tapped last, a double step from that tap: the player leaves it out, that
         # roll tapped two steps before it ends, or not at all when it is that short. The next note follows the other
-        # foot's tap, or an earlier one of its own.
+        # foot's tap, or an earlier one of its own. Not when the foot stands on the note's arrow already, in a bracket
+        # with its roll: at measure 3 of Mermaid Island, the left foot on Left held and Up rolled taps Up, then Left
+        # rolled with the heel that held Left, a double step in place.
         last, column, part, _ = taps[-1]
         since = (after.second - head.second) * (after.row - last) / (after.row - head.row)
+        stands = any(after.note_mask & (1 << col) and head.columns[col] != NONE
+                     and _is_left(head.columns[col]) == _is_left(part) for col in range(N))
         if (_feet_of_notes(after) == {_is_left(part)} and not after.note_mask & (1 << column)
-                and since < FOOTSWITCH_CUTOFF):
+                and since < FOOTSWITCH_CUTOFF and not stands):
             taps.pop()
     after.roll_ghosts.extend(taps)
 
@@ -2803,7 +3256,20 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
             if row.where[RIGHT_HEEL] != INVALID and row.where[RIGHT_TOE] != INVALID:
                 counts["brackets"] += 1
                 tech.append("BR")
-        if not engine and row.hold_mask & ~row.release_mask:
+        relayed = 0
+        if not engine and row.relay_take and i:
+            # The take of a hold the other foot let go of for the note before, in a bracket with this note: a BR, and
+            # a footswitch on the held arrow, which changes feet (``_mark_hold_relays``).
+            for c in range(N):
+                part = row.columns[c]
+                if (row.relay_take & (1 << c) and part != NONE and rows[i - 1].columns[c] == NONE
+                        and row.where[OTHER_PART[part]] != INVALID):
+                    relayed |= 1 << c
+                    counts["brackets"] += 1
+                    counts["footswitches"] += 1
+                    counts["up_footswitches" if c in UP_ARROWS else "down_footswitches"] += 1
+                    tech += ["BR", "FS"]
+        if not engine and row.hold_mask & ~row.release_mask & ~relayed:
             # A bracket tap: a foot holds an arrow with its heel and hits a note with its toe, or the other way round.
             # Not on the row where the hold ends: it is over, so the note is a step like any other. At measure 30 of
             # Hopes And Dreams (Tech-Bit Adventures 4), Left with the toe of the foot whose roll of Down ends there.
@@ -2811,7 +3277,7 @@ def tech_counts(rows: list[Row], footswitch_cutoff: float = FOOTSWITCH_CUTOFF,
                 for part in (heel, toe):
                     other = OTHER_PART[part]
                     if (row.where[part] != INVALID and row.where[other] == INVALID
-                            and any(row.hold_mask & ~row.release_mask & (1 << c) and row.columns[c] == other
+                            and any(row.hold_mask & ~row.release_mask & ~relayed & (1 << c) and row.columns[c] == other
                                     for c in range(N))):
                         counts["bracket_taps"] += 1
                         tech.append("BT")

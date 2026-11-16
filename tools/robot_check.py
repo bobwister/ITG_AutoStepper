@@ -4,9 +4,9 @@
 
 Opens each .ssc or .sm of the folder in the app (headless Edge, as tools/ui_check.py), and each of its
 dance-single charts in the editor, with the 3D robot. On each chart, ``robot_on_keys`` checks every
-10 ms that a key is lit when, and only when, a foot of the robot stands on it, and that on each note its
-foot is down on its key as painted, and ``robot_ankles`` that the legs of the model (``--model``, the
-v1 by default) bring its ankle there. Exit code 1 if a chart fails.
+10 ms that a key is lit when, and only when, a foot of the robot stands on it, never both feet at once, and that
+on each note its foot is down on its key as painted, and ``robot_ankles`` that the legs of the model
+(``--model``, the v1 by default) bring its ankle there. Exit code 1 if a chart fails.
 
 Real charts have what a generated one rarely has: holds a foot pivots on, holds the analysis has a foot
 let go of, fakes, 32nds at speed. That is where pad.js and dancer.js went wrong before.
@@ -57,13 +57,15 @@ async def check(page: Page, folder: Path, only: str | None, model: str) -> int:
             slot = await page.eval("window.__autostepper.state.editSlot")
             found = await robot_on_keys(page)
             ankles = await robot_ankles(page)
-            bad = bool(found["mismatches"] or found["offKey"] or ankles["off"])
+            bad = bool(found["mismatches"] or found["shared"] or found["offKey"] or ankles["off"])
             failed += bad
             print(f"{'FAILED' if bad else 'ok'}: {song.name} / {slot}: {found['notes']} notes, {found['brackets']} on brackets, "
                   f"{found['samples']} samples, {found['holdsLetGo']} under holds let go, {found['unplayed']} under notes with no foot, "
                   f"{found['msPerPicture']} ms per picture, ankles {ankles['worstMm']} mm off at most")
             for miss in found["mismatches"]:
                 print("    lit without foot, or foot on an unlit key:", json.dumps(miss))
+            for miss in found["shared"]:
+                print("    both feet on one key:", json.dumps(miss))
             for miss in found["offKey"]:
                 print("    note with its foot off its key:", json.dumps(miss))
             for miss in ankles["off"]:

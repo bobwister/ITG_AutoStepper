@@ -230,7 +230,12 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       for (const col of cols) {
         let given = null;
         for (const [other, keys] of Object.entries(standing)) {
-          if (other === foot || !keys.has(col)) continue;
+          // A roll the other foot is on, which this one takes with no note (a footswitch on the roll): that foot gives
+          // it up as on any footswitch, even when it only stood on it as its hold (footing). At measure 33 of MIND
+          // (Maxx Simz #3, Challenge 12), the right foot taking Down at 3.25 from the left one, which lifts off it.
+          const takenRoll = backOn.has(col) && holder[col] === other;
+          if (other === foot || !(keys.has(col) || takenRoll)) continue;
+          if (takenRoll) holder[col] = foot;
           keys.delete(col);
           // Not for a note the analysis has no foot for yet, which may be that very foot: only that key changes.
           if (foot === UNKNOWN_FOOT || other === UNKNOWN_FOOT) {
@@ -250,7 +255,12 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
           endHolds(second, false, [other]);
         }
         if (backOn.has(col)) {
-          // Back onto a held key: it stays lit with its hold, which goes on under this foot.
+          // Back onto a held key: it stays lit with its hold, which goes on under this foot. Taken from the other foot,
+          // it goes off as that foot lifts, until this one lands: the pad shows where the feet are.
+          if (given !== null && downSince[col] !== null) {
+            spans[col].push([downSince[col], given]);
+            downSince[col] = null;
+          }
           standing[foot].add(col);
           if (downSince[col] === null) downSince[col] = second;
           holder[col] = foot;

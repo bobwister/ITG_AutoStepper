@@ -6,6 +6,7 @@ and the interface polls ``/api/state`` for progress. Nothing is sent anywhere.
 from __future__ import annotations
 
 import atexit
+import bisect
 import contextlib
 import json
 import os
@@ -294,6 +295,7 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
         for at, col, part, ghost in row.roll_ghosts:
             # A tap on a roll, which has no note either: the foot on it again, or the other one taking it (FS, SS, HS).
             hold_switches.append([at, col, _foot_of_part(part), ghost])
+    hold_switches += _bracketed_hold_taps(rows, chart, hold_switches)
     hold_switches.sort(key=lambda step: step[0])
     return {
         "tech": {key: counts[key] for key in
@@ -304,6 +306,35 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
         "hold_switches": hold_switches,
         "holds_let_go": _holds_let_go(rows, chart),
     }
+
+
+def _bracketed_hold_taps(rows: list[parity.Row], chart: Chart, taps: list[list]) -> list[list]:
+    """The same taps on the hold that the foot tapping a roll brackets with it: ``[row, held column, foot, []]``.
+
+    A foot in a bracket on a hold and a roll presses both again at each tap of the roll: at measure 4 of Mermaid Island
+    (Tachyon Alpha, Easy 16), Down held and Right rolled by the right foot from 2.75, its taps of Right are shown on
+    Down as well."""
+    heads: dict[int, int] = {}
+    spans = []
+    for at in sorted(chart.rows):
+        for col, note in enumerate(chart.rows[at][:4]):
+            if note in "24":
+                heads[col] = (at, note)
+            elif note == "3" and col in heads:
+                head, kind = heads.pop(col)
+                if kind == "2":
+                    spans.append((head, at, col))
+    starts = [row.row for row in rows]
+    shown = []
+    for at, col, foot, _ in taps:
+        if not foot:
+            continue
+        before = rows[max(0, bisect.bisect_right(starts, at) - 1)]
+        for head, tail, held in spans:
+            if (held != col and head < at < tail and parity.bracketable(col, held)
+                    and _foot_of_part(before.columns[held]) == foot):
+                shown.append([at, held, foot, []])
+    return shown
 
 
 def _foot_of_part(part: int) -> str:

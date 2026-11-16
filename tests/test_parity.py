@@ -3228,3 +3228,503 @@ def test_the_reference_passages_of_technophobia(first, last, mirror):
     assert {measure_and_beat(rows[i].row): annotations[i] for i in inside if annotations[i]} == tech
     assert [measure_and_beat(rows[i].ghost_row) for i in inside if "HS" in rows[i].ghost_tech] == steps_back
     assert all(rows[i].ghost_tech == ["HS"] for i in inside if rows[i].ghost_tech)
+
+# Measures 18 to 30 of Funk Factory (In The Groove 2, Expert 9, 130 BPM), as read by a player, from row 0 of measure 18.
+# Short holds in 8ths and dotted 8ths, each over a single note of the other foot: the feet take turns on them as on taps,
+# crossing over where the turns bring them. At measure 19 beat 2.50, Left is the left foot's. At measure 20, the left foot
+# crosses to its hold of Right, the right one goes from Up to its hold of Left, the left foot presses Right again and the
+# right one goes back to Up. At measure 21 beat 3.50, the left foot crosses to Right; at measure 27 beat 2.50, Up is the
+# right foot's; from measure 28 beat 2.50 to measure 29 beat 2.50, the whole sequence is crossed. The engine forgives a
+# double step after a hold: the search double stepped where the foot that held it had its turn again, crossed over on a
+# slow note to avoid crossing later, or had the other foot take a hold to hide the double step.
+FUNK_FACTORY_18_TO_30 = (
+    "1000 0000 0000 0000 0200 0000 0020 0300 0000 0000 2000 0030 0020 3000 0000 0000 2000 0030 0000 0000 0020 3000 0000 0000 0200 0030 0000 0000 0020 0300 0000 0000",  # 18
+    "0001 0030 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 1000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 1000 0000 0020 0000 0000 0000",  # 19
+    "0002 0000 0000 0030 0000 0000 2000 0000 0000 0003 0000 0000 0002 3000 0000 0000 0020 0003 0200 0030 0000 0000 0000 0000 0001 0000 0300 0000 1000 0000 0000 0000",  # 20
+    "0200 0000 0000 0000 0000 0000 0020 0000 0300 0000 0000 0000 0230 0000 0320 0000 0200 0000 0030 0000 0302 0000 0200 0000 0003 0000 0000 0000 0020 0000 0300 0000",  # 21
+    "0001 0030 0000 0000 0000 0000 0020 0000 0002 0000 0030 0000 0020 0000 0003 0000 0200 0000 0030 0000 0020 0000 0300 0000 0200 0000 0030 0000 0002 0000 0300 0000",  # 22
+    "0200 0000 0003 0000 0000 0000 0000 0000 0002 0000 0300 0000 2000 0000 0003 0000 0000 0000 0000 0000 0020 0000 0000 0000 3000 0000 0000 0000 0001 0000 0000 0000",  # 23
+    "0030 0000 0000 0000 0200 0000 0000 0000 0000 0000 0000 0000 0020 0000 0300 0000 1000 0000 0030 0000 0200 0000 0000 0000 0020 0000 0300 0000 2000 0000 0030 0000",  # 24
+    "0020 0000 3000 0000 0200 0030 2000 0300 0000 0000 0020 3000 0002 0000 0030 0000 0020 0000 0003 0000 1030 0000 0000 0000 0001 0000 0000 0000 0000 0000 0000 0000",  # 25
+    "1000 0000 0000 0000 0020 0000 0002 0000 0000 0000 0030 0000 0020 0003 1000 0030 0200 0000 0000 0000 0020 0000 0300 0000 0200 0000 0030 0000 0002 0000 0300 0000",  # 26
+    "0200 0000 0000 0000 0003 0000 1000 0000 0000 0000 0300 0000 0020 0000 0000 0000 0002 0000 0030 0000 0020 0003 1000 0000 0030 0000 0000 0000 0000 0000 0000 0000",  # 27
+    "1000 0000 0000 0000 0000 0000 0020 0000 0000 0000 0000 0000 0032 0000 0023 0000 0002 0000 0030 0000 0020 0000 0003 0000 0200 0000 0030 0000 2300 0000 3200 0000",  # 28
+    "2000 0000 0000 0000 0300 0000 0200 0000 0000 0000 3000 0000 0020 0000 0300 0000 1030 0000 0000 0000 0020 0000 0000 0000 0002 0000 0030 0000 2000 0000 0003 0000",  # 29
+    "0200 0000 3000 0000 0000 0000 0320 0000 0200 0000 0030 0000 0001 0000 0300 0000 0020 0000 0200 0000 0000 0000 0030 0000 0020 0000 0300 0000 0001 0000 0030 0000",  # 30
+)
+FUNK_FACTORY_19_TO_29_FEET = {19: "D G G D", 20: "G D G D G D G", 21: "D G D G D G D G", 22: "D G D G D G D G",
+                              23: "D G D G D", 24: "G D G D G D", 25: "G D G D G D G D", 26: "G D G D G D G D G",
+                              27: "D G D G D G", 28: "G D G D G D G D G", 29: "D G D G D G D"}
+FUNK_FACTORY_CROSSOVERS = [(20, 1.0), (20, 1.75), (21, 3.5), (22, 4.5), (23, 2.5), (27, 3.0), (28, 2.5), (28, 4.5)]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_short_holds_over_a_single_note_take_turns_rather_than_double_step(mirror):
+    lines = measure_lines(FUNK_FACTORY_18_TO_30, 17 * 192)
+    chart = chart_of(mirrored_lines(lines) if mirror else lines)
+    _, rows, annotations = parity.analyze(chart, timing_at(130.0))
+    inside = [i for i, row in enumerate(rows) if 19 <= measure_and_beat(row.row)[0] <= 29]
+    read = feet_of(chart, timing_at(130.0))
+    by_measure: dict[int, list[str]] = {}
+    for i in inside:
+        by_measure.setdefault(measure_and_beat(rows[i].row)[0], []).append(read[i])
+    turn = swapped if mirror else (lambda f: f)
+    assert {m: " ".join(turn(f)) for m, f in by_measure.items()} == FUNK_FACTORY_19_TO_29_FEET
+    tech = {measure_and_beat(rows[i].row): annotations[i] for i in inside if annotations[i]}
+    assert all(tech.get(place) == ["XO"] for place in FUNK_FACTORY_CROSSOVERS)
+    assert not any("DS" in names or "KS" in names for names in tech.values())
+
+
+def test_the_double_step_profile_still_double_steps_after_short_holds():
+    chart = chart_of(measure_lines(FUNK_FACTORY_18_TO_30, 17 * 192))
+    _, rows, annotations = parity.analyze(chart, timing_at(130.0), profile=parity.DoubleStepProfile())
+    inside = [i for i, row in enumerate(rows) if 19 <= measure_and_beat(row.row)[0] <= 29]
+    assert not any("XO" in annotations[i] for i in inside)
+    assert sum("DS" in annotations[i] for i in inside) >= 4
+
+
+def test_after_a_short_hold_quarter_notes_by_the_same_foot_do_not_cross_over():
+    # Measures 27 to 29 of Toxicity (YASD Worldtour pack, Easy 2, 80 BPM): Right held by the right foot while the left
+    # one plays Up, then Left on the next quarter. The left foot walks on to Left; the right one doesn't cross the pad.
+    chart = chart_of(((0, "1001"), (48, "0001"), (96, "1000"), (144, "0100"), (192, "0020"), (240, "0100"),
+                      (288, "0032"), (336, "0010"), (360, "0003"), (384, "1000"), (432, "1000"), (480, "0001"),
+                      (528, "0001")))
+    counts, _, _ = parity.analyze(chart, timing_at(80.0))
+    assert feet_of(chart, timing_at(80.0)) == "GD D G D G D D G G G D D".split()
+    assert counts["crossovers"] == 0
+
+
+
+# Measures 33 to 52 of Godspeed (ITL Online 2026 Unlocks, Challenge 12 FX BT+, 139 BPM), a chart written for brackets,
+# from row 0. Measures 47, 49 and 51 start a hold in a bracket, then play two pairs under it on the bracket's other
+# arrow, as read by a player: at m47, Right held by the right heel, Left, then Up with the right toe (BT), Down, Up
+# (BT), Down, Up as the hold ends. The feet simply take turns: no hold switch, kick switch or double step. At m49, Up
+# held by the left toe: the toe keeps it and the heel taps Left beside it. Read as hold switches, the pairs made the
+# left foot play Up twice in kick switches, and the right foot cross over to Left (DS and XO, then HS and XO for a
+# player who avoids double steps, the jump at m49 read as a plain one).
+GODSPEED_33_TO_52 = (
+    "0102 0000 1000 0000 0100 0000 1010 0000 0100 0000 1000 0000 0M10 1000 0010 1000",  # 33
+    "0010 0000 0100 0000 0010 0000 1000 0000 01M0 0000 1003 0000 0001 0000 0010 0100",  # 34
+    "2010 0000 0001 0000 0010 0000 0101 0000 0010 0000 0001 0000 01M0 0001 0100 0001",  # 35
+    "0100 0000 3010 0000 2100 0000 0001 0100 0001 0000 0100 0000 3001 0100 0010 0100",  # 36
+    "0012 1000 0010 0000 1000 0000 0010 0000 1000 0000 0010 0000 1000 0010 1000 0000",  # 37
+    "0010 0000 1000 0000 0010 0000 1000 0000 01M0 1000 0100 0000 1000 0000 0100 0000",  # 38
+    "1000 0000 0100 0000 1000 0100 1000 0000 0100 0000 1000 0000 0100 0000 1000 0000",  # 39
+    "0100 1000 0100 0000 1000 0000 0100 0000 1000 0000 0100 0000 1003 0000 0010 0000",  # 40
+    "2100 0001 0100 0000 0001 0000 0100 0000 0001 0000 0100 0000 0001 0100 0001 0000",  # 41
+    "0100 0000 0001 0000 0100 0000 0001 0000 0M10 0001 0010 0000 0002 0000 3003 0000",  # 42
+    "2000 0000 0000 3200 0000 0000 0320 0000",  # 43
+    "0000 0000 0030 0200",  # 44
+    "2310 0000 0000 0000 0001 0000 0000 0000 0001 0000 3010 0000 0001 1000 0001 0010",  # 45
+    "0100 0000 0010 0000 0001 0000 1000 0001 0000 0001 0100 0000 0010 1000 0010 0100",  # 46
+    "0012 0000 1000 0000 0010 0000 0100 0010 0000 0100 0013 0000 1000 0001 1000 0010",  # 47
+    "0100 0000 0010 0000 1000 0000 0001 1000 0000 1000 0100 0000 0010 0001 1000 0100",  # 48
+    "1020 0000 0001 0000 1000 0000 0100 1000 0000 0100 1030 0000 0001 1000 0001 0010",  # 49
+    "0100 0000 0010 0000 0001 0000 1000 0001 0000 0001 0100 0000 0010 1000 0010 0100",  # 50
+    "0021 0000 1000 0000 0001 0000 0100 0001 0000 0100 0031 0000 1000 0001 1000 0010",  # 51
+    "0100 0000 0010 0000 1000 0000 0001 1000 0001 1000 0100 0000 0010 0001 0010 0100",  # 52
+)
+TIMING_139 = simfile.Timing(offset=0.0, bpms=[(0.0, 139.0)])
+# For each of those measures, from beat 1 to the end of the hold on beat 3.50: the feet and the labels by beat.
+GODSPEED_HELD_BRACKETS = {
+    47: ("D G D G D G D", {1.0: ["BR"], 2.0: ["BT"], 2.75: ["BT"]}),
+    49: ("G D G D G D G", {1.0: ["BR"], 2.0: ["BT"], 2.75: ["BT"]}),
+    51: ("D G D G D G D", {1.0: ["BR"], 2.0: ["BT"], 2.75: ["BT"]}),
+}
+
+
+@pytest.mark.parametrize("profile", [None, parity.DoubleStepProfile()])
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_hold_started_in_a_bracket_keeps_its_foot_under_pairs_on_the_other_arrow(mirror, profile):
+    lines = measure_lines(GODSPEED_33_TO_52, 32 * 192)
+    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_139,
+                                          profile=profile)
+    assert rows[0].bracket_style
+    turn = swapped if mirror else (lambda f: f)
+    for measure, (feet, tech) in GODSPEED_HELD_BRACKETS.items():
+        inside = [i for i, row in enumerate(rows)
+                  if measure_and_beat(row.row)[0] == measure and measure_and_beat(row.row)[1] <= 3.5]
+        read = []
+        for i in inside:
+            hit = {rows[i].columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+                   for c in range(4) if rows[i].note_mask & (1 << c)}
+            read.append("".join(name for name, is_left in (("G", True), ("D", False)) if is_left in hit))
+        assert read == turn(feet.split()), measure
+        assert {measure_and_beat(rows[i].row)[1]: annotations[i] for i in inside if annotations[i]} == tech, measure
+        assert not any(rows[i].ghost_tech for i in inside), measure
+
+
+# Measures 17 to 24 of the same chart, followed by measures 33 to 52 so that the excerpt reads as a chart written for
+# brackets, as the whole chart does: alone, it doesn't. At measure 19, Left held from a bracket with Up, then Right, Down, Right, Down,
+# Right, Down, and Up on the hold's tail row (3.50). As read by a player: the left foot taps every Down beside its hold
+# (BT), the right one plays Right and the Up at 3.50, the feet taking turns on through the Left at 4.00. The search had
+# the right foot kick switch onto the Down at 3.25, the left toe then on Up and the left heel on Left, a double step.
+GODSPEED_17_TO_24 = (
+    "0102 0000 1000 0000 0M10 0000 1000 0010 1000 0010 0103 0000 0001 1000 0001 0010",  # 17
+    "0100 0000 1000 0000 0001 0000 0100 0010 1000 0000 1000 0100 0010 0100 1000 0100",  # 18
+    "2010 0000 0001 0000 01M0 0000 0001 0100 0001 0100 3010 0000 1000 0100 1000 0100",  # 19
+    "0010 0000 0001 0000 1000 0100 1000 0000 0001 0000 0100 0010 0100 0000 0010 0100",  # 20
+    "0012 0000 1000 0000 01M0 0000 1000 0100 1000 0100 1000 0000 0M10 1000 0010 1000",  # 21
+    "0010 0000 1003 0000 0001 0000 0010 0100 1000 0000 0010 0000 0100 0000 0010 0000",  # 22
+    "2100 0000 0001 0000 0M10 0000 0001 0010 0001 0010 0001 0000 01M0 0001 0100 0001",  # 23
+    "0100 0000 3001 0000 1000 0000 0100 0010 0001 0000 0010 0000 0100 0000 0010 0000",  # 24
+)
+GODSPEED_19_FEET = "G D G D G D G D G D G D".split()  # beats 1 to 4.75; the bracket at 1.00 is the left foot's
+GODSPEED_19_TECH = {1.0: ["BR"], 2.0: ["BT"], 2.75: ["BT"], 3.25: ["BT"]}
+
+
+@pytest.mark.parametrize("profile", [None, parity.DoubleStepProfile()])
+@pytest.mark.parametrize("mirror", [False, True])
+def test_notes_beside_a_hold_taking_turns_with_others_are_the_holding_foot_s(mirror, profile):
+    lines = measure_lines(GODSPEED_17_TO_24 + GODSPEED_33_TO_52, 16 * 192)
+    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_139,
+                                          profile=profile)
+    assert rows[0].bracket_style
+    inside = [i for i, row in enumerate(rows) if measure_and_beat(row.row)[0] == 19]
+    read = []
+    for i in inside:
+        hit = {rows[i].columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+               for c in range(4) if rows[i].note_mask & (1 << c)}
+        read.append("".join(name for name, is_left in (("G", True), ("D", False)) if is_left in hit))
+    assert read == (swapped(GODSPEED_19_FEET) if mirror else GODSPEED_19_FEET)
+    assert {measure_and_beat(rows[i].row)[1]: annotations[i] for i in inside if annotations[i]} == GODSPEED_19_TECH
+
+
+# Measures 13 and 14 of Red Hot Chili Samba (ITL Online 2025 Unlocks, Challenge 12 ATB, 128 BPM), after a walk in
+# brackets, as read by a player at measure 14 (from row 384). Left held from 13 4.75 by the left foot, Right, Down, Up,
+# Down, then Up on the row where the hold ends: the left foot taps both Downs beside its hold (BT), the right one plays
+# Right, Up and that Up, a jack, not the left foot from Down to Up in a 16th. Then Down held by the left foot, Up by the
+# right one, and the two Lefts tapped by the left foot beside its hold (BT), a jack of that part.
+RED_HOT_CHILI_SAMBA_13_TO_14 = ((0, "0200"), (24, "0010"), (36, "0001"), (48, "0010"), (60, "0001"), (72, "1300"),
+                                (84, "0010"), (96, "1000"), (108, "0001"), (132, "1000"), (156, "0100"), (180, "2000"),
+                                (192, "0001"), (216, "0100"), (228, "0010"), (240, "0100"), (252, "3010"),
+                                (264, "0200"), (276, "0010"), (300, "1000"), (324, "1000"), (336, "0301"),
+                                (360, "0001"), (372, "1000"))
+RED_HOT_CHILI_SAMBA_14_FEET = "D G D G D G D G G D D G".split()
+RED_HOT_CHILI_SAMBA_14_TECH = {1.5: ["BT"], 2.0: ["BT"], 3.25: ["BT"], 3.75: ["BT"]}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_row_where_a_hold_ends_after_its_foot_s_turn_beside_it_is_the_free_foot_s(mirror):
+    lines = mirrored_lines(RED_HOT_CHILI_SAMBA_13_TO_14) if mirror else RED_HOT_CHILI_SAMBA_13_TO_14
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_128)
+    assert rows[0].bracket_style
+    inside = [i for i, row in enumerate(rows) if 384 + 192 <= row.row < 384 + 384]
+    read = []
+    for i in inside:
+        hit = {rows[i].columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+               for c in range(4) if rows[i].note_mask & (1 << c)}
+        read.append("".join(name for name, is_left in (("G", True), ("D", False)) if is_left in hit))
+    assert read == (swapped(RED_HOT_CHILI_SAMBA_14_FEET) if mirror else RED_HOT_CHILI_SAMBA_14_FEET)
+    assert {measure_and_beat(rows[i].row - 384)[1]: annotations[i] for i in inside
+            if annotations[i]} == RED_HOT_CHILI_SAMBA_14_TECH
+
+
+def reading_from(rows, annotations, start: int, end: int, shift: int = 384) -> list[tuple[int, str, list[str]]]:
+    """(row from ``shift``, feet on arrows, labels) of the rows from ``start`` to ``end``, rows counted from ``shift``."""
+    return [(row.row - shift, feet_on_arrows(row), tech) for row, tech in zip(rows, annotations)
+            if start <= row.row - shift < end]
+
+
+def mirrored_reading(reading):
+    """The same reading on the mirrored chart: arrows Left and Right swapped, and the feet."""
+    swap = str.maketrans("GD", "DG")
+    return [(row, (feet[3] + feet[1:3] + feet[0]).translate(swap), tech) for row, feet, tech in reading]
+
+
+# Measures 154 to 158 of Black Dragon (Custom, Challenge 13, 173 BPM), after a walk in brackets, as read by a player at
+# measures 156 and 157 (from row 384). Right held by the right foot from a bracket with Up, quarter notes under it: the
+# left foot plays Down, Left, Down, Down (a jack), the right toe on Up taps Up beside its hold (BT), the left foot Down
+# and Left. The right foot never goes from Up and Right to Down and Right without letting go of its hold.
+BLACK_DRAGON_154_TO_158 = ((0, "0011"), (24, "0100"), (48, "1000"), (72, "1010"), (96, "0100"), (120, "0001"),
+                           (144, "0011"), (168, "0100"), (192, "0110"), (216, "1000"), (240, "0100"), (264, "0010"),
+                           (288, "0011"), (304, "0100"), (320, "1000"), (336, "0011"), (352, "1000"), (368, "0100"),
+                           (384, "2001"), (480, "0200"), (552, "0300"), (576, "0002"), (648, "0003"), (672, "0200"),
+                           (744, "3300"), (768, "0012"), (816, "0100"), (864, "1000"), (912, "0100"), (936, "0100"),
+                           (960, "0010"), (1008, "0100"), (1056, "1000"), (1080, "0100"), (1104, "0010"),
+                           (1128, "0003"), (1152, "1020"), (1248, "0200"), (1320, "0300"))
+BLACK_DRAGON_156 = [(768, "..DD", ["BR"]), (816, ".G..", []), (864, "G...", []), (912, ".G..", []),
+                    (936, ".G..", ["JA"]), (960, "..D.", ["BT"]), (1008, ".G..", []), (1056, "G...", [])]
+TIMING_173 = simfile.Timing(offset=0.0, bpms=[(0.0, 173.002)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_foot_holding_a_side_arrow_doesn_t_swing_from_up_to_down_when_the_free_foot_has_time(mirror):
+    lines = mirrored_lines(BLACK_DRAGON_154_TO_158) if mirror else BLACK_DRAGON_154_TO_158
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_173)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(BLACK_DRAGON_156) if mirror else BLACK_DRAGON_156
+    assert reading_from(rows, annotations, 768, 1080) == expected
+
+
+# Measures 100 to 107 of ENDYMION (DDR Ace, Hard 18, 440 BPM), after a walk in brackets, as read by a player at
+# measures 101 to 103 and 105 to 106 (from row 384). [D R] with Down held by the left foot, Right three times with the
+# right foot, Left three times with the left foot beside its hold (BT), Right three times. Then [U R] a plain jump, Up
+# held by the left foot, Right twice, and Left three times beside it, the last one where the hold ends (no BT there).
+ENDYMION_100_TO_107 = ((0, "1000"), (32, "0100"), (64, "0001"), (96, "0100"), (112, "1000"), (128, "0100"),
+                       (144, "1000"), (156, "0100"), (168, "0010"), (180, "0001"), (192, "0201"), (264, "0001"),
+                       (336, "0001"), (384, "1000"), (456, "1000"), (528, "1000"), (576, "0001"), (648, "0001"),
+                       (720, "0301"), (768, "1000"), (816, "0100"), (864, "0010"), (888, "0001"), (912, "0010"),
+                       (960, "0021"), (1032, "0001"), (1104, "0001"), (1152, "1000"), (1224, "1000"), (1296, "1030"),
+                       (1344, "0001"), (1368, "0010"), (1392, "0001"), (1416, "0010"), (1440, "0001"), (1488, "1000"))
+ENDYMION_101 = [(192, ".G.D", []), (264, "...D", []), (336, "...D", []), (384, "G...", ["BT"]), (456, "G...", ["BT"]),
+                (528, "G...", ["BT"]), (576, "...D", []), (648, "...D", []), (720, "...D", [])]
+ENDYMION_105 = [(960, "..GD", []), (1032, "...D", []), (1104, "...D", []), (1152, "G...", ["BT"]),
+                (1224, "G...", ["BT"]), (1296, "G...", [])]
+TIMING_440 = simfile.Timing(offset=0.0, bpms=[(0.0, 440.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_foot_holding_up_or_down_taps_a_side_arrow_beside_it_in_a_jack(mirror):
+    lines = mirrored_lines(ENDYMION_100_TO_107) if mirror else ENDYMION_100_TO_107
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_440)
+    assert rows[0].bracket_style
+    for first, last, expected in ((192, 768, ENDYMION_101), (960, 1344, ENDYMION_105)):
+        assert reading_from(rows, annotations, first, last) == (mirrored_reading(expected) if mirror else expected)
+
+
+# Measures 3 to 4 of Mermaid Island (Tachyon Alpha, Easy 16, 120 BPM), after a walk in brackets, as read by a player
+# (from row 384). Left, Down rolled and Right held by the right foot in a bracket: it taps Down in 8ths. Left held and
+# Up rolled by the left foot in a bracket at 2.75: two rolls, the feet take turns in 16ths. Left rolled by the left foot
+# at measure 4 (a double step), the right foot takes Up a 16th later in a bracket with Right, then 16ths on, and Down
+# held and Right rolled by the right foot from 2.75. Taps: (row, arrow, foot, labels).
+MERMAID_ISLAND_3_TO_4 = ((0, "1402"), (84, "2040"), (180, "3300"), (192, "4M00"), (216, "0M00"), (240, "0M00"),
+                         (264, "0033"), (276, "02M4"), (348, "0003"), (360, "3000"), (384, "0301"), (396, "1100"),
+                         (408, "1100"))
+MERMAID_ISLAND_3_FEET = [(0, "GD.D", ["BR"]), (84, "G.G.", ["BR"]), (192, "G...", ["BT", "DS"]),
+                         (276, ".D.D", ["BR"])]
+MERMAID_ISLAND_3_TAPS = [(24, 1, "D", []), (48, 1, "D", []), (72, 1, "D", []), (96, 1, "D", []), (108, 2, "G", []),
+                         (120, 1, "D", []), (132, 2, "G", []), (144, 1, "D", []), (156, 2, "G", []), (168, 1, "D", []),
+                         (180, 2, "G", []), (204, 2, "D", ["FS"]), (216, 0, "G", []), (228, 2, "D", []),
+                         (240, 0, "G", []), (252, 2, "D", []), (264, 0, "G", []), (288, 0, "G", []), (300, 3, "D", []),
+                         (312, 0, "G", []), (324, 3, "D", []), (336, 0, "G", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_rolls_one_per_foot_take_turns_in_16ths_through_new_rolls_and_holds(mirror):
+    lines = mirrored_lines(MERMAID_ISLAND_3_TO_4) if mirror else MERMAID_ISLAND_3_TO_4
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), simfile.Timing(offset=0.0, bpms=[(0.0, 119.92)]))
+    assert reading_from(rows, annotations, 0, 384) == (
+        mirrored_reading(MERMAID_ISLAND_3_FEET) if mirror else MERMAID_ISLAND_3_FEET)
+    taps = [(at - 384, column, "G" if parity._is_left(part) else "D", tech)
+            for row in rows for at, column, part, tech in sorted(row.roll_ghosts) if 0 <= at - 384 < 384]
+    if mirror:
+        taps = [(at, {0: 3, 3: 0}.get(column, column), {"G": "D", "D": "G"}[foot], tech)
+                for at, column, foot, tech in taps]
+    assert taps == MERMAID_ISLAND_3_TAPS
+
+
+# Measures 77 to 79 of Matt Silver (Jorts Remix) (High Chance of Stamtech, Easy 10, 146 BPM), after a walk in brackets,
+# as read by a player at measure 78. 8ths under Right held by the right heel from measure 77: the right toe taps Up, the
+# left foot Down, the right toe Down (BT and FS), the left foot Left, the right toe Up. The feet take turns all along,
+# where the free foot playing Up would double step twice: the holding foot swings from Up to Down at its turns.
+MATT_SILVER_77_TO_79 = ((0, "0100"), (12, "00M0"), (24, "0100"), (48, "0001"), (72, "0010"), (96, "0002"),
+                        (120, "0100"), (132, "00M0"), (144, "0100"), (168, "1000"), (192, "0010"), (216, "0100"),
+                        (228, "M000"), (240, "0100"), (264, "1000"), (288, "0010"), (324, "2003"), (360, "3002"),
+                        (384, "2003"), (408, "0100"), (420, "00M0"), (432, "0100"), (456, "0001"), (480, "0010"),
+                        (504, "0100"), (516, "000M"), (528, "0100"), (552, "0001"))
+MATT_SILVER_78 = [(192, "..D.", ["BT"]), (216, ".G..", []), (240, ".D..", ["BT", "FS"]), (264, "G...", []),
+                  (288, "..D.", ["BT"])]
+TIMING_146 = simfile.Timing(offset=0.0, bpms=[(0.0, 146.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_foot_holding_a_side_arrow_swings_from_up_to_down_at_its_turns_in_a_run(mirror):
+    lines = mirrored_lines(MATT_SILVER_77_TO_79) if mirror else MATT_SILVER_77_TO_79
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_146)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(MATT_SILVER_78) if mirror else MATT_SILVER_78
+    assert reading_from(rows, annotations, 192, 324) == expected
+
+
+# Measures 42 and 43 of Retrograde (Eventual Ascension 5, Hard 11, 150 BPM), after a walk in brackets, as read by a
+# player at measure 43. [U R] with Right held, a bracket of the right foot, then Up a dotted 8th later: the right toe
+# taps it again beside the hold (BT), where it stands, and the left foot plays Left: no double step after a footswitch.
+RETROGRADE_42_TO_43 = ((0, "2100"), (24, "3000"), (36, "1000"), (60, "0010"), (84, "1000"), (96, "0102"),
+                       (120, "0003"), (132, "0001"), (156, "0010"), (168, "0001"), (180, "0100"), (192, "0012"),
+                       (228, "0010"), (252, "1003"), (288, "0001"), (324, "0020"))
+RETROGRADE_43 = [(192, "..DD", ["BR"]), (228, "..D.", ["BT"]), (252, "G...", []), (288, "...D", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_toe_taps_again_beside_the_hold_it_just_bracketed(mirror):
+    lines = mirrored_lines(RETROGRADE_42_TO_43) if mirror else RETROGRADE_42_TO_43
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_150)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(RETROGRADE_43) if mirror else RETROGRADE_43
+    assert reading_from(rows, annotations, 192, 324) == expected
+
+
+# Measures 28 to 30 of Waluigi Pinball (Tech-Bit Adventures 5, Challenge 11, 128 BPM), after a walk in brackets, as read
+# by a player at measures 29 and 30. [U R] with Up held, a bracket of the right foot opposite the Left before, Down with
+# the left foot, Right with the right heel (BT), Left with the left foot, then [L D R] where Up ends: the left foot
+# brackets Left and Down, the right foot slides onto Right. The Left before is no jack beside the hold: it's in a jump.
+WALUIGI_PINBALL_28_TO_30 = ((0, "1311"), (24, "0001"), (48, "0011"), (96, "1001"), (120, "1000"), (132, "0100"),
+                            (144, "00M0"), (156, "0100"), (168, "0001"), (192, "1000"), (216, "0010"), (228, "0100"),
+                            (252, "0001"), (264, "1000"), (288, "0021"), (312, "0100"), (336, "0001"), (360, "1000"),
+                            (384, "1131"), (408, "1000"), (432, "1100"), (480, "1001"), (504, "0001"), (516, "0100"),
+                            (528, "00M0"), (540, "0100"), (552, "1000"))
+WALUIGI_PINBALL_29 = [(288, "..DD", ["BR"]), (312, ".G..", []), (336, "...D", ["BT"]), (360, "G...", []),
+                      (384, "GG.D", ["BR"]), (408, "G...", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_jump_where_the_hold_ends_is_no_jack_beside_it(mirror):
+    lines = mirrored_lines(WALUIGI_PINBALL_28_TO_30) if mirror else WALUIGI_PINBALL_28_TO_30
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_128)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(WALUIGI_PINBALL_29) if mirror else WALUIGI_PINBALL_29
+    assert reading_from(rows, annotations, 288, 420) == expected
+
+
+# Measures 111 to 114 of Cry For Eternity (Dragonforce 2013 (2024), Hard 15, 140 BPM), as read by a player at measure
+# 113. Right rolled by the right foot, Down by the left one a 16th later, the feet taking turns on them in 16ths, then
+# Up rolled on the right foot's turn: its toe, a bracket with Right. The right foot taps Up and Right together every 8th,
+# the left one Down between them, up to the end of the three rolls. Taps: (row, arrow, foot).
+CRY_FOR_ETERNITY_111_TO_114 = ((0, "0001"), (12, "1000"), (24, "0010"), (36, "0100"), (48, "0001"), (60, "0100"),
+                               (72, "0010"), (84, "1000"), (96, "0001"), (108, "0010"), (120, "0001"), (132, "0010"),
+                               (144, "0100"), (156, "1000"), (168, "0100"), (180, "1000"), (192, "0004"),
+                               (204, "0400"), (384, "0040"), (552, "0333"), (576, "0100"), (588, "0001"),
+                               (600, "2000"), (648, "3100"), (672, "0010"), (696, "0001"), (720, "1000"))
+CRY_FOR_ETERNITY_113_TAPS = [tap for at in range(396, 552, 12)
+                             for tap in ([(at, 1, "G")] if (at - 396) % 24 == 0 else [(at, 2, "D"), (at, 3, "D")])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_foot_holding_two_rolls_in_a_bracket_taps_both_at_its_turns(mirror):
+    lines = mirrored_lines(CRY_FOR_ETERNITY_111_TO_114) if mirror else CRY_FOR_ETERNITY_111_TO_114
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_140)
+    expected = mirrored_reading([(384, "..D.", ["BT"])]) if mirror else [(384, "..D.", ["BT"])]
+    assert reading_from(rows, annotations, 384, 552) == expected
+    taps = sorted((at - 384, column, "G" if parity._is_left(part) else "D")
+                  for row in rows for at, column, part, _ in row.roll_ghosts if 384 <= at - 384 < 576)
+    if mirror:
+        taps = sorted((at, {0: 3, 3: 0}.get(column, column), {"G": "D", "D": "G"}[foot]) for at, column, foot in taps)
+    assert taps == CRY_FOR_ETERNITY_113_TAPS
+
+
+
+# Measures 47 to 54 of MIND (Maxx Simz #3, Challenge 12, 125 BPM), from row 0 of measure 47, as read by a player from
+# measure 49 to measure 53. At measure 49, Up rolled by the left foot at 1.75, then [D R] [L D] [D R] three 16ths apart,
+# brackets of the right foot, the left one and the right one, as at measure 33, but the roll ends on the last bracket.
+# The left foot taps the roll at 2.25, the right one takes it at 2.50 (FS) for the left foot to bracket, taps it at 3.00,
+# and the left one takes it back at 3.25 (FS), before the [D R] of the right foot where the roll ends: no jump, no BT.
+# Measure 53 is the same, mirrored. The feet alternate all along, the brackets counted as one step.
+MIND_47_TO_54 = ((0, "0002"), (24, "1003"), (36, "0100"), (48, "1010"), (60, "0100"), (84, "1000"), (96, "0001"),
+                 (102, "1000"), (108, "0001"), (120, "0100"), (132, "0010"), (144, "2000"), (168, "3002"),
+                 (192, "1003"), (204, "0010"), (216, "0100"), (228, "0001"), (240, "1010"), (252, "0100"),
+                 (264, "1010"), (276, "0001"), (288, "1000"), (300, "0100"), (312, "0010"), (324, "0001"),
+                 (336, "1100"), (348, "0010"), (360, "1000"), (372, "0001"), (384, "0010"), (408, "0001"),
+                 (420, "0040"), (432, "0101"), (468, "1100"), (504, "0131"), (528, "1000"), (540, "0010"),
+                 (552, "0100"), (564, "0001"), (576, "1000"), (600, "0001"), (612, "0010"), (624, "0100"),
+                 (636, "0010"), (648, "0001"), (654, "1000"), (660, "0001"), (672, "1100"), (684, "0010"),
+                 (696, "0010"), (708, "0101"), (720, "0010"), (732, "0010"), (744, "1100"), (756, "0001"),
+                 (768, "2000"), (792, "3001"), (804, "0010"), (816, "0101"), (828, "0010"), (840, "0001"),
+                 (846, "0100"), (852, "0001"), (864, "1000"), (870, "0100"), (876, "1000"), (888, "0010"),
+                 (900, "0100"), (912, "0011"), (924, "1000"), (936, "0001"), (948, "0010"), (960, "0100"),
+                 (972, "0100"), (984, "0001"), (996, "1000"), (1008, "0011"), (1020, "0100"), (1032, "0001"),
+                 (1044, "1010"), (1056, "0100"), (1068, "1000"), (1080, "0011"), (1092, "0100"), (1104, "0001"),
+                 (1116, "1010"), (1128, "0100"), (1140, "1000"), (1152, "0002"), (1176, "1003"), (1188, "0040"),
+                 (1200, "1100"), (1236, "0101"), (1272, "1130"), (1296, "0001"), (1308, "0010"), (1320, "0100"),
+                 (1332, "1000"), (1338, "0001"), (1344, "1000"), (1368, "0001"), (1380, "0100"), (1392, "0010"),
+                 (1404, "0100"), (1416, "0001"), (1422, "1000"), (1428, "0001"), (1440, "1010"), (1452, "0100"),
+                 (1464, "0100"), (1476, "0011"), (1488, "0100"), (1500, "0100"), (1512, "1010"), (1524, "0001"))
+MIND_49_FEET = ("G D " * 35).split()
+MIND_49_TECH = {432: ['BR'], 468: ['BR'], 504: ['BR'], 672: ['BR'], 696: ['FS'], 708: ['BR'], 732: ['FS'], 744: ['BR'],
+                816: ['BR'], 912: ['BR'], 972: ['FS'], 1008: ['BR'], 1044: ['BR'], 1080: ['BR'], 1116: ['BR'],
+                1200: ['BR'], 1236: ['BR'], 1272: ['BR']}
+MIND_49_TAPS = {444: (2, 'G', []), 456: (2, 'D', ['FS']), 480: (2, 'D', []), 492: (2, 'G', ['FS']),
+                1212: (2, 'D', []), 1224: (2, 'G', ['FS']), 1248: (2, 'G', []), 1260: (2, 'D', ['FS'])}
+ROLL_PASSAGES["MIND 49-53"] = (MIND_47_TO_54, TIMING_125, 384, 1344, MIND_49_FEET, MIND_49_TECH, MIND_49_TAPS)
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_roll_ending_on_a_bracket_changes_feet_before_it(mirror):
+    # The feet don't swap arrows as the roll ends: the other foot took it a step before, by a tap of its own.
+    test_rolls_are_read_as_the_player_does("MIND 49-53", mirror)
+    test_the_engine_never_taps_a_roll("MIND 49-53")
+
+
+# Measures 103 to 105 of Dream War (Stamina RPG 8, Challenge 15, 138 BPM, tagged XO+ SS+ FS+), from row 0 of measure
+# 103, as read by a player at measure 104 in the Tech profile: L L U U R R D U L L D D R R U L in 16ths, every arrow
+# twice, the feet taking turns all along. Each side pair changes feet, XO then SS on Left, SS on Right, as the Up and
+# Down pairs do in footswitches: the second Right of beat 2.25 and the second Left of 3.25 are no jacks. Up at 4.50
+# leaves the sideswitch of Right: no crossover counted there, as the player reads it.
+DREAM_WAR_103_TO_105 = ((0, "0010"), (12, "0100"), (24, "0001"), (36, "1000"), (48, "0001"), (60, "0100"), (72, "0010"),
+                        (84, "1000"), (96, "0100"), (108, "0001"), (120, "0001"), (132, "0010"), (144, "0010"),
+                        (156, "1000"), (168, "0001"), (180, "0100"), (192, "1000"), (204, "1000"), (216, "0010"),
+                        (228, "0010"), (240, "0001"), (252, "0001"), (264, "0100"), (276, "0010"), (288, "1000"),
+                        (300, "1000"), (312, "0100"), (324, "0100"), (336, "0001"), (348, "0001"), (360, "0010"),
+                        (372, "1000"), (384, "1001"), (396, "0001"), (408, "0100"), (420, "0001"), (432, "1000"),
+                        (444, "0100"), (456, "0010"), (468, "0001"), (480, "0100"), (492, "1000"), (504, "1000"),
+                        (516, "0010"), (528, "0010"), (540, "0001"), (552, "0100"), (564, "0010"))
+DREAM_WAR_104_FEET = ("D G " * 8).split()
+DREAM_WAR_104_TECH = {192: ['XO'], 204: ['SS'], 228: ['FS'], 252: ['SS'], 288: ['XO'], 300: ['SS'], 324: ['FS'],
+                      348: ['SS']}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_side_pairs_take_turns_among_pairs_that_do(mirror):
+    lines = mirrored_lines(DREAM_WAR_103_TO_105) if mirror else DREAM_WAR_103_TO_105
+    chart = chart_of([(row + 384, line) for row, line in lines])
+    _, rows, annotations = parity.analyze(chart, timing_at(138))
+    feet = feet_of(chart, timing_at(138))
+    inside = [i for i, row in enumerate(rows) if 192 <= row.row - 384 < 384]
+    turn = swapped if mirror else (lambda f: f)
+    assert [feet[i] for i in inside] == turn(DREAM_WAR_104_FEET)
+    assert {rows[i].row - 384: annotations[i] for i in inside if annotations[i]} == DREAM_WAR_104_TECH
+
+
+# Measures 26 to 29 of Spellbound (ITL Online 2026 Unlocks, Challenge 12 BXF SS+, 130 BPM), after a walk in brackets,
+# as read by a player at measures 27 and 28 (from row 384). Down, then [D R] a 16th later: a BR+FS of the right foot,
+# and on beat 4 the same figure on the other side, Down, then [L D]: a BR+FS of the left foot. Then Up with the right
+# foot, Right with the left foot crossing over, Up held by the right foot, Down with the left foot, Down again with the
+# right foot (FS), Up, and [U R] a BR+FS again. A plain jump read the second figure as a jack of Down.
+SPELLBOUND_26_TO_29 = ((0, "0001"), (36, "0001"), (60, "0100"), (72, "0010"), (96, "1000"), (132, "1000"), (144, "0102"),
+                       (192, "1003"), (204, "0010"), (228, "0100"), (240, "0101"), (252, "0010"), (264, "0001"),
+                       (276, "1000"), (288, "0001"), (300, "0010"), (324, "0100"), (336, "1100"), (348, "0010"),
+                       (360, "0001"), (372, "0020"), (384, "0130"), (396, "0100"), (420, "0010"), (432, "0011"),
+                       (444, "0100"), (456, "0001"), (468, "1000"), (480, "0102"), (504, "0010"), (516, "0100"),
+                       (528, "2103"), (552, "0002"), (564, "3000"), (576, "2010"), (588, "3000"), (612, "1003"),
+                       (636, "0100"), (648, "0010"), (672, "0001"), (708, "0001"), (732, "0100"), (744, "0100"))
+SPELLBOUND_27 = [(228, ".G..", []), (240, ".D.D", ["BR", "FS"]), (252, "..G.", []), (264, "...D", []),
+                 (276, "G...", []), (288, "...D", []), (300, "..G.", []), (324, ".D..", []), (336, "GG..", ["BR", "FS"]),
+                 (348, "..D.", []), (360, "...G", ["XO"]), (372, "..D.", []), (384, ".G..", []), (396, ".D..", ["FS"]),
+                 (420, "..G.", []), (432, "..DD", ["BR", "FS"])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_note_on_up_or_down_then_an_adjacent_jump_on_it_is_a_bracket_footswitch_on_both_sides(mirror):
+    lines = mirrored_lines(SPELLBOUND_26_TO_29) if mirror else SPELLBOUND_26_TO_29
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_130)
+    assert rows[0].bracket_style
+    assert reading_from(rows, annotations, 228, 444) == (mirrored_reading(SPELLBOUND_27) if mirror else SPELLBOUND_27)
+
+
+# Measures 143 to 146 of Tunnel Vision (High Chance of Stamtech, Medium 11 BT+ BR FS, 163 BPM), after a walk in brackets,
+# as read by a player at measures 145 and 146 (from row 384). [D R] a bracket of the right foot, which holds Down, as
+# the brackets alternate in the measures before it. Left with the left foot, Up with the right foot, which lets go of
+# Down, then Left with the left foot, which takes Down back in a bracket: a BR+FS, a 16th later. A plain jump kept
+# Down under the left foot, which tapped Left beside it.
+TUNNEL_VISION_143_TO_146 = ((0, "0102"), (24, "1000"), (48, "0010"), (72, "0100"), (96, "0013"), (108, "1000"),
+                            (120, "0100"), (132, "000M"), (144, "2100"), (168, "0001"), (192, "0010"), (204, "0100"),
+                            (216, "3010"), (228, "0M00"), (240, "0012"), (264, "1000"), (288, "0103"), (300, "00M0"),
+                            (312, "2100"), (336, "0010"), (348, "000M"), (360, "3010"), (384, "0001"), (432, "1000"),
+                            (456, "0010"), (480, "1000"), (528, "0201"), (552, "10M0"), (576, "0010"), (588, "1000"),
+                            (600, "0301"), (624, "1200"), (648, "00M1"), (672, "0310"), (684, "0100"), (696, "1000"),
+                            (720, "0001"), (744, "1000"))
+TIMING_163 = simfile.Timing(offset=0.0, bpms=[(0.0, 163.0)])
+TUNNEL_VISION_145 = [(480, "G...", []), (528, ".D.D", ["BR"]), (552, "G...", []), (576, "..D.", []),
+                     (588, "G...", ["BR", "FS"]), (600, "...D", []), (624, "GG..", ["BR"])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_foot_on_a_hold_lets_go_of_it_for_a_note_the_other_foot_takes_it_back_in_a_bracket(mirror):
+    lines = mirrored_lines(TUNNEL_VISION_143_TO_146) if mirror else TUNNEL_VISION_143_TO_146
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_163)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(TUNNEL_VISION_145) if mirror else TUNNEL_VISION_145
+    assert reading_from(rows, annotations, 480, 648) == expected
+    # Nobody holds Down on the Up the right foot plays: its foot let go of it, a 16th before the left one takes it.
+    up = next(row for row in rows if row.row == 576 + 384)
+    assert up.columns[1] == parity.NONE

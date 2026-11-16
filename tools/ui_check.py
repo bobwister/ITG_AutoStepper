@@ -475,7 +475,7 @@ async def robot_on_keys(page: Page) -> dict:
       const changes = [...f.padSpans.flat(2), ...['l', 'r'].flatMap((foot) => f.padSteps[foot].flatMap((s) => [s.down, s.up]))]
         .filter(Number.isFinite).sort((a, b) => a - b);
       let next = 0;
-      const seen = {{ samples: 0, mismatches: [], holdsLetGo: 0, unplayed: 0, notes: 0, brackets: 0, offKey: [], shallowestMm: Infinity, deepestMm: 0 }};
+      const seen = {{ samples: 0, mismatches: [], shared: [], holdsLetGo: 0, unplayed: 0, notes: 0, brackets: 0, offKey: [], shallowestMm: Infinity, deepestMm: 0 }};
       const first = secondOf(f.sortedRows[0]) - 1, last = secondOf(f.sortedRows[f.sortedRows.length - 1]) + 2;
       // Unless the analysis sends a foot holding a key to one out of reach: it lets go of the hold, still lit.
       // It has left the hold for keys without it, or is on its way there.
@@ -497,7 +497,11 @@ async def robot_on_keys(page: Page) -> dict:
         if (next < changes.length && changes[next] < t + 0.035) continue;
         for (let col = 0; col < 4; col++) {{
           seen.samples++;
-          const lit = isDown(f.padSpans[col], t), stood = standsOn('l', col, t) || standsOn('r', col, t);
+          const left = standsOn('l', col, t), right = standsOn('r', col, t);
+          // Never both feet on one key: a foot taking a key from the other one (a footswitch, on a roll too) lands
+          // there once the other one has lifted.
+          if (left && right) seen.shared.push([+t.toFixed(3), col]);
+          const lit = isDown(f.padSpans[col], t), stood = left || right;
           if (lit === stood) continue;
           if (lit && letGo(col, t)) seen.holdsLetGo++;
           else if (lit && unplayed(col, t)) seen.unplayed++;
@@ -544,6 +548,7 @@ async def robot_on_keys(page: Page) -> dict:
         spans: f.padSpans.map((spans) => spans.filter(([a, b]) => b > second - 0.4 && a < second + 0.4).map(([a, b]) => `${{a.toFixed(3)}}-${{b.toFixed(3)}}`).join(' ')).join(' | '),
       }});
       seen.mismatches = seen.mismatches.slice(0, 4).map(([t, col]) => ({{ t, col, ...around(t) }}));
+      seen.shared = seen.shared.slice(0, 4).map(([t, col]) => ({{ t, col, ...around(t) }}));
       seen.offKey = seen.offKey.slice(0, 4).map((miss) => ({{ ...miss, ...around(secondOf(miss.row)) }}));
       return seen;
     }})""")
@@ -611,7 +616,7 @@ async def check_robot3d_v2(page: Page, out: Path) -> None:
 
     found = await robot_on_keys(page)
     print("  robot v2 on this chart:", found)
-    expect(found["samples"] > 1000 and not found["mismatches"], "v2: a key is lit when, and only when, a foot of the robot stands on it")
+    expect(found["samples"] > 1000 and not found["mismatches"] and not found["shared"], "v2: a key is lit when, and only when, a foot of the robot stands on it")
     expect(found["notes"] > 100 and not found["offKey"], "v2: on each note, its foot is down on its key as painted")
     ankles = await robot_ankles(page)
     print("  robot v2 ankles:", ankles)
@@ -796,7 +801,7 @@ async def check_robot3d(page: Page, out: Path) -> None:
 
     found = await robot_on_keys(page)
     print("  robot on this chart:", found)
-    expect(found["samples"] > 1000 and not found["mismatches"], "a key is lit when, and only when, a foot of the robot stands on it")
+    expect(found["samples"] > 1000 and not found["mismatches"] and not found["shared"], "a key is lit when, and only when, a foot of the robot stands on it")
     expect(found["notes"] > 100 and not found["offKey"], "on each note, its foot is down on its key as painted")
     expect(found["brackets"] > 0 or "BR" not in json.dumps(await page.eval(f"{field}.report.tech_rows")), "brackets checked on both keys")
     ankles = await robot_ankles(page)
