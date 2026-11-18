@@ -4,6 +4,7 @@
 // from vector shapes here and cached as sprites.
 
 import { ANTICIPATION, isDown, padMotion } from "./pad.js";
+import { physicsMotion } from "./physics-dance.js";
 import { TECH_COLORS } from "./techniques.js";
 
 export const ROWS_PER_BEAT = 48;
@@ -282,8 +283,13 @@ export class Playfield {
   }
 
   _placeFeet() {
+    if (this.report?.reading_pending) {
+      this.padSpans = [[], [], [], []];
+      this.padSteps = { l: [], r: [] };
+      return;
+    }
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
-    const motion = padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
+    const motion = this.report?.physics ? physicsMotion(this.report.physics) : padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
       this.report && this.report.hold_switches, this.report && this.report.holds_let_go, this.anticipation);
     this.padSpans = motion.spans;
     this.padSteps = motion.steps;

@@ -304,6 +304,7 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .pip-style-button[aria-expanded="true"] { color: var(--cyan-bright); background: rgba(0, 200, 222, 0.22); border-color: var(--cyan); }
 /* How the 3D robot plays: over the top of the stage, the feet and the pad still in sight below. Not for the drawing. */
 .pip:not(.is-3d) .pip-style-button, .pip:not(.is-3d) .pip-style { display: none; }
+.pip.is-physics .pip-style-button, .pip.is-physics .pip-style { display: none; }
 .pip-style { --c: var(--cyan); position: absolute; z-index: 3; left: 21px; right: 23px; top: calc(61px + var(--pip-profile)); display: flex; flex-direction: column; gap: 9px; padding: 10px 9px 8px; background: rgba(5, 10, 22, 0.88); border: 1px solid var(--line-bright); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
 .pip-style[hidden] { display: none; }
 .pip-style .slider-top { height: auto; min-height: 16px; }
@@ -323,12 +324,15 @@ input[type="range"]:focus-visible { outline: 1px solid var(--cyan-bright); outli
 .tech-grid small { color: var(--dim); font-size: 10px; margin-left: 3px; }
 .tech-note { font-size: 10.5px; color: var(--dim); margin: 5px 0 0; line-height: 1.3; }
 /* The player profile, in the header of the picture in picture: one row of choices, one of what it does. */
-/* Three equal choices, unless Double step needs more: then Tech and Engine make room for it. */
-.profile-options { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(max-content, 1fr) minmax(0, 1fr); gap: 4px; height: 26px; }
+/* Double step keeps its full label; the three shorter names share the remaining space. */
+.profile-options { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr) minmax(0, 1fr); gap: 3px; height: 26px; }
 .profile-option { min-width: 0; padding: 0 4px; cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); background: rgba(16, 30, 54, 0.8); border: 1px solid var(--line-bright); border-radius: 6px; }
 .profile-option:hover { border-color: var(--cyan); color: var(--cyan-bright); }
 .profile-option.active { background: rgba(0, 200, 222, 0.22); border-color: var(--cyan); color: var(--cyan-bright); }
+.profile-option[aria-busy="true"] { opacity: .55; cursor: progress; }
 .profile-detail { flex: none; height: 28px; display: flex; align-items: center; min-width: 0; }
+#physics-status { font-size: 10px; line-height: 12px; color: var(--muted); overflow: hidden; max-height: 26px; }
+#physics-status[data-state="error"] { color: var(--red, #ff5a6e); }
 /* Step by step, under the profile: the robot's way to the previous or the next step, as fast as it is played. */
 /* Two equal buttons, unless Previous needs more: then Next makes room for it. */
 .step-mode { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 1fr); gap: 4px; height: 26px; min-width: 0; }

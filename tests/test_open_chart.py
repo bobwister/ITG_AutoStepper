@@ -476,3 +476,29 @@ def test_a_reading_refuses_what_is_not_a_chart_or_a_profile(client, opened):
     assert client.post(f"/api/songs/{song}/charts/Beginner/reading", json={}).status_code == 404
     assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "jacks"}).status_code == 422
     assert client.post(f"/api/songs/{song}/charts/Hard/reading", json={"profile": "double_step", "ja_bpm_max": -1}).status_code == 422
+
+
+def test_physics_profile_exports_its_own_trajectory_and_preserves_the_report(client, opened):
+    song = opened["id"]
+    route = f"/api/songs/{song}/charts/Hard/reading"
+    before = client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"]
+    response = client.post(route, json={"profile": "physics", "physics_model": "v2"})
+    assert response.status_code == 200, response.text
+    reading = response.json()
+    assert reading["physics"]["model"] == "reduced-v1"
+    assert reading["physics"]["l"] and reading["physics"]["r"]
+    assert reading["feet"]
+    assert client.get(f"/api/songs/{song}").json()["chart_data"]["Hard"]["report"] == before
+    # The Double step parameters have no role in a physical reading.
+    assert client.post(route, json={"profile": "physics", "ds_bpm_min": 999, "ja_bpm_max": 0}).json() == reading
+    assert client.post(route, json={"profile": "physics", "physics_model": "unknown"}).status_code == 422
+
+
+def test_physics_failure_is_explicit_and_does_not_fall_back_to_tech(client, opened, monkeypatch):
+    from autostepper import physics
+    def impossible(*args, **kwargs):
+        raise physics.NoTrajectory("Aucune trajectoire dans ce modèle")
+    monkeypatch.setattr(physics, "analyze", impossible)
+    result = client.post(f"/api/songs/{opened['id']}/charts/Hard/reading", json={"profile": "physics"})
+    assert result.status_code == 422
+    assert result.json() == {"detail": "Aucune trajectoire dans ce modèle"}

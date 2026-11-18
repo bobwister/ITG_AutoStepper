@@ -201,12 +201,14 @@
             <button class="profile-option" role="radio" data-profile="tech" title="Joue toute la technique telle qu'analysée : c'est le marquage de référence">Tech</button>
             <button class="profile-option" role="radio" data-profile="double_step" title="Remplace les crossovers et les sideswitches par des double steps, selon la vitesse">Double step</button>
             <button class="profile-option" role="radio" data-profile="engine" title="Joue exactement comme l'analyse le moteur d'ITGmania, sans nos corrections">Engine</button>
+            <button class="profile-option" role="radio" data-profile="physics" title="Cherche des trajectoires physiques sans interpréter le style de la chart (expérimental)">Physics</button>
           </div>
           <div class="step-mode" role="group" aria-label="Pas à pas">
             <button class="step-button" id="step-prev" title="Joue le mouvement du robot à rebours, jusqu'au pas précédent, à la vitesse de lecture">◀ Pas précédent</button>
             <button class="step-button" id="step-next" title="Joue le mouvement du robot jusqu'au pas suivant, à la vitesse de lecture">Pas suivant ▶</button>
           </div>
           <div class="profile-detail">
+            <div id="physics-status" role="status" aria-live="polite" hidden></div>
             <div class="profile-bpm" id="profile-bpm" hidden>
               <label title="À ce BPM ou moins, les XO et les SS deviennent des double steps. Vide : jamais"><span>DS BPM Min</span><input id="profile-ds-min" type="number" min="0" step="1"></label>
               <label title="À ce BPM ou moins, une rafale de trois que la chart fait jouer en double SS devient un jack. Vide : jamais"><span>JA BPM Max</span><input id="profile-ja-max" type="number" min="0" step="1"></label>

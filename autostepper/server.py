@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import desktop, generate, library as songs_library, metrics, parity, rating, simfile
+from . import desktop, generate, library as songs_library, metrics, parity, physics, rating, simfile
 from .simfile import Chart, ROWS_PER_MEASURE, Timing
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -237,9 +237,10 @@ class EstimatePayload(BaseModel):
 
 
 class ReadingPayload(BaseModel):
-    profile: Literal["tech", "double_step", "engine"] = "tech"
+    profile: Literal["tech", "double_step", "engine", "physics"] = "tech"
     ds_bpm_min: Optional[float] = Field(default=None, ge=0)  # no limit when absent: the technique at any speed
     ja_bpm_max: Optional[float] = Field(default=None, ge=0)  # no limit when absent: no burst jacked for its speed
+    physics_model: Literal["v1", "v2"] = "v2"
 
 
 # ---------------------------------------------------------------------------
@@ -272,11 +273,14 @@ def _summary(entry: SongEntry) -> dict:
 
 
 def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleStepProfile] = None,
-                  as_the_game: bool = False) -> dict:
+                  as_the_game: bool = False, physical: bool = False, physics_model: str = "v2") -> dict:
     """What depends on the player: the foot on each note, and the techniques that makes.
 
     ``as_the_game`` is the reading of ITGmania itself, with none of our corrections (the ENGINE profile)."""
-    if as_the_game:
+    trajectory = None
+    if physical:
+        counts, rows, annotations, trajectory = physics.analyze(chart, timing, physics_model)
+    elif as_the_game:
         counts, rows, annotations = parity.analyze_as_the_game(chart, timing)
     else:
         counts, rows, annotations = parity.analyze(chart, timing, profile=profile)
@@ -298,6 +302,7 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
     hold_switches += _bracketed_hold_taps(rows, chart, hold_switches)
     hold_switches.sort(key=lambda step: step[0])
     return {
+        **({"physics": trajectory} if physical else {}),
         "tech": {key: counts[key] for key in
                  ("crossovers", "full_crossovers", "half_crossovers", "footswitches", "sideswitches",
                   "kickswitches", "jacks", "brackets", "bracket_taps", "doublesteps", "holdswitches")},
@@ -962,7 +967,12 @@ def chart_reading(song_id: str, slot: str, payload: ReadingPayload) -> dict:
     if chart is None or entry.analysis is None:
         raise HTTPException(status_code=404, detail="Chart inconnue")
     profile = parity.DoubleStepProfile(payload.ds_bpm_min, payload.ja_bpm_max) if payload.profile == "double_step" else None
-    return _reading_dict(chart, _timing_of(entry, chart), profile, as_the_game=payload.profile == "engine")
+    try:
+        return _reading_dict(chart, _timing_of(entry, chart), profile,
+                             as_the_game=payload.profile == "engine", physical=payload.profile == "physics",
+                             physics_model=payload.physics_model)
+    except physics.NoTrajectory as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.delete("/api/songs/{song_id}/charts/{slot}")

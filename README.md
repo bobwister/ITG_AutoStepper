@@ -85,6 +85,16 @@ La synchro se corrige dans le panneau de gauche. Changer l'offset garde les note
 
 L'analyse du format, des notions et du corpus est détaillée dans [docs/ANALYSE.md](docs/ANALYSE.md).
 
+Le sélecteur du robot propose un quatrième profil **Physics**, expérimental : il
+cherche des trajectoires selon le déplacement, la cadence, la posture et la pression
+des brackets, sans lire les intentions de style de la chart. Le pad et le robot 3D
+affichent les trajectoires calculées. La première lecture peut prendre plusieurs
+minutes sur une longue chart ; un compteur indique le temps de calcul écoulé et
+les lectures récentes sont mises en cache. Une recherche sans solution affiche
+une erreur persistante sous le sélecteur ; recliquer Physics permet de réessayer.
+Les hypothèses et limites du modèle réduit sont
+décrites dans [docs/PHYSICS.md](docs/PHYSICS.md).
+
 ## Résultats mesurés
 
 ### La chart suit-elle la musique ?

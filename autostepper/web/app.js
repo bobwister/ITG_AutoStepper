@@ -33,7 +33,7 @@ const PROFILE_KEY = "autostepper.profile.v1";
 const DANCE_STYLE_KEY = "autostepper.dancestyle.v1";
 // The JA BPM Max that the Tech profile uses, fixed (parity.JA_BPM_MAX): also Double step's default.
 const TECH_JA_BPM_MAX = 120;
-const PROFILE_NAMES = { tech: "Tech", double_step: "Double step", engine: "Engine" };
+const PROFILE_NAMES = { tech: "Tech", double_step: "Double step", engine: "Engine", physics: "Physics" };
 
 const $ = (id) => document.getElementById(id);
 const api = async (path, options = {}) => {
@@ -114,6 +114,7 @@ function bindRobot3d() {
       if (await mine.use(model) && mine === robot) {
         robot3d = robot;
         $("pip").classList.add("is-3d");
+        if (state.profile.name === "physics" && readingPhysicsModel !== model) showReading();
       }
     } catch (error) {
       if (wanted !== model) return;
@@ -1140,26 +1141,65 @@ function loadChartIntoEditor(slot) {
 // ---------------------------------------------------------------- player profile
 // A chart's report is always the reference reading (TECH): another profile only replaces what depends on the feet.
 let readingRequest = 0;
+let readingPhysicsModel = "v2";
+let physicsStatusTimer = null;
+
+function setPhysicsStatus(message, state) {
+  const status = $("physics-status");
+  status.textContent = status.title = message;
+  status.dataset.state = state;
+  status.setAttribute("role", state === "error" ? "alert" : "status");
+  status.setAttribute("aria-live", state === "pending" ? "off" : state === "error" ? "assertive" : "polite");
+}
 
 /** Puts the chart being edited on screen as the chosen profile reads it. */
 async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
   if (!data) return;
+  clearInterval(physicsStatusTimer);
   const request = ++readingRequest;
   const reference = data.report;
   let report = reference;
+  // Clear the preceding player's feet while the new reading is pending, including on failure.
+  const pending = { ...reference, feet: {}, tech_rows: {}, hold_switches: [], holds_let_go: [], physics: null,
+    reading_pending: true, tech: Object.fromEntries(Object.keys(reference.tech || {}).map(key => [key, 0])) };
+  field.setReport(pending);
+  renderEditorStats(pending, data);
   if (state.profile.name !== "tech") {
     const { name, dsBpmMin, jaBpmMax } = state.profile;
+    const button = document.querySelector(`.profile-option[data-profile="${name}"]`);
+    for (const option of document.querySelectorAll(".profile-option")) option.removeAttribute("aria-busy");
+    button?.setAttribute("aria-busy", "true");
+    if (name === "physics") $("tech-source").textContent = "Physics : recherche des trajectoires en cours…";
+    if (name === "physics") {
+      const started = performance.now();
+      const tick = () => setPhysicsStatus(`Calcul des pieds… ${formatTime((performance.now() - started) / 1000)}`, "pending");
+      tick();
+      physicsStatusTimer = setInterval(tick, 1000);
+    }
+    const physicsModel = robot3d?.modelName || readingPhysicsModel;
+    if (name === "physics") readingPhysicsModel = physicsModel;
     try {
-      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, ds_bpm_min: dsBpmMin, ja_bpm_max: jaBpmMax });
+      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, ds_bpm_min: dsBpmMin, ja_bpm_max: jaBpmMax, physics_model: physicsModel });
       report = { ...reference, ...reading };
     } catch (error) {
-      if (request === readingRequest) toast(`Lecture du profil impossible : ${error.message}`, "error");
+      if (request === readingRequest) {
+        toast(`Lecture du profil impossible : ${error.message}`, "error");
+        if (name === "physics") $("tech-source").textContent = error.message;
+        if (name === "physics") setPhysicsStatus(error.message, "error");
+      }
       return;
+    } finally {
+      if (request === readingRequest) {
+        button?.removeAttribute("aria-busy");
+        clearInterval(physicsStatusTimer);
+      }
     }
     // Another chart or setting since this was asked, or other notes.
     if (request !== readingRequest || data.report !== reference) return;
   }
   field.setReport(report);
+  if (state.profile.name === "physics") setPhysicsStatus("Analyse des pieds terminée", "ready");
+  renderProfile();
   renderEditorStats(report, data);
 }
 
@@ -1171,17 +1211,28 @@ function renderProfile() {
     option.setAttribute("aria-checked", String(chosen));
   }
   $("profile-bpm").hidden = name !== "double_step";
+  $("physics-status").hidden = name !== "physics";
+  $("pip").classList.toggle("is-physics", name === "physics");
+  if (name === "physics") {
+    $("pip-style-panel").hidden = true;
+    $("pip-style").setAttribute("aria-expanded", "false");
+  }
   // While typing, what is in the field may not be a value yet.
   if (document.activeElement !== $("profile-ds-min")) $("profile-ds-min").value = dsBpmMin ?? "";
   if (document.activeElement !== $("profile-ja-max")) $("profile-ja-max").value = jaBpmMax ?? "";
   // The choice is made in the robot's panel, which can be hidden: the techniques say whose they are.
   $("tech-profile").textContent = PROFILE_NAMES[name];
-  $("tech-source").textContent = name === "engine"
+  $("tech-source").textContent = name === "physics"
+    ? "Modèle physique réduit, expérimental : mouvements, posture et pression, sans intention de style."
+    : name === "engine"
     ? "Analyse des pieds du moteur d'ITGmania, telle quelle. Entre parenthèses, l'affichage du thème Simply Love."
     : "Analyse des pieds du moteur, corrigée sur les brackets et les footswitches. Entre parenthèses, l'affichage du thème Simply Love.";
 }
 
 function chooseProfile(changes) {
+  if (Object.entries(changes).every(([key, value]) => state.profile[key] === value)
+      && !(state.profile.name === "physics" && $("physics-status").dataset.state === "error")) return;
+  for (const option of document.querySelectorAll(".profile-option")) option.removeAttribute("aria-busy");
   Object.assign(state.profile, changes);
   try { localStorage.setItem(PROFILE_KEY, JSON.stringify(state.profile)); } catch { /* per-viewer convenience only */ }
   renderProfile();
@@ -1397,7 +1448,7 @@ function bindEditor() {
         if (rounded !== last) { last = rounded; drawTimeline(second); }
         if (robot3d) {
           const style = danceStyleNow();
-          robot3d.show(field.padSecond, field.padSteps, { lift: 1 - style.low / 100, centre: style.centre / 100 });
+          robot3d.show(field.padSecond, field.padSteps, { lift: 1 - style.low / 100, centre: style.centre / 100 }, field.report?.physics);
         }
       };
     })(),
