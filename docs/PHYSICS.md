@@ -129,7 +129,8 @@ joueurs servira à les calibrer sans introduire d'exceptions de séquences.
 ## Paramètres et limites de la version implémentée
 
 Le décideur est `autostepper/physics.py`. La largeur du faisceau est de 12 états.
-Les dimensions des deux mannequins v1/v2 proviennent de leurs squelettes ; le pied
+Les dimensions des mannequins v1/v2/v3 proviennent de leurs squelettes (v3 : celui de
+v1, semelles de 0,344 × 0,174 m) ; le pied
 est entouré d'une capsule conservatrice. Le bassin est calculé au milieu des pieds,
 avec une orientation continue bornée et une hauteur limitée par la portée des jambes.
 Les genoux suivent la même branche de cinématique inverse que le robot affiché.
@@ -286,3 +287,31 @@ Levitation Minneapolis a également été recalculée en entier avec ce moteur :
 860 lignes et 964 attributions pour chacun des mannequins, avec certification
 finale. Les annotations physiques donnent maintenant 185 lignes de techniques
 en v1 et 188 en v2 ; elles peuvent évoluer avec la trajectoire optimisée.
+
+## Correction du blocage sur Last Man Standing
+
+Le saut suivi de deux mines à 13,746 s révélait un départ trop précoce des deux
+pieds : le solveur utilisait la durée maximale de déplacement même pour lever
+simplement un pied, puis rejetait le vol simultané trop long. Les dégagements
+explorent maintenant une levée sur 100 ms ou un retour au centre sur 180 ms.
+Le centre fournit aussi un appui sans panneau chargé entre une rangée de quatre
+mines et une note éloignée. Ces durées restent soumises aux bornes de vitesse,
+d'accélération et de vol simultané ; les collisions sont toujours vérifiées.
+
+Les rolls superposés révélaient un second blocage à 58,871 s : chaque événement
+imposait de maintenir tous les rolls comme des holds. Leurs frappes décalées
+devenaient alors artificiellement impossibles à préparer. Seuls les holds
+imposent cet appui intermédiaire ; chaque roll garde ses propres frappes
+supplémentaires et la vérification finale de sa fenêtre maximale de 350 ms.
+
+Sept tests supplémentaires couvrent les trois passages pour les mannequins v1/v2
+et distinguent le maintien d'un hold des frappes d'un roll. Les 44 tests Physics
+passent, avec les contrôles de contacts et l'identité des trajectoires Python/JS.
+Le décideur reste à 499 lignes.
+
+La suite complète passe : **527 tests**. La difficulté Challenge 11 complète
+résout ses 666 lignes de notes jusqu'à 120,9335 s avec les deux mannequins,
+certification finale comprise, sans modifier le simfile d'origine.
+Les quatre autres difficultés dance-single passent aussi en entier en v1/v2 :
+369 lignes en Hard, 235 en Medium, 153 en Easy et 77 en Beginner. Les dix
+calculs incluent la certification finale et l'attribution d'un pied à chaque note.

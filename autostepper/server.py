@@ -240,7 +240,7 @@ class ReadingPayload(BaseModel):
     profile: Literal["tech", "double_step", "engine", "physics"] = "tech"
     ds_bpm_min: Optional[float] = Field(default=None, ge=0)  # no limit when absent: the technique at any speed
     ja_bpm_max: Optional[float] = Field(default=None, ge=0)  # no limit when absent: no burst jacked for its speed
-    physics_model: Literal["v1", "v2"] = "v2"
+    physics_model: Literal["v1", "v2", "v3"] = "v2"
 
 
 # ---------------------------------------------------------------------------

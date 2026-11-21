@@ -1,6 +1,6 @@
 """The 3D robot on every chart of a folder: its feet on the lit keys, and only there.
 
-    python tools/robot_check.py [--charts _example] [--only SPIDER] [--model v2]
+    python tools/robot_check.py [--charts _example] [--only SPIDER] [--model v3]
 
 Opens each .ssc or .sm of the folder in the app (headless Edge, as tools/ui_check.py), and each of its
 dance-single charts in the editor, with the 3D robot. On each chart, ``robot_on_keys`` checks every
@@ -29,7 +29,7 @@ import websockets
 
 from ui_check import EDGE, OPENED_AND_READY, ROOT, Page, close_browser, free_port, robot_ankles, robot_on_keys, send_files
 
-BUTTONS = {"v1": "pip-3d", "v2": "pip-3d-v2"}
+BUTTONS = {"v1": "pip-3d", "v3": "pip-3d-v3"}
 
 
 async def check(page: Page, folder: Path, only: str | None, model: str) -> int:

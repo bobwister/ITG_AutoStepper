@@ -3579,14 +3579,14 @@ def test_a_jump_where_the_hold_ends_is_no_jack_beside_it(mirror):
 
 # Measures 111 to 114 of Cry For Eternity (Dragonforce 2013 (2024), Hard 15, 140 BPM), as read by a player at measure
 # 113. Right rolled by the right foot, Down by the left one a 16th later, the feet taking turns on them in 16ths, then
-# Up rolled on the right foot's turn: its toe, a bracket with Right. The right foot taps Up and Right together every 8th,
-# the left one Down between them, up to the end of the three rolls. Taps: (row, arrow, foot).
+# Up rolled on the right foot's turn: its toe, a bracket with Right pressed again (BR). The right foot taps Up and Right
+# together every 8th, the left one Down between them, up to the end of the three rolls. Taps: (row, arrow, foot).
 CRY_FOR_ETERNITY_111_TO_114 = ((0, "0001"), (12, "1000"), (24, "0010"), (36, "0100"), (48, "0001"), (60, "0100"),
                                (72, "0010"), (84, "1000"), (96, "0001"), (108, "0010"), (120, "0001"), (132, "0010"),
                                (144, "0100"), (156, "1000"), (168, "0100"), (180, "1000"), (192, "0004"),
                                (204, "0400"), (384, "0040"), (552, "0333"), (576, "0100"), (588, "0001"),
                                (600, "2000"), (648, "3100"), (672, "0010"), (696, "0001"), (720, "1000"))
-CRY_FOR_ETERNITY_113_TAPS = [tap for at in range(396, 552, 12)
+CRY_FOR_ETERNITY_113_TAPS = [(384, 3, "D")] + [tap for at in range(396, 552, 12)
                              for tap in ([(at, 1, "G")] if (at - 396) % 24 == 0 else [(at, 2, "D"), (at, 3, "D")])]
 
 
@@ -3594,13 +3594,32 @@ CRY_FOR_ETERNITY_113_TAPS = [tap for at in range(396, 552, 12)
 def test_a_foot_holding_two_rolls_in_a_bracket_taps_both_at_its_turns(mirror):
     lines = mirrored_lines(CRY_FOR_ETERNITY_111_TO_114) if mirror else CRY_FOR_ETERNITY_111_TO_114
     _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_140)
-    expected = mirrored_reading([(384, "..D.", ["BT"])]) if mirror else [(384, "..D.", ["BT"])]
+    expected = mirrored_reading([(384, "..D.", ["BR"])]) if mirror else [(384, "..D.", ["BR"])]
     assert reading_from(rows, annotations, 384, 552) == expected
     taps = sorted((at - 384, column, "G" if parity._is_left(part) else "D")
                   for row in rows for at, column, part, _ in row.roll_ghosts if 384 <= at - 384 < 576)
     if mirror:
         taps = sorted((at, {0: 3, 3: 0}.get(column, column), {"G": "D", "D": "G"}[foot]) for at, column, foot in taps)
     assert taps == CRY_FOR_ETERNITY_113_TAPS
+
+
+# Measures 234 and 235 of Revolution Deathsquad (Cosmic Apocalypse, Challenge 15, 200 BPM), after a walk in brackets, as
+# read by a player at measure 235. [D U] a jump of both feet, then [L U] a triplet's 8th later: a plain jump, the right
+# foot on Up again, not a bracket of the left foot taking Up from it (BR+FS), even in a chart written for brackets.
+REVOLUTION_DEATHSQUAD_234_TO_235 = ((0, "0100"), (8, "0001"), (16, "0100"), (24, "0001"), (48, "0101"), (72, "0100"),
+                                    (96, "0010"), (120, "1000"), (144, "0001"), (152, "1000"), (160, "0001"),
+                                    (168, "1000"), (192, "0010"), (200, "0100"), (208, "0010"), (216, "0100"),
+                                    (240, "0110"), (272, "1010"), (312, "2002"), (360, "3113"))
+REVOLUTION_DEATHSQUAD_235 = [(240, ".GD.", []), (272, "G.D.", []), (312, "G..D", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_an_adjacent_jump_sharing_an_arrow_with_a_jump_of_both_feet_is_plain_in_a_bracket_chart(mirror):
+    lines = mirrored_lines(REVOLUTION_DEATHSQUAD_234_TO_235) if mirror else REVOLUTION_DEATHSQUAD_234_TO_235
+    _, rows, annotations = parity.analyze(walk_then(lines, BRACKET_WALK), TIMING_200)
+    assert rows[0].bracket_style
+    expected = mirrored_reading(REVOLUTION_DEATHSQUAD_235) if mirror else REVOLUTION_DEATHSQUAD_235
+    assert reading_from(rows, annotations, 240, 360) == expected
 
 
 
@@ -3728,3 +3747,81 @@ def test_the_foot_on_a_hold_lets_go_of_it_for_a_note_the_other_foot_takes_it_bac
     # Nobody holds Down on the Up the right foot plays: its foot let go of it, a 16th before the left one takes it.
     up = next(row for row in rows if row.row == 576 + 384)
     assert up.columns[1] == parity.NONE
+
+
+# Measures 69 to 71 of Superluminal Tachyon Explosion (Tachyon Beta, Challenge 16, 160 BPM), as read by a player at
+# measure 70: [D U] a jump of both feet, then [L U] [D R] [U R] in 8ths, plain jumps up to the Right after them, the
+# right foot on Up again. Not a bracket and its opposite one, where the feet would take turns. A chart of adjacent
+# jumps, which its first walk reads as one written for brackets: the same reading either way.
+SUPERLUMINAL_69_TO_71 = ((0, "1010"), (24, "0011"), (48, "0100"), (72, "1010"), (96, "0011"), (120, "0100"),
+                         (144, "1010"), (168, "0011"), (192, "1000"), (216, "0100"), (240, "1000"), (264, "0020"),
+                         (288, "0130"), (312, "0110"), (336, "1010"), (360, "0101"), (384, "0011"), (408, "0001"),
+                         (420, "1000"), (432, "0001"), (444, "0100"), (456, "0010"), (468, "1000"), (480, "0001"),
+                         (492, "0010"), (516, "0110"), (552, "0100"), (560, "1000"), (568, "0001"))
+SUPERLUMINAL_70 = [(288, ".G..", []), (312, ".GD.", []), (336, "G.D.", []), (360, ".G.D", []), (384, "..GD", []),
+                   (408, "...D", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_the_adjacent_jumps_after_a_jump_of_both_feet_sharing_an_arrow_stay_plain(mirror, bracket_chart):
+    lines = mirrored_lines(SUPERLUMINAL_69_TO_71) if mirror else SUPERLUMINAL_69_TO_71
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_160)
+    assert rows[0].bracket_style == bracket_chart
+    expected = mirrored_reading(SUPERLUMINAL_70) if mirror else SUPERLUMINAL_70
+    assert reading_from(rows, annotations, 288, 420, shift=384 if bracket_chart else 0) == expected
+
+
+# Measures 86 to 89 of mathematical good-bye (DDR A3, Hard 17, 182 BPM), as read by a player at measures 87 and 88.
+# Right held by the right foot, Left held by the left one, then Down held a quarter note after it: the left foot has
+# the time to take it, no bracket tap of the right one beside its hold. Then [D U] a plain jump, the right foot on Up,
+# Right twice with the right foot under the hold of Down, no crossover, and [D U] [L U] [D R] [U R] plain jumps.
+MATHEMATICAL_GOODBYE_86_TO_89 = ((0, "1001"), (36, "1000"), (48, "0100"), (84, "0001"), (96, "0100"), (120, "1000"),
+                                 (144, "0001"), (168, "1000"), (176, "0100"), (184, "0010"), (192, "0002"),
+                                 (216, "2000"), (240, "3000"), (264, "0200"), (288, "0300"), (312, "2000"),
+                                 (336, "3003"), (360, "1010"), (384, "0210"), (408, "0002"), (432, "0003"),
+                                 (456, "0002"), (480, "0303"), (504, "0110"), (528, "1010"), (552, "0101"),
+                                 (576, "0012"), (600, "0200"), (624, "0303"), (648, "1010"), (672, "0210"),
+                                 (696, "0002"), (720, "0003"))
+MATHEMATICAL_GOODBYE_87_TO_88 = [(192, "...D", []), (216, "G...", []), (264, ".G..", []), (312, "G...", []),
+                                 (360, "G.D.", []), (384, ".GD.", []), (408, "...D", []), (456, "...D", []),
+                                 (504, ".GD.", []), (528, "G.D.", []), (552, ".G.D", [])]
+TIMING_182 = simfile.Timing(offset=0.0, bpms=[(0.0, 182.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_the_free_foot_takes_a_hold_beside_the_other_ones_when_it_has_the_time(mirror, bracket_chart):
+    lines = mirrored_lines(MATHEMATICAL_GOODBYE_86_TO_89) if mirror else MATHEMATICAL_GOODBYE_86_TO_89
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_182)
+    assert rows[0].bracket_style == bracket_chart
+    expected = mirrored_reading(MATHEMATICAL_GOODBYE_87_TO_88) if mirror else MATHEMATICAL_GOODBYE_87_TO_88
+    assert reading_from(rows, annotations, 192, 576, shift=384 if bracket_chart else 0) == expected
+
+
+# Measures 38 and 39 of Last Man Standing (In The Groove Rebirth, Challenge 11), m39 at 64 BPM, as read by a player.
+# Right rolled by the right foot, Left rolled by the left one a dotted 8th later, Up rolled on the next 8th, all three to
+# beat 3. Taking turns, each foot would press its roll only every 8th, 0.47 s, and the rolls would drop: the right foot
+# taps Right in 16ths, both feet tap together once the left one comes in, and the right foot brackets Up with Right
+# (BR), no double step after the jump of taps. Taps: (row, arrow, foot).
+LAST_MAN_STANDING_38_TO_39 = ((192, "0004"), (216, "00M0"), (228, "4000"), (264, "0040"), (288, "3033"),
+                              (336, "1000"), (360, "1000"), (372, "0100"))
+LAST_MAN_STANDING_39 = [(192, "...D", []), (228, "G...", []), (264, "..D.", ["BR"])]
+LAST_MAN_STANDING_39_TAPS = [(204, 3, "D"), (216, 3, "D"), (228, 3, "D"), (240, 0, "G"), (240, 3, "D"), (252, 0, "G"),
+                             (252, 3, "D"), (264, 0, "G"), (264, 3, "D"), (276, 0, "G"), (276, 2, "D"), (276, 3, "D")]
+TIMING_64 = simfile.Timing(offset=0.0, bpms=[(0.0, 64.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_feet_tap_their_rolls_together_every_16th_when_turns_would_let_them_drop(mirror):
+    lines = mirrored_lines(LAST_MAN_STANDING_38_TO_39) if mirror else LAST_MAN_STANDING_38_TO_39
+    _, rows, annotations = parity.analyze(chart_of(lines), TIMING_64)
+    expected = mirrored_reading(LAST_MAN_STANDING_39) if mirror else LAST_MAN_STANDING_39
+    assert reading_from(rows, annotations, 192, 288, shift=0) == expected
+    taps = sorted((at, column, "G" if parity._is_left(part) else "D")
+                  for row in rows for at, column, part, _ in row.roll_ghosts if 192 <= at < 288)
+    if mirror:
+        taps = sorted((at, {0: 3, 3: 0}.get(column, column), {"G": "D", "D": "G"}[foot]) for at, column, foot in taps)
+    assert taps == LAST_MAN_STANDING_39_TAPS

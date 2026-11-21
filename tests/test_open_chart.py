@@ -494,6 +494,17 @@ def test_physics_profile_exports_its_own_trajectory_and_preserves_the_report(cli
     assert client.post(route, json={"profile": "physics", "physics_model": "unknown"}).status_code == 422
 
 
+def test_physics_profile_reads_with_the_v3_robot(client, opened):
+    # The 3D v3 robot asks for its own legs and soles (robot3d.js's MODELS.v3).
+    from autostepper import physics
+    route = f"/api/songs/{opened['id']}/charts/Hard/reading"
+    response = client.post(route, json={"profile": "physics", "physics_model": "v3"})
+    assert response.status_code == 200, response.text
+    trajectory = response.json()["physics"]
+    assert trajectory["rig"] == "v3" and trajectory["body"] == list(physics.BODY["v3"])
+    assert trajectory["l"] and trajectory["r"]
+
+
 def test_physics_failure_is_explicit_and_does_not_fall_back_to_tech(client, opened, monkeypatch):
     from autostepper import physics
     def impossible(*args, **kwargs):

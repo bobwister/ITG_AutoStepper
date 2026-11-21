@@ -14,14 +14,15 @@ from . import parity
 from .simfile import Chart, Timing
 
 PITCH, LENGTH, WIDTH = .5, .292, .134  # the displayed mannequin's geometry
-TOUCH, FLIGHT, GRACE, ROLL = .025, .45, .25, .20
+TOUCH, FLIGHT, HOVER, SETTLE, GRACE, ROLL = .025, .45, .10, .18, .25, .20
 SPEED, ACCEL, BEAM = 9., 450., 12
 THIGH, SHIN, HIP = .40073, .37135, .084
 CAPSULE = (.077, .022, .027)  # enclosing rounded soles, shins, thighs
 KEYS = ((-1, 0), (0, 1), (0, -1), (1, 0))
 BODY = {'v2': (THIGH, SHIN, HIP, .13, .077, .05, .905),
-        'v1': (.405168, .422426, .094, .098, .071, .045, .925)}
-SOLE = {'v2': (LENGTH,WIDTH), 'v1': (.254,.108)}
+        'v1': (.405168, .422426, .094, .098, .071, .045, .925),
+        'v3': (.405168, .422426, .094, .098, .076, .045, .925)}
+SOLE = {'v2': (LENGTH,WIDTH), 'v1': (.254,.108), 'v3': (.344,.174)}
 _poses = {}
 
 
@@ -285,8 +286,8 @@ def events(chart, timing):
     result = []
     for t, (row, notes, forbidden, pulses, lifts) in sorted(grouped.items()):
         required = notes | pulses
-        for head, tail, c, _ in spans:
-            if head < t < tail and not forbidden >> c & 1:
+        for head, tail, c, kind in spans:
+            if kind == '2' and head < t < tail and not forbidden >> c & 1:
                 required |= 1 << c
         if required & forbidden:
             raise NoTrajectory(f'Contact et relâchement simultanés à {t:.3f} s.')
@@ -325,7 +326,7 @@ def advance(node, event, split, previous_time, model='v2', prepare=None, poses=N
         vacate = any((masks[1-f] | forbidden) >> c & 1 for c in contact(old,t-.035))
         if not target and not vacate:
             continue
-        pose = (poses[f] if poses else placements(target,f,model)[0]) if target else Pose(old.b.x,old.b.z,old.b.yaw,(),.12)
+        pose = poses[f] if poses else placements(target,f,model)[0] if target else Pose(old.b.x,old.b.z,old.b.yaw,(),.12)
         strike = bool(target & presses)
         keep = ()
         if target and not target & ~coverage(old.b,model) and (poses is None or pose is old.b):
@@ -342,7 +343,7 @@ def advance(node, event, split, previous_time, model='v2', prepare=None, poses=N
             _, pose, end = prepare
             strike = True
         support = t-.18 if masks[0] and masks[1] else node.moves[1-f].end-.16
-        start = max(old.end+TOUCH,node.touch[f]+TOUCH,end-FLIGHT,support)
+        start = max(old.end+TOUCH,node.touch[f]+TOUCH,end-(FLIGHT if pose.cols else HOVER if pose.y else SETTLE),support)
         if not target and len(event)>6 and any(event[6]>>c&1 for c in contact(old,t-.06)):
             start, end = max(old.end+TOUCH,node.touch[f]+TOUCH,t-.05),t+.07
         if keep:
@@ -443,7 +444,7 @@ def _analyze(notes, times, model):
                 for f in range(2) if not masks[f] and any((masks[1-f]|event[4])>>c&1 for c in contact(node.moves[f],event[0]-.035))
                 for future in futures for c in range(4) if future[3]>>c&1]
             options = [((m.b,)+placements(mask,f,model)) if mask and not mask & ~coverage(m.b,model) else placements(mask,f,model)
-                       for f,mask,m in zip(range(2),masks,node.moves)]
+                       + (() if mask else (Pose(m.b.x,m.b.z,m.b.yaw,(),.12),)) for f,mask,m in zip(range(2),masks,node.moves)]
             supports = (False,True) if any(mask and not mask & ~coverage(m.b,model) and any(not (required|event[4])>>c&1 for c in m.b.cols)
                                          for mask,m in zip(masks,node.moves)) else (False,)
             for preparation,poses,extra in product(preparations,product(*options),supports):

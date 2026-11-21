@@ -78,13 +78,13 @@ function bindPip() {
 }
 
 // The experimental 3D robot, instead of the drawing, in one model or the other (robot3d.js's MODELS). Loaded on
-// first use only: three.js and the first model weigh 3.5 MB, the v2 model 15 MB. From one model to the other,
+// first use only: three.js and the first model weigh 3.5 MB, the v3 model 3.8 MB. From one model to the other,
 // the robot keeps its canvas and its pose: the one shown dances on until the other is ready, kept to come back to.
-const ROBOT_STORED = { v1: "3d", v2: "3d-v2" };
-const ROBOT_LABELS = { v1: "3D", v2: "3D v2" };
+const ROBOT_STORED = { v1: "3d", v3: "3d-v3" };
+const ROBOT_LABELS = { v1: "3D", v3: "3D v3" };
 let robot3d = null;
 function bindRobot3d() {
-  const buttons = { v1: $("pip-3d"), v2: $("pip-3d-v2") };
+  const buttons = { v1: $("pip-3d"), v3: $("pip-3d-v3") };
   // The model asked for, null for the drawing; the robot shown, or loading its first model.
   let wanted = null;
   let robot = null;

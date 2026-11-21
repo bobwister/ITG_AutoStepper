@@ -268,6 +268,39 @@ def test_genesis_fast_passage_returns_every_foot_assignment(model):
     assert all(reading['feet'][row][col] in ('l','r') for row,line in notes for col,ch in enumerate(line) if ch=='1')
 
 
+@pytest.mark.parametrize('model',['v1','v2'])
+@pytest.mark.parametrize('section',['mines','rest','rolls'])
+def test_last_man_standing_mines_and_overlapping_rolls_have_certified_readings(model,section):
+    timing = simfile.Timing(offset=.004,bpms=[(0,128),(96,256),(152,64),(154,128),(282,64)])
+    notes = {
+        'mines': {1332:'1000',1344:'0100',1360:'0110',1376:'1100',1408:'MM00',
+                  1416:'0001',1428:'0010',1440:'0001'},
+        'rest': {7296:'1001',7356:'MMMM',7392:'0110',7440:'0100'},
+        'rolls': {7296:'0004',7320:'00M0',7332:'4000',7368:'0040',7392:'3033'},
+    }[section]
+    c = simfile.Chart(rows=notes)
+    from autostepper import server
+    reading = server._reading_dict(c,timing,physical=True,physics_model=model)
+    plan = reading['physics']
+    assert plan['end'] >= timing.row_to_sec(max(notes))-1e-6
+    assert all(reading['feet'][row][col] in ('l','r')
+               for row,line in notes.items() for col,ch in enumerate(line) if ch in '124')
+    moves = restore(plan)
+    assert p.obligations(moves,*p.events(c,timing))
+    if section == 'rest':
+        at_mine = timing.row_to_sec(7356)
+        assert all(not p.contact(m,at_mine) for m in moves)
+        assert all(p.sample(m,np.array([at_mine]))[0,1] == 0 for m in moves)
+
+
+def test_rolls_need_repeated_presses_while_holds_need_continuous_support():
+    for head,required in [('2',6),('4',4)]:
+        c = simfile.Chart(rows={192:'0'+head+'00',204:'0010',240:'0300'})
+        timeline,_ = p.events(c,TIMING)
+        at_note = next(e for e in timeline if e[1]==204)
+        assert at_note[3] == required
+
+
 def levitation_section():
     source = next((Path(__file__).resolve().parents[1]/'_example').rglob('Levitation Minneapolis.ssc'),None)
     if source is None:

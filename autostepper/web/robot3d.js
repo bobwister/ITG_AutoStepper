@@ -8,13 +8,14 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { PANEL, STYLE, ankleOf, planDance, poseAt } from "./dancer.js";
 import { physicsPoseAt } from "./physics-dance.js";
 
-// The models it can dance with: the lite export of _assets/robot_itg, and _assets/robot_itg_v2. One rig for
-// both (bone names, hierarchy, rest orientations, bind pose at rest): the lengths and places of the bones
-// are read from each. What the bones don't tell is the sole, the rubber under the foot: how far its middle,
-// front to back, is ahead of the ankle at rest (`soleAhead`), and how long and wide it is (`sole`).
+// The models it can dance with: the lite exports of _assets/robot_itg and _assets/robot_itg_v3. One rig for
+// both (bone names, hierarchy, bind pose at rest): the lengths and places of the bones, and their rest
+// orientations, are read from each. What the bones don't tell is the sole, the rubber under the foot: how far
+// its middle, front to back, is ahead of the ankle at rest (`soleAhead`), and how long and wide it is (`sole`).
+// v3: SoleHeel and SoleToe of _assets/robot_itg_v3/sources/build_v3.py, from 0.108 to -0.236, 0.087 either side.
 export const MODELS = {
   v1: { url: "/static/pip/robot.glb", soleAhead: 0.071, sole: { length: 0.254, width: 0.108 } },
-  v2: { url: "/static/pip/robot_v2.glb", soleAhead: 0.077, sole: { length: 0.292, width: 0.134 } },
+  v3: { url: "/static/pip/robot_v3.glb", soleAhead: 0.076, sole: { length: 0.344, width: 0.174 } },
 };
 // tools/pip_camera.py: 4.8 px off the keys on average, 8.2 at most. In panel pitches and pad-image pixels.
 const PAD_CAMERA = { height: 5.4376, distance: 8.4740, pitch: 0.4499, focal: 1124.07, centre: [214.60, -35.26] };
