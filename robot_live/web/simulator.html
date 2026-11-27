@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulateur ITGmania</title>
+<link rel="icon" href="/static/autostepper.ico" sizes="any">
+<link rel="stylesheet" href="/live/simulator.css">
+</head>
+<body>
+<main>
+  <h1>Simulateur ITGmania</h1>
+  <p class="lead">Joue une chart du disque et pilote le robot comme le fera le jeu : même connexion, mêmes messages.</p>
+
+  <section class="card">
+    <label class="field">
+      <span>Exemple</span>
+      <select id="examples"><option value="">Choisir une chanson de _example…</option></select>
+    </label>
+    <form class="field path" id="path-form">
+      <span>Ou un .ssc / .sm du disque</span>
+      <div class="row">
+        <input id="path" type="text" spellcheck="false" placeholder="C:\Jeux\ITGmania\Songs\Pack\Chanson\chanson.ssc">
+        <button class="btn" type="submit">Charger</button>
+      </div>
+    </form>
+    <p class="song" id="song">Aucune chanson chargée.</p>
+    <div class="row">
+      <label class="field grow">
+        <span>Chart</span>
+        <select id="chart" disabled></select>
+      </label>
+      <label class="field">
+        <span>Joueur</span>
+        <select id="player"><option>P1</option><option>P2</option></select>
+      </label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row controls">
+      <button class="btn accent" id="play" disabled>▶ Lecture</button>
+      <button class="btn" id="restart" disabled title="Au début de la chanson, deux secondes avant">⏮ Début</button>
+      <button class="btn" id="back" disabled>−5 s</button>
+      <button class="btn" id="forward" disabled>+5 s</button>
+      <label class="field inline">
+        <span>Vitesse</span>
+        <select id="rate">
+          <option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1" selected>1×</option>
+          <option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2×</option>
+        </select>
+      </label>
+      <button class="btn ghost" id="stop" disabled title="Comme en quittant la chanson : le robot se repose">Quitter la chanson</button>
+    </div>
+    <div class="row">
+      <input id="seek" type="range" min="-2" max="120" step="0.01" value="0" disabled>
+      <span class="time" id="time">0:00 / 0:00</span>
+    </div>
+    <label class="check"><input type="checkbox" id="jitter"> Gigue réseau simulée : chaque message part avec 0 à 40 ms de retard</label>
+  </section>
+
+  <p class="status" id="status" role="status">Connexion au serveur…</p>
+  <p class="hint">Le robot : <a href="/robot" target="_blank">/robot</a> · pour OBS, sans fond :
+    <a href="/robot?bg=transparent" target="_blank">/robot?bg=transparent</a></p>
+</main>
+<script type="module" src="/live/simulator.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot danseur</title>
+<link rel="icon" href="/static/autostepper.ico" sizes="any">
+<link rel="stylesheet" href="/live/robot.css">
+<!-- Three.js, shipped with the editor (it works offline), at the same addresses as there. -->
+<script type="importmap">{ "imports": { "three": "/static/vendor/three/build/three.module.min.js", "three/addons/": "/static/vendor/three/examples/jsm/" } }</script>
+</head>
+<body>
+<main class="robot">
+  <!-- The stage of the editor's picture in picture: robot3d.js's camera is set on the painted pad. -->
+  <div class="pip-stage">
+    <img class="pip-room" src="/static/pip/room.png" alt="">
+    <div class="pip-pad">
+      <img src="/static/pip/pad.png" alt="">
+      <img class="pip-key" data-col="0" src="/static/pip/key-left.png" alt="">
+      <img class="pip-key" data-col="1" src="/static/pip/key-down.png" alt="">
+      <img class="pip-key" data-col="2" src="/static/pip/key-up.png" alt="">
+      <img class="pip-key" data-col="3" src="/static/pip/key-right.png" alt="">
+    </div>
+    <p class="hud" id="hud" role="status" aria-live="polite"></p>
+  </div>
+</main>
+<script type="module" src="/live/robot.js"></script>
+</body>
+</html>

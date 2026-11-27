@@ -1,0 +1,29 @@
+/* The simulator: a few controls, in the colours of the editor. */
+:root { --bg: #050a18; --panel: #0c1730; --line: #23395f; --text: #e8f3ff; --muted: #8fa6c8; --cyan: #00c8de; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 16px 18px 24px; }
+h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: 0.04em; }
+.lead, .hint, .status { margin: 0 0 12px; color: var(--muted); }
+.status { color: var(--text); }
+.status.error { color: #ff9a9a; }
+a { color: var(--cyan); }
+.card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; padding: 12px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; }
+.row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.row > input[type="text"], .row > input[type="range"], .grow { flex: 1; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.field > span { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.field.inline { flex-direction: row; align-items: center; gap: 6px; }
+input[type="text"], select { padding: 6px 8px; color: var(--text); background: #08122a; border: 1px solid var(--line);
+  border-radius: 6px; font: inherit; }
+input[type="range"] { accent-color: var(--cyan); }
+.btn { padding: 6px 12px; color: var(--text); background: #12244a; border: 1px solid var(--line); border-radius: 6px;
+  font: inherit; cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--cyan); }
+.btn.accent { background: rgba(0, 200, 222, 0.22); border-color: var(--cyan); }
+.btn.ghost { background: none; }
+.btn:disabled, select:disabled, input:disabled { opacity: 0.5; cursor: default; }
+.controls { align-items: center; }
+.song { margin: 0; color: var(--muted); }
+.time { min-width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
+.check { display: flex; align-items: center; gap: 6px; color: var(--muted); }
