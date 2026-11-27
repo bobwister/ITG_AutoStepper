@@ -4,7 +4,8 @@
 // always looks the same, and a foot is on its key exactly while the key is lit. Between two keys it
 // flies. Off the pad for long (a mine, a footswitch, a silence), it goes to rest on the centre panel,
 // which lights nothing. The body turns with the line of the feet (a crossover turns it), and its weight
-// goes to the foot on the ground.
+// goes to the foot on the ground. A foot left behind as the body goes on rises on its toes, before the hips
+// come down for it. The body follows the feet smoothly at every pace: in a stream, it moves less than they do.
 //
 // Robot metres, seen from behind: x to the right, z toward the camera, y up. Down is the nearest key.
 // An angle about y turns toward the left as it grows (counterclockwise from above): 0 faces the screen.
@@ -45,17 +46,43 @@ const TURN = 0.5;
 const MAX_TURN = 0.95;
 // A foot on one key points where the body faces, by this much: the rest is the toes turned out.
 const FOOT_TURN = 0.6;
-// Seconds around a moment over which the body's turn and weight are averaged, and their weights. Centred
-// on it: the weight starts to move before a landing and is halfway there on the note, not after it.
-const WINDOW = [[-0.1, 1], [-0.06, 2], [-0.02, 3], [0.02, 3], [0.06, 2], [0.1, 1]];
+// Seconds around a moment over which the body (its turn, hips, weight, and the stride its arms swing with) is averaged,
+// and their shares: a sample every 10 ms, weighed by a bell that comes down to nothing 0.15 s either side. Centred on
+// it: the weight starts to move before a landing and is halfway there on the note, not after it. A bell and many
+// samples, so that a foot setting off or landing comes into it, and goes out of it, with no weight: the body follows
+// without a jolt, at every pace. Steps coming faster than it comes and goes move the body less: in a stream, as a
+// player's, it no longer goes all the way to each foot.
+const WINDOW = (() => {
+  const reach = 0.15;
+  const step = 0.01;
+  const samples = [];
+  for (let offset = step - reach; offset < reach - step / 2; offset += step) {
+    samples.push([offset, 1 + Math.cos(Math.PI * offset / reach)]);
+  }
+  const total = samples.reduce((sum, [, weight]) => sum + weight, 0);
+  return samples.map(([offset, weight]) => [offset, weight / total]);
+})();
 // Share of the body's weight on a foot in the air: the hips lean toward the foot on the ground.
 const AIR_WEIGHT = 0.2;
-// How long a foot about to land, or just gone, still holds the hips down, in seconds.
+// How long a foot about to land, or just gone, still holds the hips down, in seconds: its load goes, and comes
+// back, gradually.
 const LOAD_RAMP = 0.07;
-// The hips sink this much as a foot lands, from a little before to a little after: deepest on the note.
+// The hips sink this much as a foot lands, from a little before to a little after: deepest on the note. Landings close
+// together (a stream) overlap: the hips stay down meanwhile, no lower.
 const LANDING_DIP = 0.015;
 const DIP_BEFORE = 0.04;
 const DIP_AFTER = 0.12;
+// A foot in the air lets the hips be this much higher than its leg reaches, the more it is in the air: the height the
+// body would like, averaged over WINDOW. The legs still reach every foot, on the ground or in the air (see poseAt).
+const AIR_SLACK = 0.25;
+// Where one limit to the hips' height takes over from another (one leg, the other, the height the body would like),
+// they blend over this many metres: no corner, and a little lower.
+const HIPS_SOFT = 0.004;
+// A foot its leg can't reach otherwise rises on its toes, its heel up by this much at most (radians), about the tip of
+// its sole: as a player's foot left behind does, the body gone on toward the next arrow. The hips come down for it
+// only beyond that. It rises from flat gradually, over about TIPTOE_SOFT metres of the leg's shortfall.
+const TIPTOE = 0.25;
+const TIPTOE_SOFT = 0.002;
 // Share of its flight a foot takes to be over its key: it then comes down on it, the press on the note.
 const OVER_KEY = 0.85;
 // How high a foot rises on a long way (`far` metres or more), in metres: from `graze` to `high` with the style's
@@ -294,7 +321,7 @@ export function footAt(path, second) {
     y: (segment.lift ?? 0) * arc,
     yaw: fromYaw + wrap(toYaw - fromYaw) * eased,
     pitch: (segment.tilt ?? 0) * arc,
-    load: segment.pivot ? 1 : clamp(1 - Math.min(second - segment.from, segment.to - second) / LOAD_RAMP, 0, 1),
+    load: segment.pivot ? 1 : 1 - smoothstep(0, LOAD_RAMP, Math.min(second - segment.from, segment.to - second)),
     keys: [],
   };
 }
@@ -309,76 +336,129 @@ export function turnOf(left, right) {
   return clamp(TURN * raw, -MAX_TURN, MAX_TURN) * smoothstep(0.08, 0.25, spread);
 }
 
-function centreOf(left, right) {
-  const wl = AIR_WEIGHT + (1 - AIR_WEIGHT) * left.load;
-  const wr = AIR_WEIGHT + (1 - AIR_WEIGHT) * right.load;
-  return { x: (wl * left.x + wr * right.x) / (wl + wr), z: (wl * left.z + wr * right.z) / (wl + wr) };
+// The body's weight on each foot, from AIR_WEIGHT in the air to 1 on the ground.
+const loadsOf = (feet) => [feet.l, feet.r].map((foot) => AIR_WEIGHT + (1 - AIR_WEIGHT) * foot.load);
+
+// Lower than both `a` and `b`, by up to `soft` * log 2 where they are equal: rounded where one takes over.
+function softMin(a, b, soft) {
+  const low = Math.min(a, b);
+  return low - soft * Math.log(Math.exp((low - a) / soft) + Math.exp((low - b) / soft));
+}
+
+// How high the hips (`hips`, turned by `turn`) can be for this leg (`foot`) to reach its foot (`pose`): `slack` more
+// the more it is in the air.
+function legRoom(body, hips, turn, foot, pose, slack) {
+  const joint = rotateY(body.hip[foot], turn);
+  const ankle = ankleOf(body, pose);
+  const across = Math.hypot(hips.x + joint[0] - ankle[0], hips.z + joint[2] - ankle[2]);
+  const up = Math.sqrt(Math.max(0, body.reach ** 2 - across ** 2));
+  return ankle[1] + up - joint[1] + (1 - pose.load) * slack;
 }
 
 /**
- * The hips' height for these feet: as high as the legs allow a foot on the ground, at most `body.height`.
- * A foot in the air allows more, the more it is in the air. `body` gives the legs: see robot3d.js.
+ * The hips' height for these feet: as high as the legs allow, at most `body.height`, rounded where one limit takes over
+ * from another (HIPS_SOFT). A foot in the air allows `slack` more, the more it is in the air; up on its toes
+ * (`tiptoe`), as much as TIPTOE allows. `body` gives the legs: see robot3d.js.
  */
-function hipsHeight(body, hips, turn, feet, hard = false) {
+function hipsHeight(body, hips, turn, feet, slack = AIR_SLACK, tiptoe = false) {
   let height = body.height;
   for (const foot of ["l", "r"]) {
-    const pose = feet[foot];
-    if (hard && pose.load < 1) continue;
-    const joint = rotateY(body.hip[foot], turn);
-    const ankle = ankleOf(body, pose);
-    const across = Math.hypot(hips.x + joint[0] - ankle[0], hips.z + joint[2] - ankle[2]);
-    const up = Math.sqrt(Math.max(0, body.reach ** 2 - across ** 2));
-    height = Math.min(height, ankle[1] + up - joint[1] + (1 - pose.load) * 0.25);
+    let room = legRoom(body, hips, turn, foot, feet[foot], slack);
+    if (tiptoe) room = Math.max(room, legRoom(body, hips, turn, foot, { ...feet[foot], tiptoe: TIPTOE }, slack));
+    height = softMin(height, room, HIPS_SOFT);
   }
   return height;
+}
+
+/**
+ * How far up on its toes a foot (`foot`, at `pose`) is for its leg to reach it, the hips at `hips`: as little as
+ * will do, from none gradually (TIPTOE_SOFT). None when its toes would take it further away (a leg reaching forward).
+ */
+function tiptoeOf(body, hips, turn, foot, pose) {
+  const room = (tiptoe) => legRoom(body, hips, turn, foot, { ...pose, tiptoe }, 0);
+  const flat = room(0);
+  if (room(TIPTOE) <= flat) return 0;
+  // The height it lacks flat, rounded off from none, and never less: softplus.
+  const short = (hips.y - flat) / TIPTOE_SOFT;
+  const lacking = TIPTOE_SOFT * (short > 30 ? short : Math.log1p(Math.exp(short)));
+  if (lacking < 1e-4) return 0;
+  let low = 0;
+  let high = TIPTOE;
+  for (let i = 0; i < 12; i++) {
+    const middle = (low + high) / 2;
+    if (room(middle) - flat >= lacking) high = middle;
+    else low = middle;
+  }
+  return high;
 }
 
 const rotateY = ([x, y, z], angle) => [x * Math.cos(angle) + z * Math.sin(angle), y, -x * Math.sin(angle) + z * Math.cos(angle)];
 const rotateX = ([x, y, z], angle) => [x, y * Math.cos(angle) - z * Math.sin(angle), y * Math.sin(angle) + z * Math.cos(angle)];
 
-/** Where the ankle of a foot is: above and behind the middle of its sole, turned and tilted with it. */
+/**
+ * Where the ankle of a foot is: above and behind the middle of its sole, turned and tilted with it. Up on its toes
+ * (`tiptoe`, radians, see poseAt), its heel is up about the tip of the sole, which stays where it was.
+ */
 export function ankleOf(body, foot) {
-  const [x, y, z] = rotateY(rotateX(body.ankle, -foot.pitch), foot.yaw);
+  let local = body.ankle;
+  if (foot.tiptoe) {
+    const tip = -(body.sole?.length ?? SOLE.length) / 2;
+    const [x, y, z] = rotateX([local[0], local[1], local[2] - tip], -foot.tiptoe);
+    local = [x, y, z + tip];
+  }
+  const [x, y, z] = rotateY(rotateX(local, -foot.pitch), foot.yaw);
   return [foot.x + x, foot.y + y, foot.z + z];
 }
 
+// How deep a landing at `landing` has the hips at `second`, from 0 to 1: going down from DIP_BEFORE it, deepest on it,
+// back up DIP_AFTER after it, without a jolt either way.
+function dipOf(landing, second) {
+  if (second <= landing) return smoothstep(landing - DIP_BEFORE, landing, second);
+  return 1 - smoothstep(landing, landing + DIP_AFTER, second);
+}
+
 /**
- * The robot at this second: both feet (see `footAt`), the hips (`x`, `y`, `z` of the hips bone),
- * the body's `turn`, and `weight`, from -1 all on the left foot to 1 all on the right one.
+ * The robot at this second: both feet (see `footAt`, and `tiptoe`, how far up on its toes, see TIPTOE), the hips
+ * (`x`, `y`, `z` of the hips bone), the body's `turn`, `weight`, from -1 all on the left foot to 1 all on the right
+ * one, and what the arms swing and balance with: `stride`, where the right foot is from the left one (`x`, `z`), and
+ * `air`, from 0 both feet on the ground to 1 one of them well in the air. All but the feet are averaged over WINDOW.
  */
 export function poseAt(plan, second, body) {
   const feet = { l: footAt(plan.l, second), r: footAt(plan.r, second) };
   let turn = 0;
-  let total = 0;
-  const hips = { x: 0, z: 0 };
+  let weight = 0;
+  let air = 0;
   let height = 0;
+  const hips = { x: 0, z: 0 };
+  const stride = { x: 0, z: 0 };
   const reference = turnOf(feet.l, feet.r);
-  for (const [offset, weight] of WINDOW) {
-    const at = second + offset;
-    const near = offset === 0 ? feet : { l: footAt(plan.l, at), r: footAt(plan.r, at) };
+  for (const [offset, share] of WINDOW) {
+    const near = { l: footAt(plan.l, second + offset), r: footAt(plan.r, second + offset) };
+    const [wl, wr] = loadsOf(near);
     const momentTurn = reference + wrap(turnOf(near.l, near.r) - reference);
-    const centre = centreOf(near.l, near.r);
-    turn += weight * momentTurn;
-    hips.x += weight * centre.x;
-    hips.z += weight * centre.z;
-    height += weight * hipsHeight(body, centre, momentTurn, near);
-    total += weight;
+    const centre = { x: (wl * near.l.x + wr * near.r.x) / (wl + wr), z: (wl * near.l.z + wr * near.r.z) / (wl + wr) };
+    turn += share * momentTurn;
+    weight += share * (wr - wl) / (wl + wr);
+    air += share * (1 - Math.min(near.l.load, near.r.load));
+    hips.x += share * centre.x;
+    hips.z += share * centre.z;
+    stride.x += share * (near.r.x - near.l.x);
+    stride.z += share * (near.r.z - near.l.z);
+    height += share * hipsHeight(body, centre, momentTurn, near);
   }
-  turn /= total;
-  hips.x /= total;
-  hips.z /= total;
-  // As a foot lands the hips sink a little, and come back up: from its last landing, or toward its next one.
-  let dip = 0;
+  // As a foot lands the hips sink a little, and come back up. Landings close together keep them down, no lower.
+  let up = 1;
   for (const foot of ["l", "r"]) {
-    const segment = segmentAt(plan[foot], second);
-    if (segment.pivot) continue;
-    const landing = segment.b ? segment.to : segment.from;
-    const along = (second - landing + DIP_BEFORE) / (DIP_BEFORE + DIP_AFTER);
-    if (Number.isFinite(landing) && along > 0 && along < 1) dip += LANDING_DIP * Math.sin(Math.PI * along ** 0.6);
+    const path = plan[foot];
+    for (let i = Math.max(0, indexAt(path, second - DIP_AFTER) - 1); i < path.length && path[i].from < second + DIP_BEFORE; i++) {
+      const { b, pivot, to } = path[i];
+      if (b && !pivot && Number.isFinite(to) && to > second - DIP_AFTER && to < second + DIP_BEFORE) up *= 1 - dipOf(to, second);
+    }
   }
-  // A foot on the ground stays on it: the hips come down as far as it needs.
-  hips.y = Math.min(height / total - dip, hipsHeight(body, hips, turn, feet, true));
-  const wl = AIR_WEIGHT + (1 - AIR_WEIGHT) * feet.l.load;
-  const wr = AIR_WEIGHT + (1 - AIR_WEIGHT) * feet.r.load;
-  return { feet, hips, turn, weight: (wr - wl) / (wl + wr) };
+  // A foot on the ground stays on it, and one in the air keeps to its way: the hips come down as far as the legs need,
+  // each foot up on its toes first, as far as TIPTOE.
+  const tiptoes = { l: { ...feet.l, tiptoe: TIPTOE }, r: { ...feet.r, tiptoe: TIPTOE } };
+  hips.y = softMin(height - LANDING_DIP * (1 - up), hipsHeight(body, hips, turn, tiptoes, 0, true), HIPS_SOFT);
+  for (const foot of ["l", "r"]) feet[foot].tiptoe = tiptoeOf(body, hips, turn, foot, feet[foot]);
+  return { feet, hips, turn, weight, stride, air };
 }

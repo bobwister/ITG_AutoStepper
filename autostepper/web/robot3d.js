@@ -27,6 +27,9 @@ const LEAN = { hips: 0.05, spine: 0.07, chest: 0.1 };
 const SWAY = { hips: 0.06, spine: -0.035, chest: -0.05 };
 // Share of the body's turn taken by each part, from the hips up: the head keeps looking at the screen.
 const TWIST = { spine: 0.8, chest: 0.6, neck: 0.3, head: 0.1 };
+// The arms swing against the legs, `gain` radians for each metre a foot is ahead of the other, at most `most`, eased
+// into over the last `ease`: no stop against a wall.
+const SWING = { gain: 1.2, most: 0.35, ease: 0.1 };
 
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
@@ -48,6 +51,13 @@ function setWorldQuaternion(bone, quaternion) {
 function setWorldPosition(bone, position) {
   bone.parent.updateWorldMatrix(true, false);
   bone.position.copy(bone.parent.worldToLocal(position.clone()));
+}
+
+// `value`, at most `most` either way, eased into over the last `ease` of it.
+function easedClamp(value, most, ease) {
+  const size = Math.abs(value);
+  if (size <= most - ease) return value;
+  return Math.sign(value) * (most - ease * Math.exp((most - ease - size) / ease));
 }
 
 // A frame from a direction and a second one across it.
@@ -265,7 +275,7 @@ export class Robot3D {
     this.view = { scale, x: pad.left - view.left, y: pad.top - view.top, width, height };
   }
 
-  _pose({ feet, hips, turn, weight }) {
+  _pose({ feet, hips, turn, weight, stride, air }) {
     const b = this.rig.bones;
     const restQ = (bone) => this.rig.rest.get(bone).q;
     const set = (bone, rotation) => setWorldQuaternion(bone, rotation.multiply(restQ(bone)));
@@ -277,13 +287,15 @@ export class Robot3D {
     set(b.neck, turned(turn * TWIST.neck, 0.03));
     set(b.head, turned(turn * TWIST.head, 0.08));
 
-    // The arms swing against the legs: forward on the side of the foot behind. Out for balance on one foot or turned.
+    // The arms swing against the legs: forward on the side of the foot behind. Out for balance on one foot or turned
+    // (either way, smoothly through facing the screen). From the stride and the air the body is averaged with
+    // (dancer.js's poseAt), not the feet of the moment: they follow it, not each step.
     const facing = new THREE.Vector3(-Math.sin(turn), 0, -Math.cos(turn));
-    const ahead = (foot) => (feet[foot].x - hips.x) * facing.x + (feet[foot].z - hips.z) * facing.z;
-    const balance = 0.1 + 0.12 * Math.abs(turn) + 0.08 * (1 - Math.min(feet.l.load, feet.r.load));
-    for (const [foot, other, out] of [["l", "r", -1], ["r", "l", 1]]) {
-      const swing = THREE.MathUtils.clamp(1.2 * (ahead(other) - ahead(foot)), -0.35, 0.35);
-      const bend = 0.4 + 0.25 * Math.abs(swing);
+    const rightAhead = stride.x * facing.x + stride.z * facing.z;
+    const balance = 0.1 + 0.12 * (Math.hypot(turn, 0.05) - 0.05) + 0.08 * air;
+    for (const [foot, ahead, out] of [["l", rightAhead, -1], ["r", -rightAhead, 1]]) {
+      const swing = easedClamp(SWING.gain * ahead, SWING.most, SWING.ease);
+      const bend = 0.4 + 0.25 * (Math.hypot(swing, 0.05) - 0.05);
       set(b.upperArm[foot], turned(turn * TWIST.chest, swing, out * balance));
       set(b.forearm[foot], turned(turn * TWIST.chest, swing + bend, out * balance));
     }
@@ -313,7 +325,7 @@ export class Robot3D {
     };
     aim(b.thigh[foot], leg.thighFrame, knee.clone().sub(hip));
     aim(b.shin[foot], leg.shinFrame, ankle.clone().sub(knee));
-    setWorldQuaternion(b.foot[foot], turned(pose.yaw, -pose.pitch).multiply(rest.get(b.foot[foot]).q));
+    setWorldQuaternion(b.foot[foot], turned(pose.yaw, -pose.pitch - (pose.tiptoe ?? 0)).multiply(rest.get(b.foot[foot]).q));
   }
 
   /** Where a point of the scene shows, in pixels of the pad image (425 wide): to check feet against keys. */
