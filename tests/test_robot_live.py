@@ -6,6 +6,7 @@ from pathlib import Path
 import anyio
 import pytest
 from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
 from autostepper import simfile
@@ -66,6 +67,9 @@ SIMFILE = """#TITLE:Robot Test;
 
 # The test client addresses "testserver" by default, which the server refuses: it serves this machine only.
 WS = "ws://127.0.0.1"
+# This machine as the network knows it, and another machine of the network.
+LAN = "192.168.1.11:8766"
+ELSEWHERE = ("192.168.1.20", 50000)
 
 CHART = {"type": "chart", "player": "P1", "simfile": SIMFILE, "kind": "ssc",
          "steps_type": "dance-single", "difficulty": "Challenge"}
@@ -94,8 +98,16 @@ def client(monkeypatch, settings_file):
     server.hub = server.Hub(settings_file)
     monkeypatch.setattr(charts, "_known", type(charts._known)())
     monkeypatch.setattr(charts, "_rated", lambda chart, timing: RATED)
-    with TestClient(server.app, base_url="http://127.0.0.1") as test_client:
+    with TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def network(monkeypatch, client):
+    """Another machine of the network, robot_live started with --reseau."""
+    monkeypatch.setattr(server, "NETWORK", True)
+    with TestClient(server.app, base_url=f"http://{LAN}", client=ELSEWHERE) as other:
+        yield other
 
 
 def test_the_chart_played_is_found_by_its_difficulty_as_lua_names_it(song):
@@ -220,8 +232,8 @@ def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
 
 
 def test_the_robot_is_set_as_in_the_editor_by_reglages_py(tmp_path):
-    # As shipped: AUTO, AUTO and the default anticipation, as the editor's pills.
-    assert style.read(Path(server.__file__).parent / "reglages.py") == style.DEFAULTS
+    # The robot's own reads, whatever it is set to.
+    assert set(style.read(Path(server.__file__).parent / "reglages.py")) == set(style.DEFAULTS)
     path = tmp_path / "reglages.py"
     assert style.read(path) == style.DEFAULTS  # no file
     path.write_text("# hand set\nOPTIMISATION_HAUTEUR_PIEDS = 40\nJEU_AU_CENTRE = AUTO\nANTICIPATION = 'défaut'\n",
@@ -262,6 +274,48 @@ def test_a_page_from_elsewhere_cannot_drive_the_robot(client):
             game.receive_text()
     with client.websocket_connect(f"{WS}/ws/game", headers={"origin": "http://127.0.0.1:8766"}):
         pass
+
+
+def test_this_machine_must_address_the_server_by_its_own_name(client):
+    assert client.get("/robot").status_code == 200
+    # A web page whose domain is pointed at 127.0.0.1 gets nothing.
+    with TestClient(server.app, base_url="http://robot.example.com", client=("127.0.0.1", 50000)) as page:
+        assert page.get("/api/state").status_code == 403
+        with pytest.raises(WebSocketDenialResponse):
+            with page.websocket_connect("ws://robot.example.com/ws/game"):
+                pass
+
+
+def test_without_reseau_another_machine_gets_nothing(client):
+    with TestClient(server.app, base_url=f"http://{LAN}", client=ELSEWHERE) as other:
+        assert other.get("/robot").status_code == 403
+        with pytest.raises(WebSocketDenialResponse):
+            with other.websocket_connect(f"ws://{LAN}/ws/view"):
+                pass
+
+
+def test_with_reseau_another_machine_watches_the_robot_and_nothing_more(client, network):
+    for path in ("/robot", "/static/dancer.js", "/static/vendor/three/build/three.module.min.js", "/live/robot.js"):
+        assert network.get(path).status_code == 200, path
+    assert network.get("/").url.path == "/robot"
+    assert network.get("/api/state").json()["games"] == 0
+    for path in ("/simulator", "/api/sim/examples", "/api/sim/simfile?path=C:/song.ssc", "/api/sim/audio?path=a.sm"):
+        assert network.get(path).status_code == 403, path
+    # The robot's page there, as a browser or OBS opens it: it gets what the game, on this machine, plays.
+    with network.websocket_connect(f"ws://{LAN}/ws/view", headers={"origin": f"http://{LAN}"}) as view:
+        assert view.receive_json() == {"type": "game", "connected": False}
+        assert view.receive_json() == SETTINGS
+        with client.websocket_connect(f"{WS}/ws/game") as game:
+            assert view.receive_json() == {"type": "game", "connected": True}
+            game.send_json({"type": "clock", "music": 1.5, "engine": 2})
+            assert view.receive_json()["music"] == 1.5
+    # It can't drive the robot; a page from elsewhere can't even watch it.
+    with pytest.raises(WebSocketDenialResponse):
+        with network.websocket_connect(f"ws://{LAN}/ws/game"):
+            pass
+    with pytest.raises(WebSocketDisconnect):
+        with network.websocket_connect(f"ws://{LAN}/ws/view", headers={"origin": "http://example.com"}) as view:
+            view.receive_json()
 
 
 def test_the_simulator_reads_a_simfile_from_disk(client, tmp_path):

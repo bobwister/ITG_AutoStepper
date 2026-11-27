@@ -1,6 +1,6 @@
 """The live robot in headless Edge, driven as the game will drive it: its clock measured, its pages pictured.
 
-    python tools/live_check.py [--song SPIDER] [--out <folder>]
+    python tools/live_check.py [--song SPIDER] [--out <folder>] [--reseau]
 
 Starts robot_live's server and stands in for the game on /ws/game: a chart of _example, then the clock 30 times
 a second, each message late by 0 to 40 ms as over a busy network. The game's clock here is the system's (as
@@ -143,11 +143,22 @@ async def run(args: argparse.Namespace) -> int:
 
     port, debug_port = free_port(), free_port()
     url = f"http://127.0.0.1:{port}"
+    # The robot's pages, as this machine opens them, or with --reseau as another machine of the network does: by
+    # this one's address there, which the server takes for another machine's (watch only).
+    view_url = url
+    if args.reseau:
+        from robot_live.__main__ import _network_addresses
+        addresses = _network_addresses()
+        if not addresses:
+            print("--reseau: this machine has no address on a network")
+            return 1
+        view_url = f"http://{addresses[0]}:{port}"
+        print(f"robot pages at {view_url}")
     profile = tempfile.mkdtemp(prefix="live_check_edge_")
     # The robot's style, in a reglages.py of its own: robot_live's is the user's.
     settings = Path(profile) / "reglages.py"
     server = subprocess.Popen([sys.executable, "-m", "robot_live", "--no-window", "--port", str(port),
-                               "--reglages", str(settings)], cwd=ROOT)
+                               "--reglages", str(settings), *(["--reseau"] if args.reseau else [])], cwd=ROOT)
     browser = None
     failures: list[str] = []
     try:
@@ -171,7 +182,14 @@ async def run(args: argparse.Namespace) -> int:
             except OSError:
                 time.sleep(0.2)
 
-        robot, robot_connection = await with_page(debug_port, f"{url}/robot")
+        if args.reseau:
+            for address in ("/simulator", "/api/sim/examples"):
+                try:
+                    status = urllib.request.urlopen(view_url + address, timeout=5).status
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                expect(status == 403, f"from the network, {address} refused: {status}", failures)
+        robot, robot_connection = await with_page(debug_port, f"{view_url}/robot")
         await robot.wait("!!window.__robotLive && !!window.__robotLive.robot", 60, "robot 3D loaded")
         game = Game(f"ws://127.0.0.1:{port}/ws/game")
         game.set(start=20.0)
@@ -224,7 +242,7 @@ async def run(args: argparse.Namespace) -> int:
         await robot.wait("document.getElementById('hud').textContent.includes('En attente du jeu')", 5, "game gone, said")
 
         # Without the room, for OBS.
-        bare, bare_connection = await with_page(debug_port, f"{url}/robot?bg=transparent")
+        bare, bare_connection = await with_page(debug_port, f"{view_url}/robot?bg=transparent")
         await bare.wait("!!window.__robotLive && !!window.__robotLive.robot", 60, "robot 3D loaded, no room")
         # The simulator drives both pages in its turn.
         simulator, simulator_connection = await with_page(debug_port, f"{url}/simulator")
@@ -274,6 +292,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--song", default="SPIDER", help="part of the name of a song of _example")
     parser.add_argument("--out", help="folder for the pictures (a temporary one by default)")
+    parser.add_argument("--reseau", action="store_true", help="robot_live with --reseau, its pages opened from the network")
     sys.exit(asyncio.run(run(parser.parse_args())))
 
 

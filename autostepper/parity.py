@@ -433,6 +433,7 @@ class Row:
     beside_tail: bool = False    # the row where such a hold ends, after the holding foot's turn: the free foot's turn
     beside_paired: bool = False  # on such a note, when its hold had pairs read as hold switches before (_mark_beside_turns)
     beside_toe: bool = False     # under such a hold: its toe may keep it between the turns (_with_toes_on_holds)
+    beside_kept: bool = False    # the tail row of such a hold, after a turn of the foot the walk gave it
     ghost_row: int = -1          # on such a note, the chart row where the other foot steps back onto the hold, a hold
                                  # switch; -1 when the hold ends before, or elsewhere
     ghost_tech: list[str] = field(default_factory=list)  # the techniques of that step back, once it is read: HS, XO
@@ -1378,7 +1379,8 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         elif row.beside_paired and _free_foot_plays(initial, placement, row):
             # Elsewhere too, whatever arrow the foot holds: at measure 25 of Clumsy Communication (ITG Tag Tournament
             # 2024, Challenge 10), Down held by the right foot from its head on Left's tail, Left, Right, Up, Right,
-            # Left, Right: the right toe taps each Right beside the hold (BT), the left foot plays the rest.
+            # Left, Right: the right toe taps each Right beside the hold (BT), the left foot plays the rest. Only on
+            # the holds the walk gives to the foot that brackets that arrow (see ``_mark_beside_holders``).
             cost += DOUBLESTEP
     if tap_then_bracket and not engine:
         # A tap, then a bracket of the same foot on that arrow and another: a double step, whatever the parts, the speed
@@ -1509,15 +1511,16 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
         # 150 BPM), a player keeps alternating through the 8ths and double steps on the quarter after them.
         cost += TIGHT_DOUBLESTEP * (FOOTSWITCH_CUTOFF / elapsed - 1.0)
     if turn_doublestep and not engine and 0 < elapsed < HOLD_TURN_CUTOFF and (row.hold_turn or row.bracket_style
-                                                                          or row.beside_tail):
+                                                                          or row.beside_kept):
         # The engine forgives a double step right after a hold, which leaves the free foot playing alone. Not when the
         # free foot played a single note under it and the hold is over: the foot that held it is free for its turn. At
         # measures 19 to 27 of Funk Factory (In The Groove 2, Expert 9, 130 BPM), a chain of short holds in 8ths and
         # dotted 8ths, which the feet take turns on, crossing over: the double steps the engine found there were free.
         # Not on quarter notes, where playing twice in a row is just walking, and a crossover would take its place
-        # (Toxicity, YASD Worldtour pack, Easy 2, 80 BPM). In any chart, the same goes for the row where a hold ends
-        # after its foot's turn beside it (``row.beside_tail``, see ``_mark_beside_turns``): at measure 10 of Rainbow
-        # Road (Tech-Bit Adventures 4, Challenge 11), Down with the left foot as Right ends, after the right toe's Up.
+        # (Toxicity, YASD Worldtour pack, Easy 2, 80 BPM). In a chart written for brackets, the same goes for the row
+        # where a hold ends after its foot's turn beside it (``row.beside_tail``, see ``_mark_beside_turns``), and
+        # elsewhere on the holds of ``_mark_beside_holders`` (``beside_kept``): at measure 10 of Rainbow Road
+        # (Tech-Bit Adventures 4, Challenge 11), Down with the left foot as Right ends, after the right toe's Up.
         cost += DOUBLESTEP + TIGHT_DOUBLESTEP * max(FOOTSWITCH_CUTOFF / elapsed - 1.0, 0.0)
         if elapsed < FAST_GAP:
             cost += DOUBLESTEP * (FAST_GAP / elapsed - 1.0)
@@ -2388,7 +2391,8 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     mine_lines = not mines_lift and any(line & (line - 1) for row in rows for line in row.mine_lines)
     # Each of these can flag something, so all of them must run.
     marks = [mine_lines, _mark_jack_chains(rows, sideswitching, ja_bpm_max, footswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
-             _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows)]
+             _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows),
+             not rows[0].bracket_style and _mark_beside_holders(rows)]
     if any(marks):
         _mark_stream_repeats(rows)
         if not _search_feet(rows, engine):
@@ -2695,27 +2699,9 @@ def _turns_on_a_bracket(rows: list[Row], index: int) -> bool:
     return True
 
 
-def _mark_beside_turns(rows: list[Row]) -> None:
-    """Flag the notes beside a hold that the foot holding it plays in turn (``beside_turn``).
-
-    From the row after the hold's head to the one before its tail, single notes take turns between other arrows and
-    one arrow the holding foot brackets beside its hold, the other arrows first: the free foot plays those, the holding
-    foot taps the bracket arrow with its other part. At measure 19 of Godspeed (ITL Online 2026 Unlocks, Challenge 12),
-    Left held from a bracket with Up, Right, Down, Right, Down, Right, Down, then Up on the hold's tail row: the left
-    foot taps every Down, the right one plays Right and the Up after. The engine forgives the free foot's double step
-    under a hold, so the search had the right foot kick switch onto the last Down, leaving the Up to the left toe and
-    the Left after it to the left heel, a double step of its own. In a chart written for brackets, the free foot
-    playing such a note pays a double step (see ``_action_cost``).
-
-    A pair under such a hold that opens on the bracket arrow is no hold switch (see ``_mark_hold_switches``): the
-    holding foot plays that note, its turn, the free foot the next one. Its marks are cleared, and in any chart the
-    free foot playing a turn of that hold pays a double step (``beside_paired``). At measure 25 of Clumsy Communication
-    (ITG Tag Tournament 2024, Challenge 10, 100 BPM), Down held by the right foot, Left, Right, Up, Right, Left, Right:
-    three bracket taps of the right toe, where the pairs read as hold switches gave the left foot double steps and
-    crossovers. A pair that ends on the bracket arrow keeps its marks (Godspeed m47).
-    """
-    for row in rows:
-        row.beside_turn = row.beside_tail = row.beside_paired = row.beside_toe = False
+def _beside_figures(rows: list[Row]):
+    """Each hold whose notes take turns between other arrows and one arrow beside it: (head row, the rows under it,
+    the row where it ends or None, that arrow's mask). See ``_mark_beside_turns``."""
     for i, head in enumerate(rows):
         held = head.head_mask
         if held not in SINGLE_NOTE_MASKS:
@@ -2735,20 +2721,71 @@ def _mark_beside_turns(rows: list[Row]) -> None:
         if not bracketable(held.bit_length() - 1, beside.bit_length() - 1):
             continue
         if all((row.note_mask == beside) == (k % 2 == 1) for k, row in enumerate(under)):
-            for row in under[1::2]:
-                row.beside_turn = True
-            if tail is not None and len(under) % 2 == 0:
-                tail.beside_tail = True
-            # Its pairs are no hold switches: the holding foot plays the note of each on that arrow, its turn.
-            for row in under + ([tail] if tail is not None else []):
-                row.hold_pair = row.pair_opening = row.bracket_turns = row.lone_return = False
-                row.ghost_row = -1
-                row.step_back = ()
-            for row in under[1::2]:
-                row.beside_paired = True
-            for row in under:
-                # The toe of the holding foot keeps the hold between its turns (``_held_by_its_toe``), in any chart.
-                row.beside_toe = True
+            yield head, under, tail, beside
+
+
+def _mark_beside_turns(rows: list[Row]) -> None:
+    """Flag the notes beside a hold that the foot holding it plays in turn (``beside_turn``).
+
+    From the row after the hold's head to the one before its tail, single notes take turns between other arrows and
+    one arrow the holding foot brackets beside its hold, the other arrows first: the free foot plays those, the holding
+    foot taps the bracket arrow with its other part. At measure 19 of Godspeed (ITL Online 2026 Unlocks, Challenge 12),
+    Left held from a bracket with Up, Right, Down, Right, Down, Right, Down, then Up on the hold's tail row: the left
+    foot taps every Down, the right one plays Right and the Up after. The engine forgives the free foot's double step
+    under a hold, so the search had the right foot kick switch onto the last Down, leaving the Up to the left toe and
+    the Left after it to the left heel, a double step of its own. In a chart written for brackets, the free foot
+    playing such a note pays a double step (see ``_action_cost``). Elsewhere, see ``_mark_beside_holders``.
+
+    The pairs under such a hold are no hold switches (see ``_mark_hold_switches``): the holding foot plays the note of
+    each on that arrow, its turn. Their marks are cleared.
+    """
+    for row in rows:
+        row.beside_turn = row.beside_tail = row.beside_paired = row.beside_toe = row.beside_kept = False
+    for head, under, tail, beside in _beside_figures(rows):
+        for row in under[1::2]:
+            row.beside_turn = True
+        if tail is not None and len(under) % 2 == 0:
+            tail.beside_tail = True
+        for row in under + ([tail] if tail is not None else []):
+            row.hold_pair = row.pair_opening = row.bracket_turns = row.lone_return = False
+            row.ghost_row = -1
+            row.step_back = ()
+
+
+def _mark_beside_holders(rows: list[Row]) -> bool:
+    """After the first walk, outside a chart written for brackets: the holds of ``_mark_beside_turns`` that the walk
+    gives to the foot that brackets their arrow. Return whether there is any.
+
+    On those, the free foot playing a turn pays a double step (``beside_paired``), so does the free foot playing the
+    note of the hold's tail row after a turn (``beside_kept``), and the toe may keep the hold between the turns
+    (``beside_toe``), as it may in a chart written for brackets: the engine puts a foot alone on a hold back on its
+    heel, and its next turn would cost a move off the hold. At measures 25 to 28 of Clumsy Communication (ITG Tag
+    Tournament 2024, Challenge 10, 100 BPM), Down, Up, Down, then Up held, the side arrow beside them at each turn of
+    the holding foot: only bracket taps. In 16ths at measures 10 to 12 of Rainbow Road (Tech-Bit Adventures 4,
+    Challenge 11). The pairs among those notes, read as hold switches, gave the free foot double steps and crossovers.
+
+    Not on a hold the walk gives to the other foot, which can't bracket that arrow: there the notes before decide, and
+    the free foot simply plays the notes beside it. Charging it there, the search crossed the feet measures earlier to
+    bring the bracket foot onto the hold: at measure 19 of The Island (MaxNRG remix) (Favorites, Hard 14), the right
+    foot plays Right again at beat 3.50, and holds the Down of measure 21, Up and Left taking turns beside it.
+    """
+    found = False
+    for head, under, tail, beside in _beside_figures(rows):
+        held = head.head_mask.bit_length() - 1
+        part = under[1].columns[held]
+        if part == NONE:
+            continue
+        side = SIDE_ARROWS[0] if _is_left(part) else SIDE_ARROWS[1]
+        if side not in (held, beside.bit_length() - 1):
+            continue
+        found = True
+        for row in under[1::2]:
+            row.beside_paired = True
+        for row in under:
+            row.beside_toe = True
+        if tail is not None and tail.beside_tail:
+            tail.beside_kept = True
+    return found
 
 
 def _land_jumps(rows: list[Row]) -> None:

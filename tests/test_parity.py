@@ -3969,3 +3969,57 @@ def test_a_stream_taking_turns_beside_a_hold_is_bracket_taps_up_to_the_tail(mirr
     _, rows, annotations = parity.analyze(chart, TIMING_138)
     expected = mirrored_reading(RAINBOW_ROAD_10_TO_12) if mirror else RAINBOW_ROAD_10_TO_12
     assert [step for step in reading_from(rows, annotations, 384, 960, shift=shift) if step[2]] == expected
+
+
+# Measures 22 to 31 of Clumsy Communication (ITG Tag Tournament 2024, Challenge 10, 100 BPM), as numbered by the editor,
+# at their rows in the chart: alone, measures 22 to 30 read as in the whole chart (31 ends a hold of 30). The reading
+# as it stands, feet and labels (TECH profile), which a player gave as the reference for these measures: under the holds
+# of measures 23 to 30, the notes take turns beside the hold and its foot taps the side arrow at each of its turns (BT),
+# the other foot plays the rest, with no double step, crossover or hold switch.
+CLUMSY_COMMUNICATION_22_TO_31 = (
+    "1000 0000 0001 0100 00M0 0100 1000 0000 0001 0100 00M0 0100 2000 0000 0000 3002 0000 0000 0203 0000 0000 0320 0000 0000",  # 22
+    "1000 0000 0000 0001 0000 0100 0001 0000 1000 0031 0000 1000 0200 0000 0000 0320 0000 0000 0032 0000 0000 0203 0000 0000",  # 23
+    "0001 0000 0000 1000 0000 0010 1000 0000 0001 1300 0000 0010 0200 0000 0000 0302 0000 0000 2003 0000 0000 3200 0000 0000",  # 24
+    "1000 0000 0001 0010 0000 0001 1000 0000 0001 0320 0000 0000 0230 0000 0000 2300 0000 0000 3002 0000 0000 0203 0000 0000",  # 25
+    "0320 0000 0000 1000 0000 0001 0100 0000 0001 1030 0000 0001 0020 0000 0000 0130 0010 0100 1000 0000 1000 0001 0000 0000",  # 26
+    "0200 0000 0000 0010 0000 1000 0001 0000 1000 0310 0000 1000 0001 0000 0000 1000 0000 0000 0100 0000 0000 0020 0000 0000",  # 27
+    "0100 0000 0000 1000 0000 0001 1000 0000 0100 1030 0000 0001 0200 0000 0000 0320 0000 0000 2030 0000 0000 3200 0000 0000",  # 28
+    "0010 0000 0000 0000 0001 0000 1000 0000 0000 0000 0001 0000 0010 0000 0000 0000 0001 0000 2300 0000 0000 0000 0000 0000 3002 0000 0000 0000 0000 0000 0203 0000 0000 0000 0000 0000 0320 0000 0000 0000 0000 0000 2030 0000 0000 0000 3001 1000",  # 29
+    "0200 0010 0001 1000 0001 0000 0310 0000",  # 30
+    "1001 0000 0000 0000 0000 1000 0001 0000 0010 0001 0000 1000 0000 0000 0100 1000 0000 0010 0000 0000 0200 0000 0000 0000",  # 31
+)
+# The feet of each measure, G or D on each note, and the labels by (measure, beat to the hundredth).
+CLUMSY_COMMUNICATION_22_TO_30_FEET = {
+    22: "G D G D G D G D G D G D", 23: "G D G D G D G D G D G", 24: "D G D G D G D G D G D",
+    25: "G D G D G D G D G D G", 26: "D G D G D G D G D G D G G D", 27: "G D G D G D G D G D G",
+    28: "D G D G D G D G D G D", 29: "G D G D G D G D G D G D G", 30: "D G D G D D",
+}
+CLUMSY_COMMUNICATION_22_TO_30_TECH = {
+    (22, 1.83): ["FS"], (22, 2.83): ["FS"], (23, 1.5): ["BT"], (23, 2.0): ["BT"],
+    (24, 1.5): ["BT"], (24, 2.0): ["BT"], (25, 1.33): ["BT"], (25, 1.83): ["BT"],
+    (25, 2.33): ["BT"], (26, 1.83): ["BT"], (26, 2.33): ["BT"], (27, 1.83): ["BT"],
+    (27, 2.33): ["BT"], (28, 1.5): ["BT"], (28, 2.0): ["BT"], (29, 1.33): ["BT"],
+    (29, 1.83): ["BT"], (29, 2.33): ["BT"], (30, 2.0): ["BT"], (30, 3.0): ["BT"],
+}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_reference_passage_of_clumsy_communication(mirror):
+    lines = measure_lines(CLUMSY_COMMUNICATION_22_TO_31, 21 * 192)
+    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_100)
+    inside = [i for i, row in enumerate(rows) if 22 <= measure_and_beat(row.row)[0] <= 30]
+    read: dict[int, list[str]] = {}
+    for i in inside:
+        hit = {rows[i].columns[c] in (parity.LEFT_HEEL, parity.LEFT_TOE)
+               for c in range(4) if rows[i].note_mask & (1 << c)}
+        read.setdefault(measure_and_beat(rows[i].row)[0], []).append(
+            "".join(name for name, is_left in (("G", True), ("D", False)) if is_left in hit))
+    turn = swapped if mirror else (lambda f: f)
+    assert {m: " ".join(turn(f)) for m, f in read.items()} == CLUMSY_COMMUNICATION_22_TO_30_FEET
+    labels = {}
+    for i in inside:
+        if annotations[i]:
+            measure, beat = measure_and_beat(rows[i].row)
+            labels[measure, round(beat, 2)] = annotations[i]
+    assert labels == CLUMSY_COMMUNICATION_22_TO_30_TECH
+    assert not any(rows[i].ghost_tech for i in inside)
