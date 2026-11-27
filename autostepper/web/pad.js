@@ -110,7 +110,7 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
     let on = placed[foot]?.cols || [];
     // Back on a key it left (the arrow next to its hold tapped again, or the Left of a bracket [L D] in the next
     // bracket [L U]): the foot lifts off all its keys and lands, rather than turn onto the one it strikes again. It only
-    // turns on a key it keeps, a hold. APT (Egg Scramble, Challenge 10), measure 34.
+    // turns on a key it keeps, a hold.
     if ([...leaving.keys()].some((col) => place.includes(col))) {
       return move(foot, Math.min(...leaving.values()), place, second);
     }
@@ -211,13 +211,26 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       const offs = new Map();
       // Back on keys it already stands on (the Left of its bracket [L D], tapped again): the whole foot lifts as off a
       // jack, all its keys at once, rather than turn onto that key a flight earlier.
+      // Not after a note of the other foot alone, though: the feet take turns, and this one lifts as early as for any step
+      // (the anticipation), not a jack's instant before. APT (Egg Scramble, Challenge 10), measure 38: the bracket [L U]
+      // at 2.5, Down by the right foot at 3, [L U] again at 3.5. Unless it holds a hold there, which it keeps: Right held
+      // by the right foot, Up tapped beside it after a Left (Godspeed (SX), Challenge, measure 4).
       const inPlace = cols.every((col) => standing[foot].has(col));
-      const flight = !standing[foot].size ? 0 : inPlace ? RELANDING
+      const before = notesPlayed ? feet?.[noteRows[notesPlayed - 1]] : null;
+      const holding = holder.some((who, col) => who === foot && holdEnd[col] >= second);
+      const alternating = foot !== UNKNOWN_FOOT && !holding && !!before && !before.includes(foot) && /[lr]/.test(before);
+      const flight = !standing[foot].size ? 0 : inPlace && !alternating ? RELANDING
         : flightTime(placed[foot]?.cols ?? [...standing[foot]], cols);
+      // Striking one of its keys again, the whole foot lifts (see `settle`): not before the end of a hold it is on, or
+      // nearly, though it lifts as early as for any step. SPIDER (SX), Challenge 12, at 9.2 s: [U R], Right held to the
+      // Left at 9.23 s, then Right again.
+      const strikesAgain = cols.some((col) => standing[foot].has(col));
+      const heldUntil = Math.max(-Infinity, ...holder.flatMap((who, col) => (who === foot && holdEnd[col] <= second
+        && standing[foot].has(col) ? [holdEnd[col] - HOLD_LET_GO] : [])));
       for (const col of standing[foot]) {
         if (cols.includes(col)) continue;
         // Not before it last changed footing (off a bracket's key for a mine, off a hold at its end): it leaves from there.
-        let off = Math.max(offBefore(col, second, flight), placed[foot]?.down ?? -Infinity);
+        let off = Math.max(offBefore(col, second, flight), placed[foot]?.down ?? -Infinity, strikesAgain ? heldUntil : -Infinity);
         if (lettingGo.has(col)) off = Math.max(off, noteBefore);
         offs.set(col, off);
         if (holder[col] === foot && holdEnd[col] > off && holdEnd[col] <= second) off = Math.max(off, holdEnd[col] - HOLD_LET_GO);
@@ -268,7 +281,15 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
           continue;
         }
         if (downSince[col] !== null) {
-          let off = given ?? offBefore(col, second, RELANDING);
+          // Its own key, struck again on the way to other keys (Left held, then the bracket [L D]): it sets off as for
+          // any step there, not a jack's instant before, and not before it last changed footing, nor before the end of its
+          // hold there, or nearly. APT (Egg Scramble, Challenge 10), measure 38, beat 2.5.
+          let off = given;
+          if (off === null && standing[foot].has(col)) {
+            off = Math.max(offBefore(col, second, flight), placed[foot]?.down ?? -Infinity, heldUntil);
+          } else if (off === null) {
+            off = offBefore(col, second, RELANDING);
+          }
           // Struck again with keys it leaves for others: off it as the whole foot lifts (see `settle`), not just before.
           if (given === null && standing[foot].has(col) && leaving.size) off = Math.min(off, ...leaving.values());
           if (standing[foot].has(col) || retapping.has(col)) leaving.set(col, off);

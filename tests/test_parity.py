@@ -3837,3 +3837,135 @@ def test_notes_a_warp_skips_have_no_foot_but_the_engine_reads_them():
     assert [row.row for row in rows] == [48, 192]
     _, rows, _ = parity.analyze_as_the_game(chart, timing)
     assert [row.row for row in rows] == [48, 96]  # beat 4 falls on the second of the warp too
+
+
+# Measures 57 to 59 of Samba Do Brasil (Wister MEGAPACK 2 FINAL, Challenge 10, 130 BPM), from row 0, as read by a
+# player at measure 59 (from row 384). Down held by the right foot from beat 2, Up with the left foot, then Right a 16th
+# later: the right toe taps it beside the hold (BT), the left foot plays Up again an 8th after, and the right foot takes
+# the head of Right as Down ends. A hold switch there, the left foot stepping back onto Down at 3.25, served nothing:
+# it left Up to the right foot, which then double stepped onto Right on beat 4.
+SAMBA_DO_BRASIL_57_TO_59 = ((0, "0001"), (24, "0010"), (48, "0200"), (72, "1000"), (84, "0001"), (96, "1000"),
+                            (120, "0001"), (144, "1000"), (168, "0300"), (180, "0001"), (192, "0100"), (216, "0010"),
+                            (240, "2000"), (264, "0010"), (276, "0100"), (300, "0001"), (324, "0100"), (348, "3001"),
+                            (372, "1000"), (396, "0011"), (420, "1000"), (432, "0200"), (468, "0010"), (480, "0001"),
+                            (504, "0010"), (528, "0302"), (552, "1003"), (564, "0010"))
+SAMBA_DO_BRASIL_59 = [(396, "..DD", ["BR"]), (420, "G...", []), (432, ".D..", []), (468, "..G.", []),
+                      (480, "...D", ["BT"]), (504, "..G.", []), (528, "...D", []), (552, "G...", []), (564, "..D.", [])]
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_a_lone_pair_under_a_hold_is_a_bracket_tap_when_the_free_foot_plays_its_arrow_again(mirror, bracket_chart):
+    lines = mirrored_lines(SAMBA_DO_BRASIL_57_TO_59) if mirror else SAMBA_DO_BRASIL_57_TO_59
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    _, rows, annotations = parity.analyze(chart, TIMING_130)
+    assert rows[0].bracket_style == bracket_chart
+    expected = mirrored_reading(SAMBA_DO_BRASIL_59) if mirror else SAMBA_DO_BRASIL_59
+    assert reading_from(rows, annotations, 384, 576, shift=384 if bracket_chart else 0) == expected
+    assert not any(row.ghost_tech for row in rows)
+
+
+# Measures 55 to 58 of Chronos (walk with you remix) (ITL Online 2026, Challenge 12, 148 BPM), from row 0, as read by a
+# player at measure 57 (from row 384). Down held by the right foot, two pairs under it: Up and Right, then Up and Left,
+# each a hold switch. The Up after the second pair comes on the hold's tail row: the right foot, back on Down, lets go
+# of it there, and the left foot plays Up, then the feet take turns on Right and Left. A bracket tap of Left by the left
+# foot would leave that Up to the wrong foot.
+CHRONOS_55_TO_58 = ((0, "0001"), (12, "0100"), (24, "0010"), (36, "0001"), (48, "0010"), (60, "0100"), (72, "0001"),
+                    (84, "1000"), (96, "0001"), (108, "0100"), (120, "0010"), (132, "0001"), (144, "0010"), (156, "0100"),
+                    (168, "0001"), (180, "1000"), (192, "0001"), (204, "0100"), (216, "0010"), (228, "0001"),
+                    (240, "0010"), (252, "0100"), (264, "0001"), (276, "1000"), (288, "0001"), (300, "0100"),
+                    (312, "0001"), (324, "0010"), (336, "0100"), (348, "1000"), (360, "0010"), (372, "1000"),
+                    (384, "0200"), (408, "0010"), (420, "0001"), (456, "0010"), (468, "1000"), (504, "0310"),
+                    (516, "0001"), (528, "1000"), (552, "1002"), (576, "0023"), (600, "0100"), (612, "1000"),
+                    (648, "0100"), (660, "0001"), (696, "0130"), (708, "1000"), (720, "0001"))
+CHRONOS_57 = [(384, ".D..", []), (408, "..G.", []), (420, "...D", []), (456, "..D.", []), (468, "G...", []),
+              (504, "..G.", []), (516, "...D", []), (528, "G...", []), (552, "G..D", [])]
+TIMING_148 = simfile.Timing(offset=0.0, bpms=[(0.0, 148.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_a_pair_whose_free_foot_plays_its_arrow_again_on_the_hold_tail_row_stays_a_hold_switch(mirror, bracket_chart):
+    lines = mirrored_lines(CHRONOS_55_TO_58) if mirror else CHRONOS_55_TO_58
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    shift = 384 if bracket_chart else 0
+    _, rows, annotations = parity.analyze(chart, TIMING_148)
+    expected = mirrored_reading(CHRONOS_57) if mirror else CHRONOS_57
+    assert reading_from(rows, annotations, 384, 576, shift=shift) == expected
+    assert [(row.ghost_row - shift, row.ghost_tech) for row in rows
+            if row.ghost_tech and 384 <= row.ghost_row - shift < 576] == [(432, ["HS"]), (480, ["HS"])]
+
+
+# Measures 23 to 29 of Clumsy Communication (ITG Tag Tournament 2024, Challenge 10, 100 BPM), from row 0, as read by a
+# player at measures 25 to 28 (rows 384 to 1152). In each, a hold with notes taking turns beside it, a 16th or a 12th
+# apart: m25 Down held by the right foot, Left, Right, Up, Right, Left, Right; m26 Up held by the right foot, Left,
+# Right, Down, Right; m27 Down held by the left foot, Up, Left, Right, Left; m28 Up held by the left foot, Down, Left,
+# Right, Left, Down. The foot on the hold taps the side arrow at each of its turns (BT), the other foot plays the rest:
+# nothing else, no double step, crossover or hold switch. The pairs among those notes read as hold switches gave the
+# free foot double steps and crossovers, and on Up the engine put the hold back on the heel between the turns.
+CLUMSY_COMMUNICATION_23_TO_29 = (
+    (0, "1000"), (24, "0001"), (40, "0100"), (48, "0001"), (64, "1000"), (72, "0031"), (88, "1000"), (96, "0200"),
+    (120, "0320"), (144, "0032"), (168, "0203"), (192, "0001"), (216, "1000"), (232, "0010"), (240, "1000"),
+    (256, "0001"), (264, "1300"), (280, "0010"), (288, "0200"), (312, "0302"), (336, "2003"), (360, "3200"),
+    (384, "1000"), (400, "0001"), (408, "0010"), (424, "0001"), (432, "1000"), (448, "0001"), (456, "0320"),
+    (480, "0230"), (504, "2300"), (528, "3002"), (552, "0203"), (576, "0320"), (600, "1000"), (616, "0001"),
+    (624, "0100"), (640, "0001"), (648, "1030"), (664, "0001"), (672, "0020"), (696, "0130"), (704, "0010"),
+    (712, "0100"), (720, "1000"), (736, "1000"), (744, "0001"), (768, "0200"), (792, "0010"), (808, "1000"),
+    (816, "0001"), (832, "1000"), (840, "0310"), (856, "1000"), (864, "0001"), (888, "1000"), (912, "0100"),
+    (936, "0020"), (960, "0100"), (984, "1000"), (1000, "0001"), (1008, "1000"), (1024, "0100"), (1032, "1030"),
+    (1048, "0001"), (1056, "0200"), (1080, "0320"), (1104, "2030"), (1128, "3200"), (1152, "0010"), (1168, "0001"),
+    (1176, "1000"), (1192, "0001"), (1200, "0010"), (1216, "0001"), (1224, "2300"), (1248, "3002"), (1272, "0203"),
+    (1296, "0320"), (1320, "2030"), (1336, "3001"), (1340, "1000"))
+# The labels of measures 25 to 28: (row, feet on the arrows of the note, labels).
+CLUMSY_COMMUNICATION_25_TO_28 = [(400, "...D", ["BT"]), (424, "...D", ["BT"]), (448, "...D", ["BT"]),
+                                 (616, "...D", ["BT"]), (640, "...D", ["BT"]), (808, "G...", ["BT"]),
+                                 (832, "G...", ["BT"]), (984, "G...", ["BT"]), (1008, "G...", ["BT"])]
+TIMING_100 = simfile.Timing(offset=0.0, bpms=[(0.0, 100.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_notes_taking_turns_beside_a_hold_are_bracket_taps_of_the_holding_foot(mirror, bracket_chart):
+    lines = mirrored_lines(CLUMSY_COMMUNICATION_23_TO_29) if mirror else CLUMSY_COMMUNICATION_23_TO_29
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    shift = 384 if bracket_chart else 0
+    _, rows, annotations = parity.analyze(chart, TIMING_100)
+    assert rows[0].bracket_style == bracket_chart
+    expected = mirrored_reading(CLUMSY_COMMUNICATION_25_TO_28) if mirror else CLUMSY_COMMUNICATION_25_TO_28
+    assert [step for step in reading_from(rows, annotations, 384, 1152, shift=shift) if step[2]] == expected
+    assert not any(row.ghost_tech for row in rows if 384 <= row.row - shift < 1152)
+
+
+
+# Measures 8 to 13 of Rainbow Road (Tech-Bit Adventures 4, Challenge 11, HT++ HS+ DS FS, 138 BPM), from row 0, as read by
+# a player at measures 10 to 12 (rows 384 to 960). A hold under 16ths that take turns beside it, its side arrow every
+# other note: m10 Right held by the right heel, its toe on each Up; m11 Left held, the left toe on each Up; m12 Left
+# held by the left toe, its heel on each Down. A bracket tap at each of the holding foot's turns, the last one just
+# before the tail too (m10 3.75), the other foot on the rest: no double step. The free foot played everything there,
+# the engine forgiving its double steps under a hold, and in m12 put the hold back on the heel between the turns.
+RAINBOW_ROAD_8_TO_13 = (
+    (0, "0001"), (24, "0010"), (48, "0100"), (72, "1000"), (84, "0001"), (96, "0200"), (120, "0310"), (132, "1000"),
+    (144, "0002"), (192, "1003"), (216, "0100"), (228, "1000"), (240, "0001"), (264, "0100"), (276, "0001"),
+    (288, "2000"), (312, "0100"), (336, "3001"), (348, "0100"), (360, "0010"), (372, "1000"), (384, "0002"),
+    (408, "0100"), (420, "0010"), (432, "0100"), (456, "0010"), (468, "1000"), (480, "0010"), (504, "0100"),
+    (516, "0010"), (528, "0103"), (552, "0001"), (576, "2000"), (600, "0100"), (612, "0010"), (624, "0100"),
+    (648, "0010"), (660, "0001"), (672, "0010"), (696, "0100"), (708, "0010"), (720, "0100"), (744, "0010"),
+    (756, "0001"), (762, "3000"), (768, "2000"), (792, "0001"), (804, "0100"), (816, "0001"), (840, "0100"),
+    (852, "0010"), (864, "0100"), (888, "0001"), (900, "0100"), (912, "0001"), (936, "3100"), (948, "0010"),
+    (960, "1000"), (984, "0100"), (996, "1000"), (1008, "0001"), (1032, "0100"), (1044, "0001"), (1056, "2000"),
+    (1080, "0100"), (1104, "3001"), (1116, "0100"), (1128, "0010"), (1140, "1000"),)
+RAINBOW_ROAD_10_TO_12 = ([(row, "..D.", ["BT"]) for row in (420, 456, 480, 516)]
+                         + [(row, "..G.", ["BT"]) for row in (612, 648, 672, 708, 744)]
+                         + [(row, ".G..", ["BT"]) for row in (804, 840, 864, 900)])
+TIMING_138 = simfile.Timing(offset=0.0, bpms=[(0.0, 138.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize("bracket_chart", [False, True])
+def test_a_stream_taking_turns_beside_a_hold_is_bracket_taps_up_to_the_tail(mirror, bracket_chart):
+    lines = mirrored_lines(RAINBOW_ROAD_8_TO_13) if mirror else RAINBOW_ROAD_8_TO_13
+    chart = walk_then(lines, BRACKET_WALK) if bracket_chart else chart_of(lines)
+    shift = 384 if bracket_chart else 0
+    _, rows, annotations = parity.analyze(chart, TIMING_138)
+    expected = mirrored_reading(RAINBOW_ROAD_10_TO_12) if mirror else RAINBOW_ROAD_10_TO_12
+    assert [step for step in reading_from(rows, annotations, 384, 960, shift=shift) if step[2]] == expected

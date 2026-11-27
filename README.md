@@ -68,6 +68,39 @@ Le bouton **3D** de l'encart, expérimental, remplace l'image fixe du robot par 
 
 La synchro se corrige dans le panneau de gauche. Changer l'offset garde les notes ; changer le BPM (boutons `÷2` et `×2` compris) retire les charts et demande de relancer la génération. Sur une chart existante, offset et BPM gardent les notes sur leurs lignes. Une chart qui a sa propre synchro dans le fichier ne se règle pas ici.
 
+## Robot danseur en direct
+
+Le robot 3D de l'éditeur peut danser la chart que joue ITGmania, au moment où le jeu en est, dans sa propre fenêtre ou dans OBS.
+
+```
+python -m robot_live              # ou RobotLive.bat
+python -m robot_live --simulator  # avec le simulateur
+```
+
+Le serveur écoute sur le port 8766 (`--port` pour un autre) et ouvre le robot dans une fenêtre Edge. Le jeu s'y connecte en WebSocket sur `ws://127.0.0.1:8766/ws/game`. Le serveur lit la chart avec le profil **Tech**, comme l'éditeur (`autostepper/reading.py`), et la transmet aux pages du robot. Celles-ci calculent la danse elles-mêmes avec `pad.js` et `dancer.js`, puisque la pose ne dépend que de la seconde de la chanson. Une chart déjà lue revient tout de suite (un restart, la même chart rejouée).
+
+| Message du jeu | Quand | Champs |
+|---|---|---|
+| `chart` | au début de chaque chanson | `player` (`P1`, `P2`), `simfile` (le texte du fichier), `kind` (`ssc` ou `sm`), `steps_type`, `difficulty` (`Challenge` ou `Difficulty_Challenge`), et pour une Edit `description` ou `meter` |
+| `clock` | tout du long, à chaque image du jeu | `music` (la seconde de la chanson où en sont les flèches), `engine` (l'horloge du jeu, `GetTimeSinceStart`), `rate`, `paused` |
+| `stop` | en quittant la chanson | `player` : le robot se repose |
+
+Un message `chart` peut aussi arriver en binaire : une ligne de JSON sans `simfile`, puis les octets du fichier tels qu'ils sont sur le disque. C'est ce que fait le thème, car un simfile n'est pas toujours en UTF-8 (beaucoup d'anciens sont en Windows-1252), alors qu'un message texte doit l'être.
+
+La page recale son horloge sur celle du jeu. Des messages reçus dans les 4 dernières secondes, elle garde celui qui est arrivé le plus vite, les autres ayant été retardés en route (une image du jeu, le réseau). Puis elle dessine le robot à chaque image, quel que soit le rythme des messages. `tools/live_check.py` le mesure avec des messages retardés de 0 à 40 ms : moins de 1,5 ms d'écart avec la musique, en lecture, à 1,5×, après un saut, et à l'arrêt en pause.
+
+- **Fenêtre** : `http://127.0.0.1:8766/robot`. Elle reste animée même cachée sous le jeu, pour une capture de fenêtre.
+- **OBS** : une source *Navigateur* sur `http://127.0.0.1:8766/robot?bg=transparent`, en 368 × 514 ou un multiple : seuls le pad et le robot apparaissent. `bg=00ff00` les pose sur une couleur unie.
+- **Autres réglages de l'adresse** : `player=P2` (par défaut, le premier joueur dont une chart arrive), `model=v1` (le v3 par défaut), `lead=20` (millisecondes d'avance du robot sur la musique, négatif pour du retard : de quoi le caler sur la capture du jeu), `hud=0` (sans la légende).
+
+**Le style du robot** se règle dans `robot_live/reglages.py`, avec les curseurs du panneau « Style du robot 3D » de l'éditeur : `OPTIMISATION_HAUTEUR_PIEDS` et `JEU_AU_CENTRE` (de 0 à 100 %, ou `"AUTO"` : selon la chart), `ANTICIPATION` (de 50 à 400 ms, ou `"DÉFAUT"` : 191 ms). Il suffit d'enregistrer le fichier : le robot change aussitôt, même en pleine chanson, et la console le confirme. Une valeur mal écrite est signalée dans la fenêtre du robot et dans la console, et le robot garde ses réglages d'avant. Le fichier est lu sans être exécuté. `--reglages` en donne un autre.
+
+**Dans ITGmania**, avec le thème Simply Love modifié (`Simply-Love-SM5-itgmania-release_wister`) : option *Robot danseur* → *Tech* dans les Aesthetic Modifiers (ScreenPlayerOptions4), pour chaque joueur. Il faut autoriser le jeu à joindre le robot, une fois, dans `%APPDATA%\ITGmania\Save\Preferences.ini`, jeu fermé : `HttpEnabled=1` et `127.0.0.1` ajouté à `HttpAllowHosts`, sans espace après la virgule (`HttpAllowHosts=*.groovestats.com,127.0.0.1`). Le thème garde la connexion d'un écran à l'autre (`Scripts/SL-DancingRobot.lua`), et le robot peut être lancé avant ou après le jeu. La seconde envoyée est celle où les flèches arrivent sur les récepteurs : `GetMusicSecondsVisible()` plus le décalage global du jeu (multiplié par la vitesse).
+
+Le **simulateur** (`/simulator`) tient la place du jeu : il joue une chanson de `_example` ou n'importe quel `.ssc` ou `.sm` du disque, avec sa musique, et envoie au serveur exactement les messages du jeu. Lecture, pause, ±5 s, vitesse, changement de chart ou de joueur, « Quitter la chanson », et une gigue réseau simulée.
+
+Limites actuelles : dance-single seulement. Le robot danse la chart telle qu'elle est écrite : Mirror, Left, Right et Shuffle ne sont pas encore pris en compte. Une chart longue jamais lue met quelques secondes à arriver (sa lecture, et sa note par le modèle, que suit le style `AUTO`) : le jeu pourra l'envoyer dès qu'elle est choisie.
+
 ## Comment ça marche
 
 | Étape | Module | Principe |
@@ -172,4 +205,5 @@ python tools/train_models.py --holdout && python tools/eval_generator.py && pyth
 python -m pytest tests             # tests automatiques
 python tools/ui_check.py --out <dossier>   # parcours complet dans Edge, avec captures
 python tools/robot_check.py               # le robot 3D sur chaque chart de _example : pieds sur les touches allumées (--model v2 : le modèle v2)
+python tools/live_check.py                # le robot en direct dans Edge : sa synchro avec le jeu mesurée, ses pages en images
 ```

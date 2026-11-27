@@ -243,7 +243,11 @@ class Song:
 # Parsing
 # ---------------------------------------------------------------------------
 def _read_text(path: Path) -> str:
-    raw = path.read_bytes()
+    return decode_text(path.read_bytes())
+
+
+def decode_text(raw: bytes) -> str:
+    """The text of a simfile from its bytes: UTF-8, else Windows-1252 as in many old ones."""
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             return raw.decode(encoding)

@@ -78,6 +78,29 @@ export class Timing {
   }
 }
 
+/**
+ * The holds and rolls of a chart, in the order they end: `{ col, head, tail, roll, fake }`, rows for head and tail.
+ * `rows` maps a row to its line, `sortedRows` lists them in order, and `timing` says which rows are fakes.
+ */
+export function holdsOf(sortedRows, rows, timing) {
+  const holds = [];
+  const open = [null, null, null, null];
+  for (const row of sortedRows) {
+    const line = rows.get(row);
+    for (let c = 0; c < 4; c++) {
+      const ch = line[c];
+      if (ch === "2" || ch === "4") {
+        open[c] = { col: c, head: row, tail: null, roll: ch === "4", fake: timing.isFakeRow(row) };
+      } else if (ch === "3" && open[c]) {
+        open[c].tail = row;
+        holds.push(open[c]);
+        open[c] = null;
+      }
+    }
+  }
+  return holds;
+}
+
 function upperBound(list, value) {
   let low = 0;
   let high = list.length;
@@ -145,10 +168,10 @@ const VOICES_WIDTH = VOICE_ORDER.length * VOICE_STEP;
 const READOUT_WIDTH = 228;
 const TAGS_WIDTH = 90;
 // How fast a key of the pad goes off when the foot leaves it: gone by the time a mine arrives.
-const PAD_HALF_LIFE_MS = 40;
+export const PAD_HALF_LIFE_MS = 40;
 // In play, the pad and its robot are shown this many seconds ahead of the music: a foot is seen pressing
 // its key on the note, not just after it. Stopped, they show the marker's moment exactly.
-const PAD_LEAD = 0.02;
+export const PAD_LEAD = 0.02;
 // Step by step, the marker is this close to a step's moment to be on it: the next step is the one after.
 const ON_STEP = 1e-4;
 
@@ -331,21 +354,7 @@ export class Playfield {
 
   _reindex() {
     this.sortedRows = [...this.rows.keys()].sort((a, b) => a - b);
-    this.holds = [];
-    const open = [null, null, null, null];
-    for (const row of this.sortedRows) {
-      const line = this.rows.get(row);
-      for (let c = 0; c < 4; c++) {
-        const ch = line[c];
-        if (ch === "2" || ch === "4") {
-          open[c] = { col: c, head: row, tail: null, roll: ch === "4", fake: this.timing.isFakeRow(row) };
-        } else if (ch === "3" && open[c]) {
-          open[c].tail = row;
-          this.holds.push(open[c]);
-          open[c] = null;
-        }
-      }
-    }
+    this.holds = holdsOf(this.sortedRows, this.rows, this.timing);
     // Rows the game judges: fakes and warped notes get no clap, no flash and no foot (see Timing.isFakeRow).
     this.realRows = this.sortedRows.filter((row) => !this.timing.isFakeRow(row));
     this.clapRows = this.realRows.filter((row) => /[124]/.test(this.rows.get(row)));

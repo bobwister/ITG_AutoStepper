@@ -1,12 +1,13 @@
 """The 3D robot on every chart of a folder: its feet on the lit keys, and only there.
 
-    python tools/robot_check.py [--charts _example] [--only SPIDER] [--model v3]
+    python tools/robot_check.py [--charts _example] [--only SPIDER] [--model v3] [--anticipation 0.4]
 
 Opens each .ssc or .sm of the folder in the app (headless Edge, as tools/ui_check.py), and each of its
 dance-single charts in the editor, with the 3D robot. On each chart, ``robot_on_keys`` checks every
 10 ms that a key is lit when, and only when, a foot of the robot stands on it, never both feet at once, and that
 on each note its foot is down on its key as painted, and ``robot_ankles`` that the legs of the model
-(``--model``, the v1 by default) bring its ankle there. Exit code 1 if a chart fails.
+(``--model``, the v1 by default) bring its ankle there. ``--anticipation``: how early a foot sets off, in seconds, as
+the dance style's slider sets it (pad.js's padMotion), the default otherwise. Exit code 1 if a chart fails.
 
 Real charts have what a generated one rarely has: holds a foot pivots on, holds the analysis has a foot
 let go of, fakes, 32nds at speed. That is where pad.js and dancer.js went wrong before.
@@ -32,7 +33,7 @@ from ui_check import EDGE, OPENED_AND_READY, ROOT, Page, close_browser, free_por
 BUTTONS = {"v1": "pip-3d", "v3": "pip-3d-v3"}
 
 
-async def check(page: Page, folder: Path, only: str | None, model: str) -> int:
+async def check(page: Page, folder: Path, only: str | None, model: str, anticipation: float | None) -> int:
     failed = 0
     robot_on = False
     for song in sorted(path for path in folder.iterdir() if path.is_dir()):
@@ -53,6 +54,11 @@ async def check(page: Page, folder: Path, only: str | None, model: str) -> int:
                 await page.eval(f"document.getElementById('{BUTTONS[model]}').click(); true")
                 await page.wait(f"window.__autostepper.robot3d?.modelName === '{model}'", 60, f"3D robot {model}")
                 robot_on = True
+            if anticipation is not None:
+                field = "window.__autostepper.field"
+                await page.eval(f"{field}.setAnticipation({anticipation}); true")
+                await page.wait(f"{field}.anticipation === {anticipation} && window.__autostepper.robot3d.steps === {field}.padSteps",
+                                5, f"anticipation {anticipation}")
             await asyncio.sleep(0.3)
             slot = await page.eval("window.__autostepper.state.editSlot")
             found = await robot_on_keys(page)
@@ -109,7 +115,7 @@ async def run(args: argparse.Namespace) -> int:
             for domain in ("Page", "Runtime", "Log", "DOM"):
                 await page.send(f"{domain}.enable")
             await page.wait("document.readyState === 'complete' && !!window.__autostepper", 20, "app loaded")
-            code = await check(page, (ROOT / args.charts).resolve(), args.only, args.model)
+            code = await check(page, (ROOT / args.charts).resolve(), args.only, args.model, args.anticipation)
             page.reader.cancel()
             return code
     finally:
@@ -126,6 +132,7 @@ def main() -> None:
     parser.add_argument("--charts", default="_example", help="a folder of song folders, as a pack")
     parser.add_argument("--only", help="only the songs whose folder name holds this")
     parser.add_argument("--model", choices=sorted(BUTTONS), default="v1", help="the model of the robot (robot3d.js's MODELS)")
+    parser.add_argument("--anticipation", type=float, help="how early a foot sets off, in seconds (the default otherwise)")
     sys.exit(asyncio.run(run(parser.parse_args())))
 
 
