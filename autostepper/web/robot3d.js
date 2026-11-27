@@ -6,7 +6,6 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { PANEL, STYLE, ankleOf, planDance, poseAt } from "./dancer.js";
-import { physicsPoseAt } from "./physics-dance.js";
 
 // The models it can dance with: the lite exports of _assets/robot_itg and _assets/robot_itg_v3. One rig for
 // both (bone names, hierarchy, bind pose at rest): the lengths and places of the bones, and their rest
@@ -229,14 +228,13 @@ export class Robot3D {
    * Draws the robot at this second of the chart. `steps`: where each foot stands (playfield's padSteps);
    * `style`: how it plays them (dancer.js), the last one given if none.
    */
-  show(second, steps, style = this.style, physics = steps === this.steps ? this.physics : null) {
+  show(second, steps, style = this.style) {
     if (!this.rig) return;
-    if (steps !== this.steps || physics !== this.physics || style.lift !== this.style.lift || style.centre !== this.style.centre || this.planned !== this.body) {
+    if (steps !== this.steps || style.lift !== this.style.lift || style.centre !== this.style.centre || this.planned !== this.body) {
       this.steps = steps;
       this.style = { lift: style.lift, centre: style.centre };
       this.planned = this.body;
-      this.physics = physics;
-      this.plan = physics || planDance(steps, this.style, this.body.sole);
+      this.plan = planDance(steps, this.style, this.body.sole);
       this.second = null;
     }
     const width = this.canvas.clientWidth;
@@ -245,7 +243,7 @@ export class Robot3D {
     if (!this.size) this._resize(width, height);
     else if (second === this.second) return;
     this.second = second;
-    this.pose = this.physics ? physicsPoseAt(this.plan, second) : poseAt(this.plan, second, this.body);
+    this.pose = poseAt(this.plan, second, this.body);
     this._pose(this.pose);
     this.renderer.render(this.scene, this.camera);
   }
@@ -273,7 +271,7 @@ export class Robot3D {
     const set = (bone, rotation) => setWorldQuaternion(bone, rotation.multiply(restQ(bone)));
 
     setWorldPosition(b.hips, new THREE.Vector3(hips.x, hips.y, hips.z));
-    set(b.hips, turned(turn, this.physics ? 0 : -LEAN.hips, this.physics ? 0 : SWAY.hips * weight));
+    set(b.hips, turned(turn, -LEAN.hips, SWAY.hips * weight));
     set(b.spine, turned(turn * TWIST.spine, -LEAN.spine, SWAY.spine * weight));
     set(b.chest, turned(turn * TWIST.chest, -LEAN.chest, SWAY.chest * weight));
     set(b.neck, turned(turn * TWIST.neck, 0.03));

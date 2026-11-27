@@ -15,7 +15,7 @@ from .simfile import Chart, Timing
 
 PITCH, LENGTH, WIDTH = .5, .292, .134  # the displayed mannequin's geometry
 TOUCH, FLIGHT, HOVER, SETTLE, GRACE, ROLL = .025, .45, .10, .18, .25, .20
-SPEED, ACCEL, BEAM = 9., 450., 12
+SPEED, ACCEL, BEAM, CHUNK, SHALLOW = 9., 450., 12, 4, 4  # certification: intervals per group, rounds over all
 THIGH, SHIN, HIP = .40073, .37135, .084
 CAPSULE = (.077, .022, .027)  # enclosing rounded soles, shins, thighs
 KEYS = ((-1, 0), (0, 1), (0, -1), (1, 0))
@@ -89,14 +89,21 @@ def chain(move,since=-math.inf):
     return result[::-1]
 
 
+def track(paths, times, owner):
+    """Poses at times[i] along paths[owner[i]] (oldest move first) with the loading of the contact reached by then."""
+    rows = [[(m.start,m.end,m.a.x,m.a.y,m.a.z,m.a.yaw,m.b.x,m.b.y,m.b.z,m.b.yaw,m.lift,.2*((1+.65*(len(m.b.cols)==2))**2-1))
+             for m in path] for path in paths]
+    table = np.array([row+[(math.inf,)*12]*(max(map(len,rows))-len(row)) for row in rows])
+    index = np.sum(times[:,None] >= table[owner,:,0],axis=1)-1  # the move under way, else the first one
+    start,end,ax,ay,az,ayaw,bx,by,bz,byaw,lift,load = table[owner,np.maximum(index,0)].T
+    u = np.clip((times-start)/np.maximum(end-start,1e-9),0,1)
+    s = u**3*(10+u*(-15+6*u))
+    return (np.stack((ax+(bx-ax)*s,ay+(by-ay)*s+64*lift*u**3*(1-u)**3,az+(bz-az)*s,ayaw+(byaw-ayaw)*s),axis=-1),
+            np.where((index>=0)&(times>=end),load,0.))
+
+
 def sample(move, times):
-    out = move.at(times)
-    pending = times < move.start
-    while np.any(pending) and move.previous is not None:
-        move = move.previous
-        out[pending] = move.at(times[pending])
-        pending &= times < move.start
-    return out
+    return track([chain(move)],times,np.zeros(len(times),dtype=int))[0]
 
 
 def contact(move, time):
@@ -208,6 +215,7 @@ def valid_path(moves, start, end, certify=False, model='v2'):
     paths = [chain(m,start) for m in moves]
     starts = [[m.start for m in path] for path in paths]
     breaks = sorted({start,end,*(t for path in paths for x in path for t in (x.start,x.end) if start<t<end)})
+    sampled, currents, bounds = [], [], []
     for lo, hi in zip(breaks, breaks[1:]):
         current = [path[max(0,bisect_right(ts,(lo+hi)/2)-1)] for path,ts in zip(paths,starts)]
         speed = 0.
@@ -215,27 +223,20 @@ def valid_path(moves, start, end, certify=False, model='v2'):
             if move.start < hi and move.end > lo:
                 speed += (1.875*math.sqrt((move.b.x-move.a.x)**2+(move.b.z-move.a.z)**2+(move.b.y-move.a.y)**2)
                           + 10*move.lift + .8*abs(move.b.yaw-move.a.yaw))/(move.end-move.start)
-        # IK stays away from singularities: a conservative endpoint-speed enclosure.
-        bound = 80*speed
+        currents.append(current)
+        bounds.append(80*speed)  # IK stays away from singularities: a conservative endpoint-speed enclosure.
         if not certify:
             times = np.linspace(lo,hi,max(2,math.ceil((hi-lo)/.025)+1))
-            if np.min(clearance([m.at(times) for m in current],model)[0]) <= 0:
-                return False
-        else:
-            lows, highs = np.array([lo]), np.array([hi])
-            for _ in range(22):
-                if len(lows)>32768:
-                    return False
-                mid = (lows+highs)/2
-                gaps = clearance([m.at(mid) for m in current],model)[0]
-                if np.any(gaps <= 0):
-                    return False
-                pending = gaps <= bound*(highs-lows)/2
-                if not np.any(pending):
-                    break
-                lows, highs, mid = lows[pending], highs[pending], mid[pending]
-                lows, highs = np.r_[lows,mid], np.r_[mid,highs]
-            else:
+            sampled.append([m.at(times) for m in current])
+    if sampled and np.min(clearance([np.concatenate(feet) for feet in zip(*sampled)],model)[0]) <= 0:
+        return False
+    if certify and currents:  # a few rounds over the whole path find an early collision anywhere
+        bounds = np.array(bounds)
+        state = bisection(currents,bounds,np.array(breaks[:-1]),np.array(breaks[1:]),np.arange(len(currents)),SHALLOW,model)
+        for first in range(0,len(currents),CHUNK):  # then deeper, a few intervals at a time, in order
+            group = (state[2] >= first) & (state[2] < first+CHUNK) if state else None
+            rest = state and bisection(currents,bounds,*(x[group] for x in state),22-SHALLOW,model)
+            if rest is None or len(rest[2]):
                 return False
     air = []
     for path in paths:
@@ -252,11 +253,29 @@ def valid_path(moves, start, end, certify=False, model='v2'):
     return all(min(b,d)-max(a,c) <= .22 for a,b in air[0] for c,d in air[1] if b>c and d>a)
 
 
+def bisection(currents, bounds, lows, highs, owner, rounds, model):
+    """Rounds of certification of the intervals owner[i], [lows[i], highs[i]]: what is left to split, or None."""
+    for _ in range(rounds):
+        if not len(owner):
+            break
+        if np.bincount(owner).max() > 32768:
+            return None
+        mid = (lows+highs)/2
+        gaps = clearance([track([[currents[o][f]] for o in range(owner.min(),owner.max()+1)],mid,owner-owner.min())[0]
+                          for f in range(2)],model)[0]
+        if np.any(gaps <= 0):
+            return None
+        pending = gaps <= bounds[owner]*(highs-lows)/2
+        lows, highs, mid, owner = lows[pending], highs[pending], mid[pending], owner[pending]
+        lows, highs, owner = np.r_[lows,mid], np.r_[mid,highs], np.r_[owner,owner]
+    return lows, highs, owner
+
+
 def events(chart, timing):
     """Judged events, plus contact deadlines through hold/roll tails. No parity flags."""
     grouped, spans, heads = {}, [], {}
     for row, line in chart.sorted_rows():
-        if timing.is_fake_row(row) or any(a < row/48 < a+n for a,n in timing.warps):
+        if timing.is_fake_row(row):
             continue
         t = round(timing.row_to_sec(row), 6)
         data = grouped.setdefault(t, [row, 0, 0, 0, 0])
@@ -304,16 +323,15 @@ class Node:
     touch: tuple = (-math.inf,-math.inf)
 
 
-def posture(moves,times,model):
-    strain = .8*skeleton([sample(m,times) for m in moves],model)[3]
-    for move in moves:
-        pending = np.ones(len(times),dtype=bool)
-        while move is not None and np.any(pending):
-            select = pending & (times>=move.end)
-            strain[select] += .2*((1+.65*(len(move.b.cols)==2))**2-1)
-            pending &= times<move.start
-            move = move.previous
-    return strain
+def retiming(plans, model):
+    """Posture integral of each (moves, former moves, start, t, previous time) minus what the former plan had there
+    until the previous time: retiming a foot changes past posture too. One IK call for all the plans of an event."""
+    grids, n = [np.linspace(s,t,max(2,math.ceil((t-s)/.025)+1)) for *_,s,t,_ in plans]*2, len(plans)
+    times, owner = np.concatenate(grids), np.repeat(np.arange(2*n),[len(g) for g in grids])
+    feet, loads = zip(*(track([chain(p[k][f],p[2]) for k in (0,1) for p in plans],times,owner) for f in range(2)))
+    strain, cuts = .8*skeleton(feet,model)[3]+loads[0]+loads[1], np.cumsum([0]+[len(g) for g in grids])
+    return [float(np.trapezoid(strain[cuts[i]:cuts[i+1]]-np.where(grids[i]>p[4],0.,strain[cuts[n+i]:cuts[n+i+1]]),grids[i]))
+            for i,p in enumerate(plans)]
 
 
 def advance(node, event, split, previous_time, model='v2', prepare=None, poses=None, preview=False, extra_support=True, check=True):
@@ -361,12 +379,9 @@ def advance(node, event, split, previous_time, model='v2', prepare=None, poses=N
     start = min([previous_time]+[m.start for m,old in zip(moves,node.moves) if m is not old])
     if check and not valid_path(moves, start, t,model=model):
         return None
-    # Retiming a foot changes past posture too: subtract the formerly planned integral.
-    times = np.linspace(start,t,max(2,math.ceil((t-start)/.025)+1))
-    new = posture(moves,times,model)
-    old = posture(node.moves,times,model)
-    old[times > previous_time] = 0
-    extra += float(np.trapezoid(new-old,times))
+    if check is None:  # the search batches the posture integrals of all its candidates
+        return tuple(moves),extra,start
+    extra += retiming([(moves,node.moves,start,t,previous_time)],model)[0]
     return Node(tuple(moves),node.cost+extra,node,masks,tuple(t if mask else node.touch[f] for f,mask in enumerate(masks)))
 
 
@@ -437,7 +452,7 @@ def _analyze(notes, times, model):
         required = event[3]
         futures = [e for e in timeline[index+1:] if e[5] or e[4]][:2]
         splits = [m for m in range(16) if m & ~required == 0 and placements(m,0,model) and placements(required & ~m,1,model)]
-        best = {}
+        best, pending = {}, {}
         for node,split in product(nodes,splits):
             masks = (split,required & ~split)
             preparations = [None]+[(f,placements(1<<c,f,model)[0],future[0])
@@ -448,12 +463,17 @@ def _analyze(notes, times, model):
             supports = (False,True) if any(mask and not mask & ~coverage(m.b,model) and any(not (required|event[4])>>c&1 for c in m.b.cols)
                                          for mask,m in zip(masks,node.moves)) else (False,)
             for preparation,poses,extra in product(preparations,product(*options),supports):
-                candidate = advance(node,event,split,previous,model,preparation,poses,extra_support=extra,check=False)
-                if candidate is None:
-                    continue
-                key = (candidate.touch,tuple((m.b,m.start,m.end,m.a,m.lift,m.keep) for m in candidate.moves))
-                if key not in best or candidate.cost < best[key].cost:
-                    best[key] = candidate
+                planned = advance(node,event,split,previous,model,preparation,poses,extra_support=extra,check=None)
+                if planned is not None:  # the same moves from the same node cost the same: one posture integral
+                    key = (tuple(event[0] if mask else node.touch[f] for f,mask in enumerate(masks)),
+                           tuple((m.b,m.start,m.end,m.a,m.lift,m.keep) for m in planned[0]))
+                    pending.setdefault((id(node),key),(node,masks,key,*planned))
+        values = list(pending.values())
+        postures = retiming([(moves,node.moves,s,event[0],previous) for node,_,_,moves,_,s in values],model) if values else []
+        for (node,masks,key,moves,extra,_),posture in zip(values,postures):
+            candidate = Node(moves,node.cost+(extra+posture),node,masks,key[0])
+            if key not in best or candidate.cost < best[key].cost:
+                best[key] = candidate
         def priority(node):
             if not futures:
                 return node.cost,node.cost

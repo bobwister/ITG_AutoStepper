@@ -87,10 +87,15 @@ L'analyse du format, des notions et du corpus est détaillée dans [docs/ANALYSE
 
 Le sélecteur du robot propose un quatrième profil **Physics**, expérimental : il
 cherche des trajectoires selon le déplacement, la cadence, la posture et la pression
-des brackets, sans lire les intentions de style de la chart. Le pad et le robot 3D
-affichent les trajectoires calculées. La première lecture peut prendre plusieurs
-minutes sur une longue chart ; un compteur indique le temps de calcul écoulé et
-les lectures récentes sont mises en cache. Une recherche sans solution affiche
+des brackets, sans lire les intentions de style de la chart. Il ne change que les
+pieds et les techniques : le pad et le robot 3D les jouent comme sous les autres
+profils, avec les mêmes réglages de hauteur, de centrage et d'anticipation. Quand
+Physics est le profil choisi, une chart ouverte s'affiche tout de suite et ses pieds
+sont cherchés en arrière-plan, pour le robot choisi ; la chart ouverte dans l'éditeur
+passe en priorité. Le calcul peut prendre plusieurs dizaines de secondes par chart
+longue. Lu autrement (autre robot, notes
+modifiées), un compteur indique le temps de calcul écoulé ; les lectures récentes
+sont gardées, et une même chart demandée deux fois n'est calculée qu'une fois. Une recherche sans solution affiche
 une erreur persistante sous le sélecteur ; recliquer Physics permet de réessayer.
 Les hypothèses et limites du modèle réduit sont
 décrites dans [docs/PHYSICS.md](docs/PHYSICS.md).

@@ -114,7 +114,11 @@ function bindRobot3d() {
       if (await mine.use(model) && mine === robot) {
         robot3d = robot;
         $("pip").classList.add("is-3d");
-        if (state.profile.name === "physics" && readingPhysicsModel !== model) showReading();
+        if (state.profile.name === "physics" && readingPhysicsModel !== model) {
+          readingPhysicsModel = model;
+          syncProfile();
+          showReading();
+        }
       }
     } catch (error) {
       if (wanted !== model) return;
@@ -137,6 +141,8 @@ function bindRobot3d() {
   let stored = null;
   try { stored = localStorage.getItem(PIP_3D_KEY); } catch { /* storage may be unavailable: the drawing is fine */ }
   const model = Object.keys(ROBOT_STORED).find((name) => ROBOT_STORED[name] === stored);
+  // Physics reads for the robot that will dance, not the one shown while it loads: no second search once it is in.
+  if (model) readingPhysicsModel = model;
   if (model) set(model, false);
 }
 
@@ -1143,6 +1149,16 @@ function loadChartIntoEditor(slot) {
 let readingRequest = 0;
 let readingPhysicsModel = "v2";
 let physicsStatusTimer = null;
+let fieldBusyTimer = null;
+
+/** Over the chart while its feet are computed (null: done). Physics takes up to minutes, its feet cleared meanwhile. */
+function setFieldBusy(message) {
+  clearTimeout(fieldBusyTimer);
+  const busy = $("field-busy");
+  if (message === null) { busy.hidden = true; return; }
+  $("field-busy-text").textContent = message;
+  busy.hidden = false;
+}
 
 function setPhysicsStatus(message, state) {
   const status = $("physics-status");
@@ -1152,10 +1168,43 @@ function setPhysicsStatus(message, state) {
   status.setAttribute("aria-live", state === "pending" ? "off" : state === "error" ? "assertive" : "polite");
 }
 
+// The reading on screen, and the one asked for, by what they depend on (readingKey). The song's details come again
+// with each change of its state (its voices separated, a poll): the same chart, read the same way, isn't asked
+// again, nor its feet cleared. Physics takes minutes: starting over at each of these, its feet never came.
+let shownReading = null;
+let askedReading = null;
+
+const physicsModel = () => robot3d?.modelName || readingPhysicsModel;
+
+function readingKey(data) {
+  const { name, dsBpmMin, jaBpmMax } = state.profile;
+  return JSON.stringify([state.editSongId, state.editSlot, name, name === "double_step" ? [dsBpmMin, jaBpmMax] : null,
+    name === "physics" ? physicsModel() : null, data.rows, data.timing || state.detail?.analysis?.timing]);
+}
+
+/** Tells the server the viewer's profile: under Physics, the charts opened next come with their feet. */
+function syncProfile() {
+  postJson("/api/profile", { profile: state.profile.name, physics_model: physicsModel() })
+    .catch((error) => console.warn(error));
+}
+
 /** Puts the chart being edited on screen as the chosen profile reads it. */
 async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
   if (!data) return;
+  const key = readingKey(data);
+  if (state.profile.name !== "tech") {
+    // Under way: it shows when it comes, with the chart's report as it is then.
+    if (askedReading === key) return;
+    if (shownReading?.key === key) {
+      const report = { ...data.report, ...shownReading.reading };
+      field.setReport(report);
+      renderEditorStats(report, data);
+      return;
+    }
+  }
   clearInterval(physicsStatusTimer);
+  setFieldBusy(null);
+  shownReading = askedReading = null;
   const request = ++readingRequest;
   const reference = data.report;
   let report = reference;
@@ -1172,17 +1221,27 @@ async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
     if (name === "physics") $("tech-source").textContent = "Physics : recherche des trajectoires en cours…";
     if (name === "physics") {
       const started = performance.now();
-      const tick = () => setPhysicsStatus(`Calcul des pieds… ${formatTime((performance.now() - started) / 1000)}`, "pending");
+      const tick = () => {
+        const elapsed = formatTime((performance.now() - started) / 1000);
+        setPhysicsStatus(`Calcul des pieds… ${elapsed}`, "pending");
+        $("field-busy-text").textContent = `Calcul des pieds Physics… ${elapsed}`;
+      };
+      setFieldBusy("");
       tick();
       physicsStatusTimer = setInterval(tick, 1000);
+    } else {
+      // The other profiles answer at once: only a slow answer is announced, the chart doesn't blink.
+      fieldBusyTimer = setTimeout(() => setFieldBusy("Calcul des pieds…"), 400);
     }
-    const physicsModel = robot3d?.modelName || readingPhysicsModel;
-    if (name === "physics") readingPhysicsModel = physicsModel;
+    const model = physicsModel();
+    if (name === "physics") readingPhysicsModel = model;
+    askedReading = key;
+    let reading;
     try {
-      const reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, ds_bpm_min: dsBpmMin, ja_bpm_max: jaBpmMax, physics_model: physicsModel });
-      report = { ...reference, ...reading };
+      reading = await postJson(`/api/songs/${state.editSongId}/charts/${state.editSlot}/reading`, { profile: name, ds_bpm_min: dsBpmMin, ja_bpm_max: jaBpmMax, physics_model: model });
     } catch (error) {
       if (request === readingRequest) {
+        askedReading = null; // asking again tries again
         toast(`Lecture du profil impossible : ${error.message}`, "error");
         if (name === "physics") $("tech-source").textContent = error.message;
         if (name === "physics") setPhysicsStatus(error.message, "error");
@@ -1192,10 +1251,17 @@ async function showReading(data = state.detail?.chart_data?.[state.editSlot]) {
       if (request === readingRequest) {
         button?.removeAttribute("aria-busy");
         clearInterval(physicsStatusTimer);
+        setFieldBusy(null);
       }
     }
-    // Another chart or setting since this was asked, or other notes.
-    if (request !== readingRequest || data.report !== reference) return;
+    // Another chart or setting since this was asked, or other notes. The same chart come again in the song's
+    // details is still this one: the reading goes with its report as it is now.
+    if (request !== readingRequest) return;
+    askedReading = null;
+    data = state.detail?.chart_data?.[state.editSlot];
+    if (!data || readingKey(data) !== key) return;
+    shownReading = { key, reading };
+    report = { ...data.report, ...reading };
   }
   field.setReport(report);
   if (state.profile.name === "physics") setPhysicsStatus("Analyse des pieds terminée", "ready");
@@ -1212,11 +1278,6 @@ function renderProfile() {
   }
   $("profile-bpm").hidden = name !== "double_step";
   $("physics-status").hidden = name !== "physics";
-  $("pip").classList.toggle("is-physics", name === "physics");
-  if (name === "physics") {
-    $("pip-style-panel").hidden = true;
-    $("pip-style").setAttribute("aria-expanded", "false");
-  }
   // While typing, what is in the field may not be a value yet.
   if (document.activeElement !== $("profile-ds-min")) $("profile-ds-min").value = dsBpmMin ?? "";
   if (document.activeElement !== $("profile-ja-max")) $("profile-ja-max").value = jaBpmMax ?? "";
@@ -1235,6 +1296,7 @@ function chooseProfile(changes) {
   for (const option of document.querySelectorAll(".profile-option")) option.removeAttribute("aria-busy");
   Object.assign(state.profile, changes);
   try { localStorage.setItem(PROFILE_KEY, JSON.stringify(state.profile)); } catch { /* per-viewer convenience only */ }
+  if ("name" in changes) syncProfile();
   renderProfile();
   showReading();
 }
@@ -1255,6 +1317,7 @@ function bindProfile() {
   bindLimit("profile-ds-min", "dsBpmMin");
   bindLimit("profile-ja-max", "jaBpmMax");
   renderProfile();
+  syncProfile();
 }
 
 function fillTiming() {
@@ -1448,7 +1511,7 @@ function bindEditor() {
         if (rounded !== last) { last = rounded; drawTimeline(second); }
         if (robot3d) {
           const style = danceStyleNow();
-          robot3d.show(field.padSecond, field.padSteps, { lift: 1 - style.low / 100, centre: style.centre / 100 }, field.report?.physics);
+          robot3d.show(field.padSecond, field.padSteps, { lift: 1 - style.low / 100, centre: style.centre / 100 });
         }
       };
     })(),

@@ -4,7 +4,6 @@
 // from vector shapes here and cached as sprites.
 
 import { ANTICIPATION, isDown, padMotion } from "./pad.js";
-import { physicsMotion } from "./physics-dance.js";
 import { TECH_COLORS } from "./techniques.js";
 
 export const ROWS_PER_BEAT = 48;
@@ -12,10 +11,14 @@ export const ROWS_PER_MEASURE = 192;
 
 /** Beat <-> second conversion, mirrors autostepper/simfile.py. */
 export class Timing {
-  constructor({ offset = 0, bpms = [[0, 120]], stops = [], delays = [], warps = [] } = {}) {
+  constructor({ offset = 0, bpms = [[0, 120]], stops = [], delays = [], warps = [], fakes = [] } = {}) {
     this.offset = offset;
     this.bpms = bpms.map((p) => [...p]).sort((a, b) => a[0] - b[0]);
     this.stops = stops.map((p) => [...p]).sort((a, b) => a[0] - b[0]);
+    this.warps = warps.map((p) => [...p]);
+    this.fakes = fakes.map((p) => [...p]);
+    // Beats with a stop or a delay of their own: inside a warp, their notes are judged all the same.
+    this.pausedBeats = new Set([...stops, ...delays].filter(([, seconds]) => seconds).map(([beat]) => beat));
     const pauseAt = (pauses) => {
       const at = new Map();
       for (const [beat, seconds] of pauses) at.set(beat, (at.get(beat) || 0) + seconds);
@@ -56,6 +59,14 @@ export class Timing {
     if (i < 0) return -this.offset + beat * this.leadSpb;
     if (beat === this.beats[i]) return this.noteTime[i];
     return this.postTime[i] + (beat - this.beats[i]) * this.spb[i];
+  }
+
+  /** Whether the game leaves the notes of this row unjudged: in a #FAKES segment, or warped over (simfile.py's
+   * Timing.is_fake_row). No foot plays them: they are drawn dashed, with no foot or technique, and light no key. */
+  isFakeRow(row) {
+    const beat = row / ROWS_PER_BEAT;
+    const within = ([start, length]) => start <= beat && beat < start + length;
+    return this.fakes.some(within) || (this.warps.some(within) && !this.pausedBeats.has(beat));
   }
 
   secToBeat(seconds) {
@@ -184,6 +195,8 @@ export class Playfield {
     this.callbacks = callbacks;
     this.rows = new Map();
     this.sortedRows = [];
+    this.realRows = []; // read by _placeFeet, which a saved dance style calls before any chart is loaded
+    this.clapRows = [];
     this.holds = [];
     this.timing = new Timing();
     this.report = null;
@@ -289,7 +302,10 @@ export class Playfield {
       return;
     }
     const secondOf = (row) => this.timing.beatToSec(row / ROWS_PER_BEAT);
-    const motion = this.report?.physics ? physicsMotion(this.report.physics) : padMotion(this.sortedRows, this.rows, this.holds, this.report && this.report.feet, secondOf,
+    // No foot goes onto a fake or warped note, nor lifts for a fake mine: the pad leaves those rows out.
+    // Whatever the profile that chose the feet, the pad and the robot play them the same way.
+    const motion = padMotion(this.realRows, this.rows,
+      this.holds.filter((hold) => !hold.fake), this.report && this.report.feet, secondOf,
       this.report && this.report.hold_switches, this.report && this.report.holds_let_go, this.anticipation);
     this.padSpans = motion.spans;
     this.padSteps = motion.steps;
@@ -321,15 +337,18 @@ export class Playfield {
       const line = this.rows.get(row);
       for (let c = 0; c < 4; c++) {
         const ch = line[c];
-        if (ch === "2" || ch === "4") open[c] = { col: c, head: row, tail: null, roll: ch === "4" };
-        else if (ch === "3" && open[c]) {
+        if (ch === "2" || ch === "4") {
+          open[c] = { col: c, head: row, tail: null, roll: ch === "4", fake: this.timing.isFakeRow(row) };
+        } else if (ch === "3" && open[c]) {
           open[c].tail = row;
           this.holds.push(open[c]);
           open[c] = null;
         }
       }
     }
-    this.clapRows = this.sortedRows.filter((row) => /[124]/.test(this.rows.get(row)));
+    // Rows the game judges: fakes and warped notes get no clap, no flash and no foot (see Timing.isFakeRow).
+    this.realRows = this.sortedRows.filter((row) => !this.timing.isFakeRow(row));
+    this.clapRows = this.realRows.filter((row) => /[124]/.test(this.rows.get(row)));
     this.clapSeconds = this.clapRows.map((row) => this.timing.beatToSec(row / ROWS_PER_BEAT));
     this._placeFeet();
   }
@@ -578,9 +597,10 @@ export class Playfield {
     return this.timing.beatToSec(this.cursorBeat);
   }
 
-  /** The seconds of the chart's steps, in order: its rows with arrows, and the steps back of hold switches, which have no note. */
+  /** The seconds of the chart's steps, in order: its rows with arrows the game judges (no fakes), and the steps back
+   * of hold switches, which have no note. */
   stepSeconds() {
-    const rows = new Set(this.sortedRows.filter((row) => /[124]/.test(this.rows.get(row))));
+    const rows = new Set(this.clapRows);
     for (const [row] of this.report?.hold_switches || []) rows.add(row);
     return [...rows].sort((a, b) => a - b).map((row) => this.timing.beatToSec(row / ROWS_PER_BEAT));
   }
@@ -848,8 +868,8 @@ export class Playfield {
   }
 
   // ---------- drawing ----------
-  _sprite(col, color) {
-    const key = `${col}|${color}|${this.lane}`;
+  _sprite(col, color, fake = false) {
+    const key = `${col}|${color}|${this.lane}|${fake}`;
     let sprite = this.sprites.get(key);
     if (sprite) return sprite;
     const padding = 12;
@@ -862,9 +882,22 @@ export class Playfield {
     ctx.scale(this.ratio, this.ratio);
     ctx.translate(dimension / 2, dimension / 2);
     ctx.rotate(ARROW_ROTATION[col]);
+    arrowPath(ctx, size);
+    if (fake) {
+      // A note the game doesn't judge (a fake, or warped over): only its outline, dashed, over a faint fill.
+      ctx.fillStyle = withAlpha(color, 0.14);
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.lineJoin = "round";
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      sprite = { canvas, dimension };
+      this.sprites.set(key, sprite);
+      return sprite;
+    }
     ctx.shadowColor = color;
     ctx.shadowBlur = 9;
-    arrowPath(ctx, size);
     const gradient = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
     gradient.addColorStop(0, "#ffffff");
     gradient.addColorStop(0.2, color);
@@ -881,18 +914,23 @@ export class Playfield {
     return sprite;
   }
 
-  _drawArrow(col, y, color) {
-    const sprite = this._sprite(col, color);
+  _drawArrow(col, y, color, fake = false) {
+    const sprite = this._sprite(col, color, fake);
     const x = this.fieldLeft + this.lane * (col + 0.5);
     this.ctx.drawImage(sprite.canvas, x - sprite.dimension / 2, y - sprite.dimension / 2, sprite.dimension, sprite.dimension);
   }
 
-  _drawMine(col, y) {
+  _drawMine(col, y, fake = false) {
     const ctx = this.ctx;
     const x = this.fieldLeft + this.lane * (col + 0.5);
     const radius = this.lane * 0.27;
     ctx.save();
     ctx.translate(x, y);
+    // A fake mine (or one warped over) explodes on no one: dashed and faded.
+    if (fake) {
+      ctx.globalAlpha = 0.55;
+      ctx.setLineDash([3, 3]);
+    }
     ctx.strokeStyle = "#ff5a6e";
     ctx.lineWidth = 2;
     for (let i = 0; i < 8; i++) {
@@ -924,6 +962,18 @@ export class Playfield {
     if (yTail < top) return;
     // The whole hold takes the colour of its head, which is the colour of its rhythm.
     const color = quantColor(hold.head);
+    if (hold.fake) {
+      // A hold the game doesn't judge (fake or warped head): its outline only, dashed, like its head.
+      ctx.save();
+      ctx.fillStyle = withAlpha(color, 0.1);
+      ctx.fillRect(x, top, width, yTail - top);
+      ctx.strokeStyle = withAlpha(color, 0.8);
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(x + 0.75, top, width - 1.5, yTail - top);
+      ctx.restore();
+      return;
+    }
     const alpha = active ? 0.95 : 0.62;
     const gradient = ctx.createLinearGradient(x, 0, x + width, 0);
     gradient.addColorStop(0, withAlpha(color, alpha * 0.55));
@@ -1203,12 +1253,14 @@ export class Playfield {
       const y = this._yOfBeat(beat, nowBeat);
       const line = this.rows.get(row);
       const color = quantColor(row);
-      const rowFeet = feet ? feet[row] : null;
+      // A row the game doesn't judge (#FAKES, or warped over): its notes are dashed, with no foot and no technique.
+      const fakeRow = this.timing.isFakeRow(row);
+      const rowFeet = feet && !fakeRow ? feet[row] : null;
       let any = false;
       for (let c = 0; c < 4; c++) {
         const ch = line[c];
-        if (ch === "M") { this._drawMine(c, y); continue; }
-        if (ch === "F") { ctx.globalAlpha = 0.35; this._drawArrow(c, y, color); ctx.globalAlpha = 1; continue; }
+        if (ch === "M") { this._drawMine(c, y, fakeRow); continue; }
+        if (ch === "F" || (fakeRow && "124L".includes(ch))) { this._drawArrow(c, y, color, true); continue; }
         if (ch === "1" || ch === "2" || ch === "4" || ch === "L") {
           any = true;
           this._drawArrow(c, y, color);

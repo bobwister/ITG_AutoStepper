@@ -233,6 +233,10 @@ async def check_pad_feet(page: Page) -> None:
         ("tap next to its hold, again: the foot lifts and lands in place",
          [(0, "2010", "l-l-"), (24, "0100", "-r--"), (48, "0010", "--l-"), (96, "3000", "----")], [(0, 0, 96)],
          [[[0, 2]], [[0.5, 3]], [[0, 0.94], [1, 3]], []]),
+        # APT (Egg Scramble, Challenge 10), measure 34: from [LD] to [LU], Left struck again. The foot lifts off both keys
+        # and flies there, rather than turn onto Left alone and lift in place.
+        ("bracket to bracket on a shared key: the whole foot lifts", [(0, "1100", "ll--"), (48, "1010", "l-l-")], [],
+         [[[0, 0.83], [1, 2]], [[0, 0.83]], [[1, 2]], []]),
         ("mine under the foot", [(0, "1000", "l---"), (36, "M000", "----"), (48, "1000", "l---")], [],
          [[[0, 0.65], [1, 2]], [], [], []]),
         ("mine right after landing: down, and off in time", [(0, "1000", "l---"), (4, "M000", "----")], [],
@@ -287,6 +291,7 @@ async def check_pad_feet(page: Page) -> None:
         "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
         "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.28), ("2", 0.5, 0.809), ("3", 1, 2)]},
         "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
+        "bracket to bracket on a shared key: the whole foot lifts": {"l": [("01", 0, 0.83), ("02", 1, 2)], "r": []},
         "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
         "mine on a bracket key as the foot leaves it: off both at the mine": {"l": [("01", 0, 0.9), ("2", 1, 2)], "r": []},
         "hold over just before the next arrow: the foot leaves from there": {"l": [], "r": [("3", 0, 0.5), ("13", 0.5, 1), ("3", 1.083, 2.083)]},

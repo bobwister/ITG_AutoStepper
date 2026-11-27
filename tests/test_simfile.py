@@ -44,6 +44,17 @@ def test_bpm_change_and_stop():
     assert timing.sec_to_beat(5.5) == pytest.approx(5.0)
 
 
+
+def test_a_warp_makes_its_rows_fake_as_in_the_game():
+    # APT. #jesusclub Remix (Egg Scramble): a hold head on beat 15, where a 32-beat warp starts, isn't judged.
+    timing = simfile.Timing(offset=0.0, bpms=[(0.0, 149.0)], warps=[(15.0, 32.0)], fakes=[(6.0, 0.083333)])
+    assert [timing.is_fake_row(beat * 48) for beat in (14.5, 15, 30, 46.75, 47)] == [False, True, True, True, False]
+    assert timing.is_warped_row(15 * 48) and not timing.in_fake_segment(15 * 48)
+    assert timing.is_fake_row(6 * 48) and timing.in_fake_segment(6 * 48) and not timing.is_warped_row(6 * 48)
+    # A stop of its own inside the warp: that row is judged all the same (TimingData::IsWarpAtRow).
+    timing = simfile.Timing(offset=0.0, bpms=[(0.0, 120.0)], warps=[(4.0, 4.0)], stops=[(6.0, 0.5)])
+    assert timing.is_fake_row(5 * 48) and not timing.is_fake_row(6 * 48)
+
 def test_unterminated_tag_ends_at_next_tag():
     tags = dict(simfile.iter_tags("#TITLE:Foo\n#ARTIST:Bar;\n"))
     assert tags == {"TITLE": "Foo", "ARTIST": "Bar"}

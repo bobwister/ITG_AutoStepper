@@ -108,9 +108,10 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
   // it keeps (a hold it pivots on) it never leaves: then it never lifts, it only turns onto its new keys.
   const settle = (foot, leaving, place, second) => {
     let on = placed[foot]?.cols || [];
-    // Back on the very keys it left (the arrow next to its hold, tapped again): the foot lifts and lands in place,
-    // rather than turn onto its hold and back.
-    if (leaving.size && on.length === place.length && on.every((col, i) => col === place[i])) {
+    // Back on a key it left (the arrow next to its hold tapped again, or the Left of a bracket [L D] in the next
+    // bracket [L U]): the foot lifts off all its keys and lands, rather than turn onto the one it strikes again. It only
+    // turns on a key it keeps, a hold. APT (Egg Scramble, Challenge 10), measure 34.
+    if ([...leaving.keys()].some((col) => place.includes(col))) {
       return move(foot, Math.min(...leaving.values()), place, second);
     }
     for (const [col, at] of [...leaving].sort((a, b) => a[1] - b[1])) {
@@ -267,7 +268,9 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
           continue;
         }
         if (downSince[col] !== null) {
-          const off = given ?? offBefore(col, second, RELANDING);
+          let off = given ?? offBefore(col, second, RELANDING);
+          // Struck again with keys it leaves for others: off it as the whole foot lifts (see `settle`), not just before.
+          if (given === null && standing[foot].has(col) && leaving.size) off = Math.min(off, ...leaving.values());
           if (standing[foot].has(col) || retapping.has(col)) leaving.set(col, off);
           if (retapping.has(col)) {
             // Off its own roll for an instant, not to the roll's end as `release` would keep it.

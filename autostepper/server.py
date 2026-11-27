@@ -125,6 +125,9 @@ class Session:
         self.upload_dir = Path(tempfile.mkdtemp(prefix="autostepper_"))
         self.config = self._load_config()
         self.lock = threading.Lock()
+        # The viewer's player profile, as its interface last said: under Physics, the feet of an opened chart are
+        # searched in the background.
+        self.profile: dict[str, str] = {"profile": "tech", "physics_model": "v2"}
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _load_config(self) -> dict[str, Any]:
@@ -248,7 +251,7 @@ class ReadingPayload(BaseModel):
 # ---------------------------------------------------------------------------
 def _timing_dict(timing: Timing) -> dict:
     return {"offset": timing.offset, "bpms": timing.bpms, "stops": timing.stops,
-            "delays": timing.delays, "warps": timing.warps}
+            "delays": timing.delays, "warps": timing.warps, "fakes": timing.fakes}
 
 
 def _timing_of(entry: SongEntry, chart: Chart) -> Timing:
@@ -311,6 +314,89 @@ def _reading_dict(chart: Chart, timing: Timing, profile: Optional[parity.DoubleS
         "hold_switches": hold_switches,
         "holds_let_go": _holds_let_go(rows, chart),
     }
+
+
+_PHYSICS_KEPT = 32
+_physics_readings: "dict[tuple, dict | physics.NoTrajectory]" = {}  # oldest first
+_physics_guard = threading.Lock()
+_physics_running: dict[tuple, threading.Lock] = {}
+
+
+def _physics_reading(chart: Chart, timing: Timing, model: str) -> dict:
+    """The Physics reading of a chart, computed once whoever asks: the search in the background or the editor.
+
+    It takes from seconds to minutes. A second request for the same chart waits for the one under way instead
+    of starting over, and a search without a solution is kept too: it would find none again."""
+    key = (model, tuple(chart.sorted_rows()), chart.steps_type, timing.offset,
+           *(tuple(map(tuple, getattr(timing, name))) for name in ("bpms", "stops", "delays", "warps", "fakes")))
+    with _physics_guard:
+        running = _physics_running.setdefault(key, threading.Lock())
+    with running:
+        with _physics_guard:
+            known = _physics_readings.pop(key, None)
+            if known is not None:
+                _physics_readings[key] = known  # the most recent last
+        if known is None:
+            try:
+                known = _reading_dict(chart, timing, physical=True, physics_model=model)
+            except physics.NoTrajectory as error:
+                known = error
+            with _physics_guard:
+                _physics_readings[key] = known
+                while len(_physics_readings) > _PHYSICS_KEPT:
+                    del _physics_readings[next(iter(_physics_readings))]
+                _physics_running.pop(key, None)
+    if isinstance(known, physics.NoTrajectory):
+        raise physics.NoTrajectory(str(known))
+    return known
+
+
+# Under Physics, the feet of a song's charts are searched behind its opening, one chart at a time, in a thread of
+# their own: the song opens at once, and the queue of the other songs doesn't wait either.
+_physics_later: "queue.Queue[tuple[SongEntry, str, Chart]]" = queue.Queue()
+_physics_turn = threading.Condition()
+_physics_asked = [0]  # readings the editor is waiting for: the search in the background gives way to them
+
+
+def _search_physics_later(entry: SongEntry, charts: dict[str, Chart]) -> None:
+    """Under the Physics profile, search the feet of these charts in the background, for when the editor opens them."""
+    if session.profile["profile"] == "physics":
+        for slot, chart in charts.items():
+            if chart.steps_type == "dance-single":
+                _physics_later.put((entry, slot, chart))
+
+
+@contextlib.contextmanager
+def _asked_by_the_editor():
+    """While the editor waits for a reading, the background search starts no other chart."""
+    with _physics_turn:
+        _physics_asked[0] += 1
+    try:
+        yield
+    finally:
+        with _physics_turn:
+            _physics_asked[0] -= 1
+            _physics_turn.notify_all()
+
+
+def _physics_worker() -> None:
+    while True:
+        entry, slot, chart = _physics_later.get()
+        with _physics_turn:
+            _physics_turn.wait_for(lambda: not _physics_asked[0])
+        # The viewer may have left Physics, removed the song or replaced this chart meanwhile.
+        if (session.profile["profile"] != "physics" or session.songs.get(entry.id) is not entry
+                or entry.charts.get(slot) is not chart):
+            continue
+        try:
+            _physics_reading(chart, _timing_of(entry, chart), session.profile["physics_model"])
+        except physics.NoTrajectory:
+            pass  # kept with the reading: the editor shows it
+        except Exception:  # the other profiles' readings stand without this one
+            traceback.print_exc()
+
+
+threading.Thread(target=_physics_worker, daemon=True).start()
 
 
 def _bracketed_hold_taps(rows: list[parity.Row], chart: Chart, taps: list[list]) -> list[list]:
@@ -460,6 +546,7 @@ def _generation_task(entry: SongEntry, difficulties: list[DifficultyPayload], se
                 entry.charts[wanted.slot] = chart
                 entry.reports[wanted.slot] = _report_dict(chart, entry.analysis.timing, entry.analysis, report_data.rated)
                 entry.reports[wanted.slot]["stream_flags"] = report_data.stream_flags
+                _search_physics_later(entry, {wanted.slot: chart})
             entry.status, entry.label, entry.progress = "done", "Terminé", 1.0
         except Exception as error:  # surface the failure in the queue
             traceback.print_exc()
@@ -494,6 +581,7 @@ def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Pat
                 reports[slot] = _report_dict(chart, song.chart_timing(chart), entry.analysis)
                 charts[slot] = chart
             entry.charts, entry.reports = charts, reports
+            _search_physics_later(entry, charts)
             entry.skipped_charts = len(song.charts) - len(singles)
             entry.status, entry.label, entry.progress = "done", entry.opened_label, 1.0
             if audio_path is not None and entry.analysis.waveform.size:
@@ -914,6 +1002,7 @@ def change_timing(song_id: str, payload: TimingPayload) -> dict:
                 for slot, chart in entry.charts.items():
                     entry.reports[slot] = _report_dict(chart, _timing_of(entry, chart), entry.analysis) | {
                         "stream_flags": entry.reports.get(slot, {}).get("stream_flags", [])}
+                _search_physics_later(entry, entry.charts)
             else:
                 # Rows no longer mean the same thing: charts must be regenerated.
                 entry.charts.clear()
@@ -966,13 +1055,26 @@ def chart_reading(song_id: str, slot: str, payload: ReadingPayload) -> dict:
     chart = entry.charts.get(slot)
     if chart is None or entry.analysis is None:
         raise HTTPException(status_code=404, detail="Chart inconnue")
+    _remember_profile(payload)
+    if payload.profile == "physics":
+        try:
+            with _asked_by_the_editor():
+                return _physics_reading(chart, _timing_of(entry, chart), payload.physics_model)
+        except physics.NoTrajectory as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
     profile = parity.DoubleStepProfile(payload.ds_bpm_min, payload.ja_bpm_max) if payload.profile == "double_step" else None
-    try:
-        return _reading_dict(chart, _timing_of(entry, chart), profile,
-                             as_the_game=payload.profile == "engine", physical=payload.profile == "physics",
-                             physics_model=payload.physics_model)
-    except physics.NoTrajectory as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    return _reading_dict(chart, _timing_of(entry, chart), profile, as_the_game=payload.profile == "engine")
+
+
+def _remember_profile(payload: ReadingPayload) -> None:
+    session.profile = {"profile": payload.profile, "physics_model": payload.physics_model}
+
+
+@app.post("/api/profile")
+def set_profile(payload: ReadingPayload) -> dict:
+    """The viewer's player profile: under Physics, the feet of the charts opened from now on are searched behind them."""
+    _remember_profile(payload)
+    return session.profile
 
 
 @app.delete("/api/songs/{song_id}/charts/{slot}")

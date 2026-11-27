@@ -77,6 +77,9 @@ def empty_queue():
     """The session is global to the app: each test starts with an empty queue."""
     server.session.songs.clear()
     server.session.order.clear()
+    # Nor a profile or Physics readings left by another: under Physics, each opening would search the feet.
+    server.session.profile = {"profile": "tech", "physics_model": "v2"}
+    server._physics_readings.clear()
 
 
 def post_files(client, *paths, route="/api/charts"):
@@ -513,3 +516,96 @@ def test_physics_failure_is_explicit_and_does_not_fall_back_to_tech(client, open
     result = client.post(f"/api/songs/{opened['id']}/charts/Hard/reading", json={"profile": "physics"})
     assert result.status_code == 422
     assert result.json() == {"detail": "Aucune trajectoire dans ce modèle"}
+
+
+def test_under_physics_a_song_opens_at_once_and_its_feet_are_searched_behind_it(client, simfile_path, monkeypatch):
+    import threading
+    from autostepper import physics
+    real, calls, release = physics.analyze, [], threading.Event()
+    def slow(*args, **kwargs):
+        calls.append(args)
+        release.wait(10)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(physics, "analyze", slow)
+    # The viewer's profile, said by its interface.
+    assert client.post("/api/profile", json={"profile": "physics", "physics_model": "v2"}).status_code == 200
+    opened = wait(client, post_files(client, simfile_path).json()["created"][0])
+    assert opened["status"] == "done" and not release.is_set()  # open while its search is still waiting
+    release.set()
+    response = client.post(f"/api/songs/{opened['id']}/charts/Hard/reading", json={"profile": "physics", "physics_model": "v2"})
+    assert response.status_code == 200, response.text
+    assert response.json()["physics"]["l"] and response.json()["feet"]
+    # Hard and the first Edit share their notes and timing, the second Edit has its own: two searches in all,
+    # whether the background or the editor did each of them.
+    deadline = time.time() + 60
+    while len(server._physics_readings) < 2 and time.time() < deadline:
+        time.sleep(0.05)
+    assert len(server._physics_readings) == 2 and len(calls) == 2
+
+
+def test_the_search_in_the_background_gives_way_to_the_editor(opened, monkeypatch):
+    from autostepper import physics
+    calls = []
+    def search(*args, **kwargs):
+        calls.append(args)
+        return dict.fromkeys(parity.COUNT_KEYS, 0), [], [], None
+    monkeypatch.setattr(physics, "analyze", search)
+    server.session.profile = {"profile": "physics", "physics_model": "v2"}
+    entry = server.session.get(opened["id"])
+    with server._asked_by_the_editor():
+        server._search_physics_later(entry, {"Hard": entry.charts["Hard"]})
+        time.sleep(0.5)
+        assert not calls
+    deadline = time.time() + 10
+    while not calls and time.time() < deadline:
+        time.sleep(0.05)
+    assert len(calls) == 1
+
+
+def test_other_profiles_open_without_a_physics_search(client, simfile_path, monkeypatch):
+    from autostepper import physics
+    def searched(*args, **kwargs):
+        raise AssertionError("Physics searched under Tech")
+    monkeypatch.setattr(physics, "analyze", searched)
+    assert wait(client, post_files(client, simfile_path).json()["created"][0])["status"] == "done"
+
+
+def test_a_physics_reading_asked_twice_meanwhile_is_searched_once(opened, monkeypatch):
+    import threading
+    from autostepper import physics
+    entry = server.session.get(opened["id"])
+    chart = entry.charts["Hard"]
+    real, calls, started, release = physics.analyze, [], threading.Event(), threading.Event()
+    def slow(*args, **kwargs):
+        calls.append(args)
+        started.set()
+        release.wait(10)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(physics, "analyze", slow)
+    results = []
+    def read():
+        results.append(server._physics_reading(chart, server._timing_of(entry, chart), "v2"))
+    first = threading.Thread(target=read)
+    first.start()
+    assert started.wait(10)
+    second = threading.Thread(target=read)
+    second.start()
+    release.set()
+    first.join(30)
+    second.join(30)
+    assert len(calls) == 1 and len(results) == 2 and results[0] is results[1]
+
+
+def test_a_physics_failure_is_kept_with_the_chart(opened, monkeypatch):
+    from autostepper import physics
+    calls = []
+    def impossible(*args, **kwargs):
+        calls.append(args)
+        raise physics.NoTrajectory("Aucune trajectoire dans ce modèle")
+    monkeypatch.setattr(physics, "analyze", impossible)
+    route = f"/api/songs/{opened['id']}/charts/Hard/reading"
+    client = TestClient(server.app, base_url="http://127.0.0.1")
+    for _ in range(2):
+        result = client.post(route, json={"profile": "physics"})
+        assert result.status_code == 422 and result.json() == {"detail": "Aucune trajectoire dans ce modèle"}
+    assert len(calls) == 1

@@ -1519,8 +1519,13 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
 # ---------------------------------------------------------------------------
 # Rows
 # ---------------------------------------------------------------------------
-def build_rows(chart: Chart, timing: Timing) -> list[Row]:
-    """Group a chart's notes into judged rows, like ``StepParityGenerator::CreateRows``."""
+def build_rows(chart: Chart, timing: Timing, engine: bool = False) -> list[Row]:
+    """Group a chart's notes into judged rows, like ``StepParityGenerator::CreateRows``.
+
+    The notes the game doesn't judge are left out: fakes, and the notes a warp skips over (``is_fake_row``), all
+    on the same second, which no foot plays. ``engine``: as the game's step parity, which leaves out only the
+    #FAKES segments and reads a warp's notes as steps (its #TECHCOUNTS count them)."""
+    is_fake_row = timing.in_fake_segment if engine else timing.is_fake_row
     rows: list[Row] = []
     active: list[Optional[tuple[int, int]]] = [None] * N  # (head row, tail row)
     pending_mines = 0
@@ -1536,7 +1541,7 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
         for c, ch in enumerate(line[:N]):
             if ch in "24":
                 open_heads[c] = row_index
-                if ch == "4" and not timing.is_fake_row(row_index):
+                if ch == "4" and not is_fake_row(row_index):
                     roll_heads.add((row_index, c))
             elif ch == "3" and c in open_heads:
                 head = open_heads.pop(c)
@@ -1554,7 +1559,7 @@ def build_rows(chart: Chart, timing: Timing) -> list[Row]:
         rows.append(row)
 
     for row_index, line in ordered:
-        fake_row = timing.is_fake_row(row_index)
+        fake_row = is_fake_row(row_index)
         has_note = False
         mine_here = 0
         for c, ch in enumerate(line[:N]):
@@ -3571,7 +3576,7 @@ def analyze(chart: Chart, timing: Timing, engine: bool = False,
     ``engine=True`` gives the game's own numbers instead of the corrected reading.
     ``profile`` reads the chart for a player who avoids some of the technique.
     """
-    rows = build_rows(chart, timing)
+    rows = build_rows(chart, timing, engine)
     if engine:
         set_engine_seconds(rows, timing)
     if not assign_feet(rows, engine, profile):
@@ -3586,7 +3591,7 @@ def analyze_as_the_game(chart: Chart, timing: Timing) -> tuple[dict[str, int], l
     ``analyze(engine=True)`` already has the game's feet, but still adds the kick switches and counts the
     crossover that starts a sideswitch as part of it. The rating model is trained on those numbers, so they stay.
     """
-    rows = build_rows(chart, timing)
+    rows = build_rows(chart, timing, engine=True)
     set_engine_seconds(rows, timing)
     if not assign_feet(rows, engine=True):
         return dict.fromkeys(COUNT_KEYS, 0), rows, [[] for _ in rows]

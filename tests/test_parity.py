@@ -3825,3 +3825,15 @@ def test_the_feet_tap_their_rolls_together_every_16th_when_turns_would_let_them_
     if mirror:
         taps = sorted((at, {0: 3, 3: 0}.get(column, column), {"G": "D", "D": "G"}[foot]) for at, column, foot in taps)
     assert taps == LAST_MAN_STANDING_39_TAPS
+
+
+def test_notes_a_warp_skips_have_no_foot_but_the_engine_reads_them():
+    # A warp from beat 2 to 4: its notes all fall on one second. The game judges none of them, so no foot plays them
+    # (APT. #jesusclub Remix, beat 15, which was a bracket of all those notes). Its step parity reads them all the
+    # same, as one row: its #TECHCOUNTS count it, and the ENGINE profile does too.
+    chart = chart_of({48: "1000", 96: "0100", 120: "0010", 144: "0001", 168: "1000", 192: "0001"})
+    timing = simfile.Timing(offset=0.0, bpms=[(0.0, 60.0)], warps=[(2.0, 2.0)])
+    _, rows, _ = parity.analyze(chart, timing)
+    assert [row.row for row in rows] == [48, 192]
+    _, rows, _ = parity.analyze_as_the_game(chart, timing)
+    assert [row.row for row in rows] == [48, 96]  # beat 4 falls on the second of the warp too

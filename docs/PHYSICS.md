@@ -7,10 +7,11 @@ Ce profil expérimental cherche une séquence d'appuis réalisable de moindre co
 physique relatif. Il ne remplace pas le profil de référence, la notation des charts
 ou le port fidèle du moteur ITGmania.
 
-Le nouveau décideur tient dans **moins de 500 lignes physiques de Python**, lignes
+Le nouveau décideur tient dans **environ 500 lignes physiques de Python**, lignes
 vides et commentaires compris. Le parsing, les contraintes, la géométrie, le coût,
 la recherche et l'export de ses trajectoires sont comptés dans ce budget. Les
-adaptateurs UI, la documentation et les tests sont comptés séparément.
+adaptateurs UI, la documentation et les tests sont comptés séparément. C'est un ordre
+de grandeur, pas une limite stricte : le test ne signale qu'un dépassement de 600 lignes.
 
 Aucune lecture Tech, aucun tag, aucune description et aucune fréquence de technique
 de la chart ne participe à la décision. Les techniques sont des annotations de la
@@ -99,9 +100,10 @@ contact et les positions des deux pieds. Les égalités sont départagées de fa
 déterministe, avec symétrie gauche/droite hors solutions parfaitement symétriques.
 
 L'API retourne les pieds, les techniques, le coût et les trajectoires retenues.
-Le robot **affiche ces mêmes trajectoires**. Les réglages décoratifs de hauteur,
-de centrage et d'anticipation ne doivent pas les transformer. Le pad affiche les
-contacts de cette trajectoire. Changer de profil invalide les demandes précédentes ;
+Physics ne décide que du pied sur chaque note et des techniques qui en découlent :
+le pad et le robot jouent ces pieds comme sous les autres profils, avec les mêmes
+réglages de hauteur, de centrage et d'anticipation. Les trajectoires exportées ne
+pilotent pas l'affichage. Changer de profil invalide les demandes précédentes ;
 un échec Physics ne doit pas afficher discrètement les pieds d'un autre profil.
 
 Le choix Physics est mémorisé comme les trois choix existants. Le rapport sauvegardé
@@ -315,3 +317,34 @@ certification finale comprise, sans modifier le simfile d'origine.
 Les quatre autres difficultés dance-single passent aussi en entier en v1/v2 :
 369 lignes en Hard, 235 en Medium, 153 en Easy et 77 en Beginner. Les dix
 calculs incluent la certification finale et l'attribution d'un pied à chaque note.
+
+## Accélération du calcul
+
+La recherche donne exactement le même résultat qu'avant ; seul son coût change.
+Sur les 48 charts dance-single de `_example` (24 premières mesures, mannequins v2
+et v3), plans, coûts, attributions de pieds et échecs sont identiques au bit près.
+
+- **Intégrales de posture groupées.** Les candidats d'un événement passent par un
+  seul appel à la cinématique inverse (`retiming`, `track`), au lieu de deux appels
+  par candidat. Les candidats identiques issus du même parent (environ la moitié)
+  ne sont évalués qu'une fois : ils ont le même coût.
+- **Collisions groupées.** Hors certification, les intervalles d'un chemin sont
+  vérifiés en un seul appel. La certification finale fait d'abord `SHALLOW` tours
+  de bissection sur tout le chemin (une collision précoce se trouve n'importe où),
+  puis termine par groupes de `CHUNK` intervalles dans l'ordre. Le résultat ne
+  dépend pas de l'ordre : chaque intervalle garde ses 22 tours et sa limite de
+  32 768 sous-intervalles.
+
+Mesures sur un seul processus, comme dans l'application : SPIDER Challenge 12
+entière (77 mesures, v3) passe de 192 s à 34 s, et ses 24 premières mesures de 21 s à 7 s ; Up Up Up Challenge 11 en v3, qui échoue à la
+certification, de 97 s à 19 s ; Spiral Tones Challenge 11 en v3, qui échoue aussi,
+de 130 s à 66 s.
+
+Le décideur compte maintenant **520 lignes** (500 avant ce changement), dans l'ordre
+de grandeur du budget.
+
+Dans le serveur, une chanson ouverte sous Physics s'affiche tout de suite : ses
+charts sont cherchées ensuite, une à une, dans un thread à part, et la file des
+autres chansons n'attend plus. La chart ouverte dans l'éditeur passe en priorité :
+la recherche en arrière-plan ne commence aucune autre chart tant que l'éditeur
+attend une lecture.

@@ -155,8 +155,25 @@ class Timing:
         return self._beats[index] + (seconds - self._post_time[index]) / spb
 
     def is_fake_row(self, row: int) -> bool:
+        """True for a row the game doesn't judge: in a #FAKES segment, or warped over (``is_warped_row``)."""
+        return self.in_fake_segment(row) or self.is_warped_row(row)
+
+    def in_fake_segment(self, row: int) -> bool:
+        """True for a row in a #FAKES segment. The game's step parity leaves only those out: its #TECHCOUNTS
+        read the notes of a warp as steps all the same, on the same second (``analyze_as_the_game``)."""
         beat = row / ROWS_PER_BEAT
         return any(start <= beat < start + length for start, length in self.fakes)
+
+    def is_warped_row(self, row: int) -> bool:
+        """True for a row a warp skips over, whose notes the game doesn't judge (``TimingData::IsWarpAtRow``).
+
+        A warp covers its own start row, up to its end excluded. A row with a stop or a delay of its own inside
+        a warp is still judged (stop, warp, stop... gimmicks). The notes of a warp all fall on the same second,
+        which no foot could play: they are decoration, like fakes (APT. #jesusclub Remix, beats 15 to 47)."""
+        beat = row / ROWS_PER_BEAT
+        if not any(start <= beat < start + length for start, length in self.warps):
+            return False
+        return not any(at == beat and seconds for at, seconds in (*self.stops, *self.delays))
 
     def is_constant_bpm(self) -> bool:
         return len({round(b, 3) for _, b in self.bpms}) == 1
