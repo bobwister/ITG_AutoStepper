@@ -1,7 +1,8 @@
 // The robot of the picture in picture in 3D, dancing the chart: an experiment, shown on request instead
 // of the drawing. dancer.js says where its feet and hips are; here its bones follow, and it is drawn over
-// the painted pad, seen by the camera that painted it. Or, for the live robot (robot_live's reglages.py, VUE),
-// seen from the front or from above, over a pad in 3D (pad3d.js): the painted one is seen from behind only.
+// the painted pad, seen by the camera that painted it. Or, for the live robot (robot_live's reglages.py, VUE), seen
+// from the front over the same painted pad, the camera turned around it (see paintedCols); or from above, over a pad
+// in 3D (pad3d.js).
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -22,7 +23,8 @@ export const MODELS = {
 const PAD_CAMERA = { height: 5.4376, distance: 8.4740, pitch: 0.4499, focal: 1124.07, centre: [214.60, -35.26] };
 const PAD_IMAGE_WIDTH = 425;
 // Where the robot is seen from: from behind, by the camera that painted the pad; from the front, by the same camera
-// turned around the pad; from above, straight down, the screen's side (Up) at the top of the picture.
+// turned around the pad, over the same painting (see paintedCols); from above, straight down, the screen's side (Up)
+// at the top of the picture, over a pad in 3D.
 export const VIEWPOINTS = ["back", "front", "top"];
 // From above: the camera this high over the pad (metres), the pad this much of the picture's width.
 const TOP_CAMERA = { height: 5, fill: 0.92 };
@@ -102,7 +104,7 @@ export class Robot3D {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera();
     this._light();
-    // The pad in 3D, made when first seen from elsewhere than behind.
+    // The pad in 3D, made when first seen from above.
     this.pad3d = null;
     this.viewpoint = null;
     this.setViewpoint("back");
@@ -157,7 +159,19 @@ export class Robot3D {
     return true;
   }
 
-  /** Sees the robot from behind (`back`, the painted pad), the front (`front`) or above (`top`): one of VIEWPOINTS. */
+  /** Whether the robot is drawn over the painted pad (from behind or the front), not over the pad in 3D (above). */
+  get painted() { return this.viewpoint !== "top"; }
+
+  /**
+   * The key of the chart (left, down, up, right) each key of the painted pad is, in the page's order: left, nearest,
+   * furthest, right of the picture. From the front, the camera turned around the pad, they are the other way round:
+   * on the left of the picture the robot's Right, where it steps for a Right arrow, nearest its Up. The painting reads
+   * right from there too: its arrows are those keys' seen from the front (Right's pointing to the picture's left).
+   */
+  get paintedCols() { return this.viewpoint === "front" ? [3, 2, 1, 0] : [0, 1, 2, 3]; }
+
+  /** Sees the robot from behind (`back`), the front (`front`), both over the painted pad, or above (`top`, over the
+   *  pad in 3D): one of VIEWPOINTS. */
   setViewpoint(viewpoint) {
     if (!VIEWPOINTS.includes(viewpoint)) viewpoint = "back";
     if (viewpoint === this.viewpoint) return;
@@ -176,7 +190,7 @@ export class Robot3D {
       this.camera.rotation.set(-Math.PI / 2, 0, 0, "XYZ");
     }
     this.camera.updateMatrixWorld();
-    const painted = viewpoint === "back";
+    const { painted } = this;
     if (!painted && !this.pad3d) {
       this.pad3d = new Pad3D();
       this.scene.add(this.pad3d.group);
@@ -308,7 +322,7 @@ export class Robot3D {
   }
 
   // The camera's image falls on the painted pad wherever the page has put it: from the front too, the camera turned
-  // around it, so the pad in 3D falls where the painted one is (hidden then). From above, the pad in the middle.
+  // around it, each key falling where a painted one is (paintedCols). From above, the pad in 3D in the middle.
   _resize(width, height) {
     this.size = [width, height];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

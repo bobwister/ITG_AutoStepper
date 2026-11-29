@@ -6,7 +6,7 @@ Starts robot_live's server and stands in for the game on /ws/game: a chart of _e
 a second, each message late by 0 to 40 ms as over a busy network. The game's clock here is the system's (as
 ``performance.timeOrigin`` in the page), so the page's second of the music can be checked against the true one:
 playing, at another rate, paused, after a seek. Then the simulator page drives the robot in its turn. Pictures of
-the robot (with its room, without for OBS, from the front and from above) and of the simulator go to ``--out``.
+the robot (with its room, without for OBS, from the front) and of the simulator go to ``--out``.
 Exit code 1 if a check fails.
 """
 from __future__ import annotations
@@ -35,6 +35,30 @@ JITTER = 0.04
 SHOWN = "document.documentElement.classList.contains('dancing')"
 OPACITY = "getComputedStyle(document.querySelector('.robot')).opacity"
 FADED = 1.0
+# Seen from the front, the camera turned round the pad, the robot dances the chart as it is, facing the camera: where
+# the feet of each key show, in pixels of the pad image, the middle of those that stand on it alone.
+FRONT_FEET = """(async () => {
+  const { poseAt } = await import('/static/dancer.js');
+  const robot = window.__robotLive.robot, steps = window.__robotLive.dance.steps;
+  const sums = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const foot of ['l', 'r']) {
+    for (const step of steps[foot]) {
+      if (step.cols.length !== 1) continue;
+      const pose = poseAt(robot.plan, step.down + 0.001, robot.body).feet[foot];
+      const [x, y] = robot.padPixel(pose.x, 0, pose.z);
+      const sum = sums[step.cols[0]];
+      sum[0] += x; sum[1] += y; sum[2]++;
+    }
+  }
+  return sums.map(([x, y, count]) => (count ? [Math.round(x / count), Math.round(y / count)] : null));
+})()"""
+# How far each painted key's light is from that of the key of the chart it shows (robot3d.js, paintedCols).
+PAINTED_KEYS = """Math.max(...[...document.querySelectorAll('.pip-key')].map((key, index) =>
+  Math.abs(parseFloat(key.style.getPropertyValue('--lit') || '0')
+    - window.__robotLive.lights[window.__robotLive.robot.paintedCols[index]])))"""
+# Keys of the chart lit otherwise than their mirror images across the pad: left and right, or down and up.
+LOPSIDED = ("(([left, down, up, right]) => Math.abs(left - right) > 0.5 || Math.abs(down - up) > 0.5)"
+            "(window.__robotLive.lights)")
 
 
 class Game:
@@ -235,35 +259,56 @@ async def run(args: argparse.Namespace) -> int:
         error = await clock_error(robot, game)
         expect(error < CLOCK_TOLERANCE, f"playing, messages late by 0 to 40 ms: {1000 * error:.1f} ms off", failures)
         await robot.screenshot(out / "robot.png")
-        # Seen from the front, then from above: over a pad in 3D, the painted one and its room hidden; its keys lit.
-        # The robot's tab in front: one behind isn't drawn (no requestAnimationFrame there).
+        # Seen from the front: over the painted pad and its room, as from behind, the camera turned round them; its keys
+        # lit under the feet. The robot's tab in front: one behind isn't drawn (no requestAnimationFrame there).
         await robot.send("Page.bringToFront")
-        for word, view in (("FRONT", "front"), ("top", "top")):
-            settings.write_text(f'VUE = "{word}"\n', encoding="utf-8")
-            await robot.wait(f"window.__robotLive.robot.viewpoint === '{view}'", 5, f"VUE = {word}: taken")
-            seen = await robot.eval("[document.documentElement.classList.contains('pad-3d'),"
-                                    " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
-                                    " getComputedStyle(document.querySelector('.pip-room')).visibility]")
-            expect(seen == [True, "hidden", "hidden"], f"from {view}: the painted pad hidden {seen}", failures)
-            await robot.wait("window.__robotLive.robot.pad3d.levels.some((level) => level > 0.5)", 10,
-                             f"from {view}: a key of the pad in 3D lit")
-            await robot.screenshot(out / f"robot_{view}.png")
+        settings.write_text('VUE = "FRONT"\n', encoding="utf-8")
+        await robot.wait("window.__robotLive.robot.viewpoint === 'front'", 5, "VUE = FRONT: taken")
+        seen = await robot.eval("[document.documentElement.classList.contains('pad-3d'),"
+                                " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
+                                " getComputedStyle(document.querySelector('.pip-room')).visibility]")
+        expect(seen == [False, "visible", "visible"], f"from the front: the painted pad and its room {seen}", failures)
+        # The robot's right on the left of the picture, its front nearest: a Right arrow played on the left, Up below
+        # Down. The painted key lit under the foot, the other way round from behind.
+        left, down, up, right = await robot.eval(FRONT_FEET)
+        expect(right[0] < 200 < 225 < left[0] and up[1] > down[1],
+               f"from the front: Right played on the left of the picture, Up nearest "
+               f"(left, down, up, right at {[left, down, up, right]})", failures)
+        await robot.wait(LOPSIDED, 10, "from the front: a key lit, not its mirror image")
+        off = await robot.eval(PAINTED_KEYS)
+        cols = await robot.eval("window.__robotLive.robot.paintedCols")
+        expect(cols == [3, 2, 1, 0] and off < 0.006,
+               f"from the front: each painted key lit as the key of the chart it shows {cols}, off by {off}", failures)
+        await robot.screenshot(out / "robot_front.png")
+        # VUE = "TOP" is no longer a view: said in the robot's window, the settings from before kept.
+        settings.write_text('VUE = "TOP"\n', encoding="utf-8")
+        await robot.wait("document.getElementById('hud').textContent.includes('VUE vaut')", 5, "VUE = TOP: refused")
+        expect(await robot.eval("window.__robotLive.robot.viewpoint === 'front'"), "VUE = TOP: still from the front",
+               failures)
         settings.unlink()
         await robot.wait("window.__robotLive.robot.viewpoint === 'back'", 5, "reglages.py gone: from behind again")
         back = await robot.eval("[document.documentElement.classList.contains('pad-3d'),"
                                 " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
-                                " window.__robotLive.robot.pad3d.group.visible]")
+                                " Boolean(window.__robotLive.robot.pad3d?.group.visible)]")  # never built from behind
         expect(back == [False, "visible", False], f"from behind: the painted pad again {back}", failures)
+        await robot.wait(LOPSIDED, 10, "from behind: a key lit, not its mirror image")
+        off = await robot.eval(PAINTED_KEYS)
+        cols = await robot.eval("window.__robotLive.robot.paintedCols")
+        expect(cols == [0, 1, 2, 3] and off < 0.006,
+               f"from behind: each painted key lit as its own key again {cols}, off by {off}", failures)
         # The view chosen in the game, with its chart (the theme's Tech-Face): ahead of VUE in reglages.py.
         await game.send({**message, "view": "front"})
         await robot.wait("window.__robotLive.robot.viewpoint === 'front'", 10, "the game's view: taken")
-        settings.write_text('VUE = "TOP"\n', encoding="utf-8")
+        settings.write_text('VUE = "BACK"\n', encoding="utf-8")
         await robot.wait("document.getElementById('hud').textContent.includes('choisie dans le jeu')", 5,
                          "VUE saved, the game's view said")
         expect(await robot.eval("window.__robotLive.robot.viewpoint === 'front'"), "the game's view kept over VUE",
                failures)
+        # Tech-Top's view, which the robot no longer has: none, reglages.py's then.
+        await game.send({**message, "view": "top"})
+        await robot.wait("window.__robotLive.robot.viewpoint === 'back' && window.__robotLive.gameView === null", 10,
+                         "the game's top view: not taken, that of reglages.py")
         settings.unlink()
-        await robot.wait("window.__robotLive.settings.view === 'back'", 5, "reglages.py gone again")
         # A chart that says no view (the simulator): reglages.py's again.
         await game.send(message)
         await robot.wait("window.__robotLive.robot.viewpoint === 'back' && window.__robotLive.gameView === null", 10,

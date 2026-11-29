@@ -195,8 +195,9 @@ def _player_of(message: dict) -> str:
 
 
 def _view_of(message: dict) -> Optional[str]:
-    """Where the game asks for the robot to be seen from: "back", "front" or "top", as VUE in reglages.py (the
-    theme's Tech-Back, Tech-Face and Tech-Top). None when it doesn't say: the pages then follow reglages.py."""
+    """Where the game asks for the robot to be seen from: "back" or "front", as VUE in reglages.py (the theme's
+    Tech-Back and Tech-Face). None when it doesn't say, or asks for a view the robot no longer has (Tech-Top's "top"):
+    the pages then follow reglages.py."""
     view = message.get("view")
     if isinstance(view, str) and view.strip().lower() in style.SETTINGS["VUE"].said:
         return view.strip().lower()

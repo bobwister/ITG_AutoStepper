@@ -21,8 +21,8 @@ html.idle-hide.dancing .robot { opacity: 1; }
 .pip-pad img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pip-key { --lit: 0; filter: brightness(calc(0.35 + 0.65 * var(--lit))); }
 .pip-3d-view { inset: 0; width: 100%; height: 100%; }
-/* From the front or above (reglages.py, VUE), robot3d.js draws a pad in 3D: the painted pad and the room, seen from
-   behind, are hidden; the pad keeps its place, which the 3D camera is measured on. A glow under the pad instead. */
+/* From above (reglages.py, VUE), robot3d.js draws a pad in 3D: the painted pad and the room, seen from behind (and
+   from the front, the camera turned round them), are hidden; the pad keeps its place. A glow under the pad instead. */
 html.pad-3d .pip-pad, html.pad-3d .pip-room { visibility: hidden; }
 html.pad-3d:not(.transparent):not(.plain) .pip-stage {
   background: radial-gradient(ellipse 85% 55% at 50% 64%, #2a1d63 0%, #0d1236 48%, #050a18 100%); }

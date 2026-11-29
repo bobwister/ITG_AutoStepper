@@ -13,8 +13,9 @@
 //
 // The robot's style, the sliders of the editor's "Style du robot 3D" panel, is set in robot_live/reglages.py: the
 // server sends it on arrival and again each time that file is saved (`settings` messages). Where the robot is seen
-// from too: from behind over the painted pad, or from the front or above over a pad in 3D (robot3d.js's viewpoints).
-// The game may choose it instead, with its chart (the theme's Tech-Back, Tech-Face, Tech-Top): then it wins.
+// from too: from behind or the front over the painted pad (from the front, the robot faces the camera: a Right arrow
+// on the left of the picture, Up nearest). robot3d.js's view from above isn't offered here.
+// The game may choose it instead, with its chart (the theme's Tech-Back, Tech-Face): then it wins.
 
 import { autoDanceStyle } from "/static/dance-style.js";
 import { STYLE } from "/static/dancer.js";
@@ -110,12 +111,12 @@ let titleTimer = null;
 let player = WANTED;
 // The style set in reglages.py, as the editor keeps it (app.js, danceStyle): the feet's height (`low`) and the
 // play on the centre in percent, the anticipation in milliseconds; each null for AUTO (from the chart) or the
-// default. And where the robot is seen from (`view`): back, front or top. `seen`: the settings came once already,
+// default. And where the robot is seen from (`view`): back or front. `seen`: the settings came once already,
 // a change is then said.
 let settings = { low: null, centre: null, anticipation: null, view: "back" };
-const VIEWS = { back: "de dos", front: "de face", top: "de dessus" };
+const VIEWS = { back: "de dos", front: "de face" };
 let settingsSeen = false;
-// Where the game chose the robot to be seen from, with the last chart of the player danced: back, front or top, ahead
+// Where the game chose the robot to be seen from, with the last chart of the player danced: back or front, ahead
 // of reglages.py; null when it chose none (the simulator). Kept once the song is left, until the next chart: the robot
 // doesn't turn round between two songs.
 let gameView = null;
@@ -140,13 +141,13 @@ function waiting() {
   else say(gameHere ? "En attente d'une chanson…" : "En attente du jeu (ITGmania ou le simulateur)…");
 }
 
-/** Where the robot is seen from, as the game chose it, else as set in reglages.py. From the front or above,
- *  robot3d.js draws a pad in 3D: the painted one is hidden, and the room with it (robot.css, html.pad-3d). Before
- *  the robot is there, the painted one. */
+/** Where the robot is seen from, as the game chose it, else as set in reglages.py: from behind or from the front,
+ *  over the painted pad and its room. Should robot3d.js draw a pad in 3D, the painted one is hidden, and the room
+ *  with it (robot.css, html.pad-3d). Before the robot is there, the painted one. */
 function showView() {
   if (!robot) return;
   robot.setViewpoint(gameView ?? settings.view);
-  page.classList.toggle("pad-3d", robot.viewpoint !== "back");
+  page.classList.toggle("pad-3d", !robot.painted);
 }
 
 /** The stage shows while a chart is danced, the game there: with ?idle=hide only (robot.css, html.dancing). */
@@ -278,18 +279,26 @@ function connect() {
   });
 }
 
-// The keys of the pad: lit where a foot is down, fading out as in the editor.
+// The keys of the chart (left, down, up, right): lit where a foot is down, fading out as in the editor. Each shows on
+// the painted key where the robot steps for it: from the front, the other way round (robot3d.js, paintedCols).
 const lights = [0, 0, 0, 0];
+// How lit each painted key is shown (left, nearest, furthest, right of the picture).
+const painted = [0, 0, 0, 0];
+const SAME_COLS = [0, 1, 2, 3];
 let lightsAt = performance.now();
 function light(second, shown) {
   const now = performance.now();
   const fade = 0.5 ** ((now - lightsAt) / PAD_HALF_LIFE_MS);
   lightsAt = now;
   for (let col = 0; col < 4; col++) {
-    const before = lights[col];
-    const faded = before * fade;
+    const faded = lights[col] * fade;
     lights[col] = shown && isDown(shown.spans[col], second + 0.001) ? 1 : faded < 0.01 ? 0 : faded;
-    if (lights[col] !== before) keys[col].style.setProperty("--lit", lights[col].toFixed(2));
+  }
+  const cols = robot?.paintedCols ?? SAME_COLS;
+  for (let key = 0; key < 4; key++) {
+    const level = lights[cols[key]];
+    if (level !== painted[key]) keys[key].style.setProperty("--lit", level.toFixed(2));
+    painted[key] = level;
   }
 }
 

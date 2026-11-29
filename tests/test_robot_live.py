@@ -234,7 +234,7 @@ def test_what_the_game_sends_wrong_is_said_or_ignored(client):
 def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
     # As Scripts/SL-DancingRobot.lua sends a chart: a line of JSON, then the simfile's bytes, here Windows-1252.
     header = b'{"type":"chart","player":"P2","kind":"ssc","steps_type":"StepsType_Dance_Single",' \
-             b'"difficulty":"Difficulty_Edit","description":"Second","meter":12,"view":"top"}'
+             b'"difficulty":"Difficulty_Edit","description":"Second","meter":12,"view":"front"}'
     body = SIMFILE.replace("Robot Test", "Robot Été").encode("cp1252")
     with client.websocket_connect(f"{WS}/ws/view") as view:
         view.receive_json()
@@ -246,7 +246,7 @@ def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
             chart = view.receive_json()
             assert chart["type"] == "chart" and chart["player"] == "P2"
             assert chart["title"] == "Robot Été" and chart["description"] == "Second" and chart["meter"] == 12
-            assert chart["view"] == "top"
+            assert chart["view"] == "front"
             assert view.receive_json()["rated"] == RATED
             game.send_bytes(b'{"type":"chart","player":"P2","kind":"dwi"}\n#TITLE:Old;')
             view.receive_json()
@@ -258,7 +258,7 @@ def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
 
 
 def test_the_view_chosen_in_the_game_goes_with_its_chart(client):
-    # The theme's Tech-Back, Tech-Face, Tech-Top: the pages show the robot from there, ahead of VUE in reglages.py.
+    # The theme's Tech-Back, Tech-Face: the pages show the robot from there, ahead of VUE in reglages.py.
     with client.websocket_connect(f"{WS}/ws/view") as view:
         view.receive_json()
         view.receive_json()
@@ -271,13 +271,13 @@ def test_the_view_chosen_in_the_game_goes_with_its_chart(client):
             assert (rated["rated"], rated["view"]) == (RATED, "front")
             assert client.get("/api/state").json()["players"]["P1"]["view"] == "front"
             # The same chart again, seen from elsewhere: its reading kept, with the view now asked.
-            game.send_json({**CHART, "view": " Top "})
+            game.send_json({**CHART, "view": " Back "})
             assert view.receive_json() == {"type": "loading", "player": "P1"}
-            assert view.receive_json() == {**rated, "view": "top"}
+            assert view.receive_json() == {**rated, "view": "back"}
             with client.websocket_connect(f"{WS}/ws/view") as late:
-                assert [late.receive_json() for _ in range(3)][2]["view"] == "top"
-            # No view, or one the robot hasn't: none, the pages follow reglages.py.
-            for wrong in ({}, {"view": None}, {"view": "side"}, {"view": 3}):
+                assert [late.receive_json() for _ in range(3)][2]["view"] == "back"
+            # No view, or one the robot hasn't (Tech-Top's, no longer offered): none, the pages follow reglages.py.
+            for wrong in ({}, {"view": None}, {"view": "side"}, {"view": 3}, {"view": "top"}):
                 game.send_json({**CHART, **wrong})
                 assert view.receive_json() == {"type": "loading", "player": "P1"}
                 assert view.receive_json() == {**rated, "view": None}, wrong
@@ -297,15 +297,15 @@ def test_the_robot_is_set_as_in_the_editor_by_reglages_py(tmp_path):
     assert style.describe(style.read(path)) == ("hauteur des pieds AUTO, jeu au centre 72.5 %, anticipation 250 ms, "
                                                 "vue de dos")
     # Where the robot is seen from: a word, in the case one likes.
-    for word, view in [('"FRONT"', "front"), ("top", "top"), ("' Back '", "back"), ('"Top"', "top")]:
+    for word, view in [('"FRONT"', "front"), ("back", "back"), ("' Back '", "back"), ('"Front"', "front")]:
         path.write_text(f"VUE = {word}\n", encoding="utf-8")
         assert style.read(path)["view"] == view
-    assert style.describe(style.read(path)).endswith(", vue de dessus")
+    assert style.describe(style.read(path)).endswith(", vue de face")
     for text, said in [("ANTICIPATION = 20", "de 50 à 400 ms"), ("JEU_AU_CENTRE = 'beaucoup'", "de 0 à 100 %"),
                        ("HAUTEUR = 3", "HAUTEUR inconnu"), ("JEU_AU_CENTRE = (", "ligne 1"),
                        ("import os", "NOM = valeur"), ("JEU_AU_CENTRE = True", "de 0 à 100 %"),
-                       ("VUE = 'côté'", 'VUE vaut "BACK", "FRONT" ou "TOP"'), ("VUE = 'DOS'", "VUE vaut"),
-                       ("VUE = 2", "VUE vaut")]:
+                       ("VUE = 'côté'", 'VUE vaut "BACK" ou "FRONT"'), ("VUE = 'DOS'", "VUE vaut"),
+                       ("VUE = 'TOP'", 'VUE vaut "BACK" ou "FRONT"'), ("VUE = 2", "VUE vaut")]:
         path.write_text(text, encoding="utf-8")
         with pytest.raises(style.SettingsError, match=said):
             style.read(path)

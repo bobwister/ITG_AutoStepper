@@ -4,8 +4,8 @@
 of its pill (AUTO for the feet's height and the play on the centre: from the chart; DÉFAUT for the anticipation).
 The pages get them as the editor keeps them (app.js, ``danceStyle``): ``low``, ``centre`` in percent and
 ``anticipation`` in milliseconds, each None when not set by hand. And where the robot is seen from, which the editor
-doesn't have: ``view``, ``back`` by default (from behind, over the painted pad), ``front`` or ``top``. The game may
-choose the view with its chart instead (server._view_of): the pages then follow the game's.
+doesn't have: ``view``, ``back`` by default (from behind, over the painted pad) or ``front``. The game may choose the
+view with its chart instead (server._view_of): the pages then follow the game's.
 """
 from __future__ import annotations
 
@@ -39,8 +39,7 @@ SETTINGS = {
     "OPTIMISATION_HAUTEUR_PIEDS": Setting("low", 0, 100, "AUTO", "%", "hauteur des pieds"),
     "JEU_AU_CENTRE": Setting("centre", 0, 100, "AUTO", "%", "jeu au centre"),
     "ANTICIPATION": Setting("anticipation", 50, 400, "DÉFAUT", "ms", "anticipation"),
-    "VUE": Choice("view", {"BACK": "back", "FRONT": "front", "TOP": "top"},
-                  {"back": "de dos", "front": "de face", "top": "de dessus"}, "back", "vue"),
+    "VUE": Choice("view", {"BACK": "back", "FRONT": "front"}, {"back": "de dos", "front": "de face"}, "back", "vue"),
 }
 DEFAULTS = {setting.key: setting.default if isinstance(setting, Choice) else None for setting in SETTINGS.values()}
 
@@ -98,7 +97,7 @@ def read(path: Path) -> dict:
 
 
 def _choice(setting: Choice, name: str, value: Any, line: int) -> str:
-    """The value for the pages of a word of reglages.py: "top", " Top ", TOP → "top"."""
+    """The value for the pages of a word of reglages.py: "front", " Front ", FRONT → "front"."""
     if isinstance(value, str) and _word(value) in setting.words:
         return setting.words[_word(value)]
     *words, last = (f'"{word}"' for word in setting.words)

@@ -1,5 +1,5 @@
-// The pad in 3D, for the robot seen from the front or from above (robot3d.js's viewpoints): the painted pad is
-// seen from behind only. Made as the painting is: dark glass panels on a purple metal base with a neon strip along
+// The pad in 3D, for the robot seen from above (robot3d.js's viewpoints): the painted pad is seen from behind (the
+// front view turns the camera round it). Made as the painting is: dark glass panels on a purple metal base with a neon strip along
 // its sides, and neon arrows on the four keys, cyan Left and Right, magenta Up and Down, dim until a foot is down.
 //
 // Robot metres, as in dancer.js: x to the right seen from behind, z toward the camera that painted the pad (Down is
