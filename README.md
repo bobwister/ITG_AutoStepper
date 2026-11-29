@@ -96,7 +96,7 @@ La page recale son horloge sur celle du jeu. Des messages reçus dans les 4 dern
 
 **Le style du robot** se règle dans `robot_live/reglages.py`, avec les curseurs du panneau « Style du robot 3D » de l'éditeur : `OPTIMISATION_HAUTEUR_PIEDS` et `JEU_AU_CENTRE` (de 0 à 100 %, ou `"AUTO"` : selon la chart), `ANTICIPATION` (de 50 à 400 ms, ou `"DÉFAUT"` : 191 ms). Il suffit d'enregistrer le fichier : le robot change aussitôt, même en pleine chanson, et la console le confirme. Une valeur mal écrite est signalée dans la fenêtre du robot et dans la console, et le robot garde ses réglages d'avant. Le fichier est lu sans être exécuté. `--reglages` en donne un autre.
 
-**Dans ITGmania**, avec le thème Simply Love modifié (`Simply-Love-SM5-itgmania-release_wister`) : option *Robot danseur* → *Tech* dans les Aesthetic Modifiers (ScreenPlayerOptions4), pour chaque joueur. Il faut autoriser le jeu à joindre le robot, une fois, dans `%APPDATA%\ITGmania\Save\Preferences.ini`, jeu fermé : `HttpEnabled=1` et `127.0.0.1` ajouté à `HttpAllowHosts`, sans espace après la virgule (`HttpAllowHosts=*.groovestats.com,127.0.0.1`). Le thème garde la connexion d'un écran à l'autre (`Scripts/SL-DancingRobot.lua`), et le robot peut être lancé avant ou après le jeu. La seconde envoyée est celle où les flèches arrivent sur les récepteurs : `GetMusicSecondsVisible()` plus le décalage global du jeu (multiplié par la vitesse).
+**Dans ITGmania**, avec le thème Simply Love modifié (`Simply-Love-SM5-itgmania-release_wister`) : option *Robot danseur* → *Tech* dans les Aesthetic Modifiers (ScreenPlayerOptions4), pour chaque joueur. Il faut autoriser le jeu à joindre le robot, une fois, dans son `Save\Preferences.ini`, jeu fermé. Ce fichier est d'ordinaire dans `%APPDATA%\ITGmania`. Si le dossier du jeu contient un fichier `Portable.ini`, même vide, le jeu garde `Save` et `Cache` dans son propre dossier : par exemple `C:\Jeux\ITGmania_1.2.0\Save\Preferences.ini`. Il faut y mettre `HttpEnabled=1` et `127.0.0.1` ajouté à `HttpAllowHosts`, sans espace après la virgule (`HttpAllowHosts=*.groovestats.com,127.0.0.1`). Le thème garde la connexion d'un écran à l'autre (`Scripts/SL-DancingRobot.lua`), et le robot peut être lancé avant ou après le jeu. La seconde envoyée est celle où les flèches arrivent sur les récepteurs : `GetMusicSecondsVisible()` plus le décalage global du jeu (multiplié par la vitesse).
 
 Le **simulateur** (`/simulator`) tient la place du jeu : il joue une chanson de `_example` ou n'importe quel `.ssc` ou `.sm` du disque, avec sa musique, et envoie au serveur exactement les messages du jeu. Lecture, pause, ±5 s, vitesse, changement de chart ou de joueur, « Quitter la chanson », et une gigue réseau simulée.
 
@@ -200,7 +200,7 @@ python tools/train_models.py       # densité, placement, sauts, holds, notation
 Évaluer :
 
 ```
-python tools/validate_parity.py --pack "" --songs <dossier Songs du jeu>   # portage du moteur contre le cache du jeu
+python tools/validate_parity.py --pack "" --songs <dossier Songs> --cache <dossier Cache\Songs>   # portage du moteur contre le cache du jeu
 python tools/eval_tempo.py         # BPM et offset
 python tools/train_models.py --holdout && python tools/eval_generator.py && python tools/eval_musicality.py
 python -m pytest tests             # tests automatiques
@@ -208,3 +208,5 @@ python tools/ui_check.py --out <dossier>   # parcours complet dans Edge, avec ca
 python tools/robot_check.py               # le robot 3D sur chaque chart de _example : pieds sur les touches allumées (--model v2 : le modèle v2)
 python tools/live_check.py                # le robot en direct dans Edge : sa synchro avec le jeu mesurée, ses pages en images
 ```
+
+Par défaut, `validate_parity.py` lit le cache de l'installation portable `C:\Jeux\ITGmania_1.2.0\Cache\Songs`, celle qui contient un `Portable.ini`. Il ouvre les chansons dans `C:\Jeux\ITGmania\Songs`, le dossier que cette installation déclare dans `AdditionalSongFoldersWritable`. Sans `Portable.ini`, le cache est dans `%APPDATA%\ITGmania\Cache\Songs`, et il faut le donner avec `--cache`.

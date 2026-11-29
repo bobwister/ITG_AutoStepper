@@ -1,10 +1,12 @@
 """Compare our port of the engine's analysis with the game's own song cache.
 
 The game stores ``#TECHCOUNTS``, ``#RADARVALUES``, ``#PEAKNPS``... for every chart
-in ``%APPDATA%/ITGmania/Cache/Songs``. These are the ground truth, compared with
+in its ``Cache/Songs`` folder: ``C:\\Jeux\\ITGmania_1.2.0``, a portable install (``Portable.ini``),
+keeps it next to the game rather than in ``%APPDATA%``. These are the ground truth, compared with
 ``parity.analyze_as_the_game``, the reading of the ENGINE profile.
 
     python tools/validate_parity.py [--pack "ITL Online 2026"] [--limit 200] [--songs D:\\ITGmania\\Songs]
+                                    [--cache D:\\ITGmania\\Cache\\Songs]
 
 ``--pack ""`` takes every pack of the cache.
 """
@@ -12,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -26,6 +27,7 @@ from autostepper import metrics, parity, simfile  # noqa: E402
 TECH_KEYS = ("crossovers", "half_crossovers", "full_crossovers", "footswitches", "up_footswitches",
              "down_footswitches", "sideswitches", "jacks", "brackets", "doublesteps")
 SONGS_ROOT = Path(r"C:\Jeux\ITGmania\Songs")
+CACHE_DIR = Path(r"C:\Jeux\ITGmania_1.2.0\Cache\Songs")
 
 
 def cached_chart_blocks(text: str):
@@ -88,10 +90,10 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--show", type=int, default=8)
     parser.add_argument("--songs", type=Path, default=SONGS_ROOT, help="the game's Songs folder")
+    parser.add_argument("--cache", type=Path, default=CACHE_DIR, help="the game's Cache/Songs folder")
     args = parser.parse_args()
 
-    cache_dir = Path(os.environ["APPDATA"]) / "ITGmania" / "Cache" / "Songs"
-    files = sorted(p for p in cache_dir.iterdir() if p.name.startswith(f"Songs_{args.pack}"))
+    files = sorted(p for p in args.cache.iterdir() if p.name.startswith(f"Songs_{args.pack}"))
     if args.limit:
         files = files[:args.limit]
 

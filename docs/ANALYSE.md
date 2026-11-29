@@ -385,7 +385,7 @@ Sources principales :
 
 - Moteur : [`StepParityCost.cpp`](https://github.com/itgmania/itgmania/blob/release/src/StepParityCost.cpp), [`StepParityGenerator.cpp`](https://github.com/itgmania/itgmania/blob/release/src/StepParityGenerator.cpp), [`TechCounts.cpp`](https://github.com/itgmania/itgmania/blob/release/src/TechCounts.cpp), [`NoteDataUtil.cpp`](https://github.com/itgmania/itgmania/blob/release/src/NoteDataUtil.cpp). La lecture du jeu suit la version installée, 1.2.1 (tag [`v1.2.1`](https://github.com/itgmania/itgmania/tree/v1.2.1/src), dont [`TimingData.cpp`](https://github.com/itgmania/itgmania/blob/v1.2.1/src/TimingData.cpp)) : la branche `release` calcule déjà les secondes autrement. Le cache de votre jeu confirme les résultats (99,0 % de correspondance exacte sur 2 233 charts).
 - Thème : `SL-ChartParser.lua`, `SL-ChartParserHelpers.lua` et `SL_Init.lua` de votre installation.
-- Cache du jeu : `%APPDATA%\ITGmania\Cache\Songs`, qui contient les compteurs calculés par le moteur, utilisés comme vérité de référence.
+- Cache du jeu : `C:\Jeux\ITGmania_1.2.0\Cache\Songs` (installation portable, `Portable.ini`), qui contient les compteurs calculés par le moteur, utilisés comme vérité de référence.
 
 Communauté et recherche :
 
