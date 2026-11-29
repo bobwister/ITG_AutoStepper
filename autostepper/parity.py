@@ -454,6 +454,7 @@ class Row:
                                                     # (chart row, column, foot as a heel, techniques)
     roll_let_go: bool = False    # the foot on the roll lets go of it for this note, the other one stepping back onto it
     next_mask: int = 0           # the notes of the row after, 0 on the last row
+    next_gap: float = math.inf   # seconds to the row after, infinite on the last row
     relay_mask: int = 0          # holds the foot on them may let go of for this note, the other foot taking them
     relay_take: int = 0          # back on the next note, in a bracket with it: see _mark_hold_relays
     next_hold_mask: int = 0      # the holds of the row after: those of hold_mask still held there
@@ -1529,9 +1530,15 @@ def _action_cost(initial: State, result: State, placement: tuple[int, ...], row:
     # walk would then avoid that one, even crossing the feet. Not when the bracket before knocked a foot off its arrow,
     # a single note's: that bracket would then cost nothing.
     imposed = not engine and row.bracket_style and opposite_rule and opposite_bracket and feet_placed
-    if slow_bracket and elapsed > SLOW_BRACKET_THRESHOLD and (engine or not (
+    # The engine reads a bracket's pace from the wait before it. After a rest, the notes after it set the pace: at
+    # measure 21 of APT. (jesusclub Remix) (Egg Scramble, Challenge 10 BR+ FS, 149 BPM), Right, a quarter note later
+    # [L U], then Down Up Down Left in 8ths, a bracket of the left foot, as the same figure after an 8th elsewhere in
+    # the chart. The foot has no more time for it than in a stream: it is slow only when the notes around it both are.
+    after_rest = not engine and row.bracket_style and elapsed >= FOOTSWITCH_CUTOFF
+    pace = min(elapsed, row.next_gap) if after_rest else elapsed
+    if slow_bracket and pace > SLOW_BRACKET_THRESHOLD and (engine or not (
             _brackets_opposite_a_hold(placement, row.hold_mask) or imposed)):
-        cost += (elapsed - SLOW_BRACKET_THRESHOLD) * SLOW_BRACKET
+        cost += (pace - SLOW_BRACKET_THRESHOLD) * SLOW_BRACKET
     if (footswitch and not engine and FAST_GAP <= elapsed < SLOW_FOOTSWITCH_THRESHOLD and not imposed
             and not row.alternates):
         # The engine charges nothing there, so at equal cost it may switch feet for nothing: the foot stays.
@@ -1687,6 +1694,7 @@ def build_rows(chart: Chart, timing: Timing, engine: bool = False) -> list[Row]:
     for previous, row in zip(rows, rows[1:]):
         row.after_tap = previous.note_mask in SINGLE_NOTE_MASKS and not previous.head_mask and not previous.hold_mask
         previous.next_mask = row.note_mask
+        previous.next_gap = row.second - previous.second
         previous.next_hold_mask = row.hold_mask
         previous.held_past_next = sum(1 << c for c in range(N) if previous.head_mask & (1 << c)
                                       and hold_tails.get((previous.row, c), previous.row) > row.row)
@@ -2104,13 +2112,20 @@ def _bracket_lands_right(rows: list[Row], index: int) -> bool:
 
     The feet alternate from the bracket. If that puts the wrong foot on the arrow, only a
     pair on it can correct that, in a sideswitch. Otherwise the bracket only moves the
-    double step further on, while a jump, which moves both feet, spares it.
+    double step further on, while a jump, which moves both feet, spares it. In a chart written
+    for brackets, a repeat of Up or Down on the way, within a footswitch's gap, corrects it too,
+    in a footswitch: at measure 13 of Bunny House (EUROCUP 2026 - HIGH, Challenge 12, BR+ FS+,
+    132 BPM), Left, [D R], then Up a 16th later, Up an 8th after it and Left: a bracket of the
+    right foot, Up with the left one, Up again with the right one and Left with the left one.
     """
     after = _walked_foot(rows, index + 1, 1)
     if after is None or after != JUMP_FOOT[rows[index].note_mask]:
         return True
     arrow = index + 1
     while arrow < len(rows) and rows[arrow].note_mask in UP_DOWN_MASKS:
+        if (rows[index].bracket_style and arrow > index + 1 and rows[arrow].note_mask == rows[arrow - 1].note_mask
+                and not rows[arrow].new_start and _gap(rows[arrow - 1], rows[arrow]) < FOOTSWITCH_CUTOFF):
+            return True
         arrow += 1
     return (arrow + 1 < len(rows) and rows[arrow].note_mask in SIDE_NOTE_MASKS
             and rows[arrow + 1].note_mask == rows[arrow].note_mask and _gap(rows[arrow], rows[arrow + 1]) < FAST_GAP)

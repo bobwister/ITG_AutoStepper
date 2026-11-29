@@ -2421,6 +2421,51 @@ def test_the_foot_holding_a_side_arrow_does_not_double_step_off_its_hold(mirror)
     assert {row.row - 576: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == TEMPORAL_VEIL_36_TECH
 
 
+# Measures 20 and 21 of APT. (jesusclub Remix) (Egg Scramble, Challenge 10, BR+ FS, 149 BPM), from row 0 of measure 20.
+# At 21, Right with the right foot as the Left hold ends, a quarter note later [L U], then Down Up Down Left in 8ths. As
+# read by a player, [L U] is a bracket of the left foot, opposite the Right just played: the right foot takes Down, the
+# left one Up, and the walk lands the left foot on Left. The engine's slow bracket cost, read from the wait before the
+# bracket rather than the 8ths after it, made it a jump, the right foot going from Right to Up and back down.
+APT_20_21 = ((0, "0010"), (24, "1000"), (36, "0001"), (48, "2000"), (72, "0100"), (96, "3001"), (108, "2000"),
+             (120, "0100"), (144, "3001"), (192, "1010"), (216, "0100"), (228, "0010"), (240, "0100"), (264, "1000"),
+             (288, "0001"), (300, "0100"), (312, "0001"), (336, "1000"))
+APT_20_FEET = "D G D G D D G D D G D G D G D G D G".split()
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_bracket_after_a_rest_takes_the_pace_of_the_notes_after_it(mirror):
+    chart = walk_then(mirrored_lines(APT_20_21) if mirror else APT_20_21, BRACKET_WALK)
+    timing = timing_at(149)
+    _, rows, annotations = parity.analyze(chart, timing)
+    start = [row.row for row in rows].index(384)
+    assert all(row.bracket_style for row in rows)
+    assert feet_of(chart, timing)[start:] == (swapped(APT_20_FEET) if mirror else APT_20_FEET)
+    assert annotations[start + 9] == ["BR"]
+
+
+# Measures 13 and 14 of Bunny House (EUROCUP 2026 - HIGH, Challenge 12, BR+ FS+, 132 BPM), from row 0 of measure 13. As
+# read by a player, both [D R] are brackets of the right foot: at 13, Left, [D R] an 8th later, Up a 16th after it, Up
+# again an 8th later and Left. The left foot takes the first Up, the right one the second in a footswitch, and the left
+# one Left. The walk read the two Up as a jack, which put the right foot on Left, so the jump stayed a jump. At 14, the
+# same figure after a quarter note: a bracket after a rest, which the slow bracket cost made a jump.
+BUNNY_HOUSE_13_14 = ((0, "1100"), (12, "0010"), (36, "0010"), (48, "0001"), (72, "1000"), (96, "0101"), (108, "0010"),
+                     (132, "0010"), (144, "1000"), (192, "0011"), (204, "0100"), (228, "0100"), (240, "1000"),
+                     (264, "0001"), (288, "0200"), (312, "0001"), (324, "1000"), (360, "1300"), (372, "0001"))
+BUNNY_HOUSE_13_FEET = "D G D G D G D G D G D G G D".split()  # from the first [D R], on beat 3 of 13
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_a_footswitch_on_the_way_lets_a_bracket_land_right(mirror):
+    chart = walk_then(mirrored_lines(BUNNY_HOUSE_13_14) if mirror else BUNNY_HOUSE_13_14, BRACKET_WALK)
+    timing = timing_at(132)
+    _, rows, annotations = parity.analyze(chart, timing)
+    start = [row.row for row in rows].index(384 + 96)
+    assert all(row.bracket_style for row in rows)
+    assert feet_of(chart, timing)[start:] == (swapped(BUNNY_HOUSE_13_FEET) if mirror else BUNNY_HOUSE_13_FEET)
+    assert {row.row - 384: tech for row, tech in zip(rows[start:], annotations[start:]) if tech} == {
+        96: ["BR"], 132: ["FS"], 192: ["BR"], 228: ["FS"]}
+
+
 # Measures 57 to 61 of Paradial Resonator (ITL Online 2026, Challenge 13, BXF+ HS, 156 BPM), as numbered by the editor,
 # from row 0 of measure 57. The reading as it stands, feet and labels (TECH profile); the hold switches (HS) that the
 # foot on a hold makes to tap are kept apart, as ghost labels.
