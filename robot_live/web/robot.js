@@ -7,10 +7,13 @@
 //
 // In the address: ?player=P2 (by default, the first player whose chart comes), ?model=v1 (v3 by default), ?lead=20
 // (milliseconds the robot is shown ahead of the music, negative to show it later: to match the game's capture in
-// OBS), ?bg=transparent or ?bg=00ff00 (no room behind the pad: for OBS), ?hud=0 (no caption).
+// OBS), ?bg=transparent or ?bg=00ff00 (no room behind the pad: for OBS), ?hud=0 (no caption), ?idle=hide (nothing
+// outside a song, on a transparent page: the room, the pad and the robot fade in as the song's chart comes, and out
+// when the song is left; for OBS).
 //
 // The robot's style, the sliders of the editor's "Style du robot 3D" panel, is set in robot_live/reglages.py: the
-// server sends it on arrival and again each time that file is saved (`settings` messages).
+// server sends it on arrival and again each time that file is saved (`settings` messages). Where the robot is seen
+// from too: from behind over the painted pad, or from the front or above over a pad in 3D (robot3d.js's viewpoints).
 
 import { autoDanceStyle } from "/static/dance-style.js";
 import { STYLE } from "/static/dancer.js";
@@ -38,6 +41,8 @@ else if (background) {
   page.style.background = /^[0-9a-f]{3,8}$/i.test(background) ? `#${background}` : background;
 }
 if (params.get("hud") === "0") page.classList.add("no-hud");
+// Its class is set by robot.html, before the page is first drawn.
+const IDLE_HIDE = page.classList.contains("idle-hide");
 
 // The game's clock seen from here. Each message gives the music's second at a moment of the game's own clock (its
 // time since start). Between that clock and this page's, the gap is the least one seen lately: that of the message
@@ -95,6 +100,8 @@ class GameClock {
 const clock = new GameClock();
 // The chart danced, with what the pad and the robot make of it; null when none.
 let dance = null;
+// With ?idle=hide, the last one danced: once the song is left, the robot holds its pose while the stage fades out.
+let held = null;
 let robot = null;
 let gameHere = false;
 let titleTimer = null;
@@ -102,8 +109,10 @@ let titleTimer = null;
 let player = WANTED;
 // The style set in reglages.py, as the editor keeps it (app.js, danceStyle): the feet's height (`low`) and the
 // play on the centre in percent, the anticipation in milliseconds; each null for AUTO (from the chart) or the
-// default. `seen`: the settings came once already, a change is then said.
-let settings = { low: null, centre: null, anticipation: null };
+// default. And where the robot is seen from (`view`): back, front or top. `seen`: the settings came once already,
+// a change is then said.
+let settings = { low: null, centre: null, anticipation: null, view: "back" };
+const VIEWS = { back: "de dos", front: "de face", top: "de dessus" };
 let settingsSeen = false;
 
 function mine(message) {
@@ -120,8 +129,23 @@ function say(text, { error = false, fades = false } = {}) {
 }
 
 function waiting() {
-  if (!gameHere) say("En attente du jeu (ITGmania ou le simulateur)…");
-  else if (!dance) say("En attente d'une chanson…");
+  if (gameHere && dance) return;
+  // With ?idle=hide, nothing is said outside a song: the stage fades out.
+  if (IDLE_HIDE) say("");
+  else say(gameHere ? "En attente d'une chanson…" : "En attente du jeu (ITGmania ou le simulateur)…");
+}
+
+/** Where the robot is seen from, as set in reglages.py. From the front or above, robot3d.js draws a pad in 3D: the
+ *  painted one is hidden, and the room with it (robot.css, html.pad-3d). Before the robot is there, the painted one. */
+function showView() {
+  if (!robot) return;
+  robot.setViewpoint(settings.view);
+  page.classList.toggle("pad-3d", robot.viewpoint !== "back");
+}
+
+/** The stage shows while a chart is danced, the game there: with ?idle=hide only (robot.css, html.dancing). */
+function showStage() {
+  page.classList.toggle("dancing", Boolean(dance) && gameHere);
 }
 
 /** What the pad and the robot make of a chart message: the keys lit (spans), where each foot stands, the style. */
@@ -155,13 +179,14 @@ function styleOf(chart) {
   return { lift: 1 - low / 100, centre: centre / 100 };
 }
 
-/** "Hauteur des pieds AUTO · Jeu au centre 40 % · Anticipation 191 ms (défaut)". */
+/** "Hauteur des pieds AUTO · Jeu au centre 40 % · Anticipation 191 ms (défaut) · Vue de dos". */
 function describeSettings() {
-  const { low, centre, anticipation: early } = settings;
+  const { low, centre, anticipation: early, view } = settings;
   return [
     `Hauteur des pieds ${low === null ? "AUTO" : `${low} %`}`,
     `Jeu au centre ${centre === null ? "AUTO" : `${centre} %`}`,
     `Anticipation ${early === null ? `${Math.round(1000 * ANTICIPATION)} ms (défaut)` : `${early} ms`}`,
+    `Vue ${VIEWS[view]}`,
   ].join(" · ");
 }
 
@@ -178,7 +203,11 @@ function receive(message, now) {
       break;
     case "settings": {
       const before = settings;
-      settings = { low: message.low ?? null, centre: message.centre ?? null, anticipation: message.anticipation ?? null };
+      settings = {
+        low: message.low ?? null, centre: message.centre ?? null, anticipation: message.anticipation ?? null,
+        view: message.view in VIEWS ? message.view : "back",
+      };
+      showView();
       // A new anticipation moves the feet's flights: the dance is worked out again. The rest is the style.
       if (dance) {
         dance = settings.anticipation !== before.anticipation ? danceOf(dance.chart)
@@ -212,6 +241,8 @@ function receive(message, now) {
     case "stop":
       if (message.player !== player) break;
       dance = null;
+      // The song is left: no clock comes for it any more.
+      clock.freeze(now);
       if (!WANTED) player = null;
       waiting();
       break;
@@ -227,9 +258,11 @@ function connect() {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     receive(message, now);
+    showStage();
   });
   socket.addEventListener("close", () => {
     gameHere = false;
+    showStage();
     clock.freeze(performance.now() / 1000);
     say("Serveur du robot injoignable : nouvel essai…", { error: true });
     setTimeout(connect, RETRY * 1000);
@@ -239,14 +272,14 @@ function connect() {
 // The keys of the pad: lit where a foot is down, fading out as in the editor.
 const lights = [0, 0, 0, 0];
 let lightsAt = performance.now();
-function light(second) {
+function light(second, shown) {
   const now = performance.now();
   const fade = 0.5 ** ((now - lightsAt) / PAD_HALF_LIFE_MS);
   lightsAt = now;
   for (let col = 0; col < 4; col++) {
     const before = lights[col];
     const faded = before * fade;
-    lights[col] = dance && isDown(dance.spans[col], second + 0.001) ? 1 : faded < 0.01 ? 0 : faded;
+    lights[col] = shown && isDown(shown.spans[col], second + 0.001) ? 1 : faded < 0.01 ? 0 : faded;
     if (lights[col] !== before) keys[col].style.setProperty("--lit", lights[col].toFixed(2));
   }
 }
@@ -255,8 +288,14 @@ function frame() {
   requestAnimationFrame(frame);
   const music = clock.music(performance.now() / 1000);
   const second = (music ?? 0) + (clock.running ? LEAD : 0);
-  light(second);
-  if (robot) robot.show(second, dance ? dance.steps : null, dance?.style);
+  if (dance) held = dance;
+  // Without a chart, the robot rests; with ?idle=hide, it isn't seen then, and holds its pose as the stage fades out.
+  const shown = IDLE_HIDE ? held : dance;
+  light(second, shown);
+  if (robot) {
+    robot.light(lights);
+    robot.show(second, shown ? shown.steps : null, shown?.style);
+  }
 }
 
 // For tools/live_check.py, as window.__autostepper in the editor.
@@ -276,7 +315,10 @@ async function start() {
     // three.js and the model weigh 3.5 to 3.8 MB: the page listens to the game meanwhile.
     const { Robot3D } = await import("/static/robot3d.js");
     const loading = new Robot3D(document.querySelector(".pip-stage"), document.querySelector(".pip-pad"));
-    if (await loading.use(MODEL)) robot = loading;
+    if (await loading.use(MODEL)) {
+      robot = loading;
+      showView();
+    }
   } catch (error) {
     console.error(error);
     say(`Le robot 3D n'a pas pu s'afficher : ${error.message}`, { error: true });

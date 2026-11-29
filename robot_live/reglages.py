@@ -2,7 +2,8 @@
 #
 # Il suffit d'enregistrer ce fichier : le robot prend les nouveaux réglages aussitôt, même en pleine chanson, sans
 # relancer robot_live. Une valeur mal écrite est signalée dans la fenêtre du robot, qui garde les réglages d'avant.
-# Chaque réglage est un nombre, ou "AUTO" (pour l'anticipation, "DÉFAUT") comme le bouton du même nom dans l'éditeur.
+# Les trois premiers réglages sont des nombres, ou "AUTO" (pour l'anticipation, "DÉFAUT") comme le bouton du même
+# nom dans l'éditeur. Le dernier, la vue, est un mot.
 
 # Optimisation hauteur pieds, de 0 à 100 % : plus elle est élevée, plus les pieds restent bas.
 #   0 : genoux levés, 20 cm       100 : les pieds frôlent le pad
@@ -18,3 +19,9 @@ JEU_AU_CENTRE = 70
 # Plus elle est grande, plus il part tôt ; les autres trajets suivent en proportion.
 #   "DÉFAUT" : 191 ms
 ANTICIPATION = 400
+
+# Vue : d'où l'on voit le robot.
+#   "BACK"  : de dos, sur le pad peint, comme dans l'éditeur (par défaut)
+#   "FRONT" : de face, sur un pad en 3D : le robot regarde la caméra, sa flèche Gauche à droite de l'image
+#   "TOP"   : vu de dessus, sur un pad en 3D, la flèche Haut en haut de l'image
+VUE = "BACK"

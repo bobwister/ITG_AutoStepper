@@ -3,7 +3,8 @@
 ``reglages.py`` holds plain assignments, read without being run: each a number in the slider's range, or the word
 of its pill (AUTO for the feet's height and the play on the centre: from the chart; DÉFAUT for the anticipation).
 The pages get them as the editor keeps them (app.js, ``danceStyle``): ``low``, ``centre`` in percent and
-``anticipation`` in milliseconds, each None when not set by hand.
+``anticipation`` in milliseconds, each None when not set by hand. And where the robot is seen from, which the editor
+doesn't have: ``view``, ``back`` by default (from behind, over the painted pad), ``front`` or ``top``.
 """
 from __future__ import annotations
 
@@ -24,13 +25,23 @@ class Setting(NamedTuple):
     label: str
 
 
+class Choice(NamedTuple):
+    key: str
+    words: dict[str, str]  # word in reglages.py → value for the pages
+    said: dict[str, str]  # value → how it is said
+    default: str
+    label: str
+
+
 # By their names in reglages.py, with the editor's ranges.
 SETTINGS = {
     "OPTIMISATION_HAUTEUR_PIEDS": Setting("low", 0, 100, "AUTO", "%", "hauteur des pieds"),
     "JEU_AU_CENTRE": Setting("centre", 0, 100, "AUTO", "%", "jeu au centre"),
     "ANTICIPATION": Setting("anticipation", 50, 400, "DÉFAUT", "ms", "anticipation"),
+    "VUE": Choice("view", {"BACK": "back", "FRONT": "front", "TOP": "top"},
+                  {"back": "de dos", "front": "de face", "top": "de dessus"}, "back", "vue"),
 }
-DEFAULTS = {setting.key: None for setting in SETTINGS.values()}
+DEFAULTS = {setting.key: setting.default if isinstance(setting, Choice) else None for setting in SETTINGS.values()}
 
 
 class SettingsError(ValueError):
@@ -73,7 +84,9 @@ def read(path: Path) -> dict:
             value = _value_of(node.value)
         except ValueError:
             value = None
-        if isinstance(value, str) and _word(value) in (_word(setting.word), "AUTO"):
+        if isinstance(setting, Choice):
+            settings[setting.key] = _choice(setting, name, value, node.lineno)
+        elif isinstance(value, str) and _word(value) in (_word(setting.word), "AUTO"):
             settings[setting.key] = None
         elif isinstance(value, (int, float)) and not isinstance(value, bool) and setting.least <= value <= setting.most:
             settings[setting.key] = value
@@ -83,10 +96,21 @@ def read(path: Path) -> dict:
     return settings
 
 
+def _choice(setting: Choice, name: str, value: Any, line: int) -> str:
+    """The value for the pages of a word of reglages.py: "top", " Top ", TOP → "top"."""
+    if isinstance(value, str) and _word(value) in setting.words:
+        return setting.words[_word(value)]
+    *words, last = (f'"{word}"' for word in setting.words)
+    raise SettingsError(f"ligne {line} : {name} vaut {', '.join(words)} ou {last}")
+
+
 def describe(settings: dict) -> str:
-    """"hauteur des pieds AUTO, jeu au centre 40 %, anticipation DÉFAUT"."""
+    """"hauteur des pieds AUTO, jeu au centre 40 %, anticipation DÉFAUT, vue de dos"."""
     parts = []
     for setting in SETTINGS.values():
         value = settings.get(setting.key)
-        parts.append(f"{setting.label} {setting.word if value is None else f'{value:g} {setting.unit}'}")
+        if isinstance(setting, Choice):
+            parts.append(f"{setting.label} {setting.said.get(value, setting.said[setting.default])}")
+        else:
+            parts.append(f"{setting.label} {setting.word if value is None else f'{value:g} {setting.unit}'}")
     return ", ".join(parts)

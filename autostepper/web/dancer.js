@@ -17,7 +17,7 @@
 // Panel pitch, centre to centre. The painted pad is about 1.8 times larger than life next to the robot,
 // as in the drawing it replaces: a pad to life scale would leave its head out of the picture.
 export const PANEL = 0.5;
-const PANEL_CENTRES = [[-1, 0], [0, 1], [0, -1], [1, 0]]; // left, down, up, right
+export const PANEL_CENTRES = [[-1, 0], [0, 1], [0, -1], [1, 0]]; // left, down, up, right
 // The lit part of a painted key, in panel pitches (tools/pip_camera.py): its inner edge is this far from the centre.
 const KEY_EDGE = PANEL * (1 - 0.957 / 2);
 // Played as far in as can be, the sole is on its key by this much, in metres.

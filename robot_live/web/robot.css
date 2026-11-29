@@ -6,6 +6,11 @@ html { background: #050a18; }
 html.transparent { background: transparent; }
 html.transparent .pip-stage, html.plain .pip-stage { background: none; }
 html.transparent .pip-room, html.plain .pip-room { display: none; }
+/* For OBS: ?idle=hide shows nothing outside a song, on a transparent page (or on the colour of ?bg=00ff00). The
+   stage, its room and all, fades in as the song's chart comes (html.dancing, robot.js) and out when it is left. */
+html.idle-hide { background: transparent; }
+html.idle-hide .robot { opacity: 0; transition: opacity 0.6s; }
+html.idle-hide.dancing .robot { opacity: 1; }
 
 .robot { position: fixed; inset: 0; display: grid; place-items: center; }
 .pip-stage { position: relative; aspect-ratio: 368 / 514; height: min(100vh, 100vw * 514 / 368); overflow: hidden;
@@ -16,6 +21,11 @@ html.transparent .pip-room, html.plain .pip-room { display: none; }
 .pip-pad img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pip-key { --lit: 0; filter: brightness(calc(0.35 + 0.65 * var(--lit))); }
 .pip-3d-view { inset: 0; width: 100%; height: 100%; }
+/* From the front or above (reglages.py, VUE), robot3d.js draws a pad in 3D: the painted pad and the room, seen from
+   behind, are hidden; the pad keeps its place, which the 3D camera is measured on. A glow under the pad instead. */
+html.pad-3d .pip-pad, html.pad-3d .pip-room { visibility: hidden; }
+html.pad-3d:not(.transparent):not(.plain) .pip-stage {
+  background: radial-gradient(ellipse 85% 55% at 50% 64%, #2a1d63 0%, #0d1236 48%, #050a18 100%); }
 
 /* What the robot is waiting for, or dancing: at the bottom of the stage, gone after a while once it dances. */
 .hud { left: 0; right: 0; bottom: 0; margin: 0; padding: 18px 10px 8px; text-align: center; font-size: 12px;

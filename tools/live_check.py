@@ -6,7 +6,8 @@ Starts robot_live's server and stands in for the game on /ws/game: a chart of _e
 a second, each message late by 0 to 40 ms as over a busy network. The game's clock here is the system's (as
 ``performance.timeOrigin`` in the page), so the page's second of the music can be checked against the true one:
 playing, at another rate, paused, after a seek. Then the simulator page drives the robot in its turn. Pictures of
-the robot (with its room, and without for OBS) and of the simulator go to ``--out``. Exit code 1 if a check fails.
+the robot (with its room, without for OBS, from the front and from above) and of the simulator go to ``--out``.
+Exit code 1 if a check fails.
 """
 from __future__ import annotations
 
@@ -30,6 +31,10 @@ from autostepper import simfile  # noqa: E402  (ui_check puts the project on the
 # Most the page's second of the music may be off the true one, in seconds: the messages' jitter must not show.
 CLOCK_TOLERANCE = 0.012
 JITTER = 0.04
+# The robot's page with ?idle=hide, for OBS: shown during a song only. Its stage's opacity once faded (robot.css).
+SHOWN = "document.documentElement.classList.contains('dancing')"
+OPACITY = "getComputedStyle(document.querySelector('.robot')).opacity"
+FADED = 1.0
 
 
 class Game:
@@ -190,11 +195,23 @@ async def run(args: argparse.Namespace) -> int:
                     status = error.code
                 expect(status == 403, f"from the network, {address} refused: {status}", failures)
         robot, robot_connection = await with_page(debug_port, f"{view_url}/robot")
+        # For OBS, during a song only: nothing before it, the room, the pad and the robot with it, nothing after.
+        idle, idle_connection = await with_page(debug_port, f"{view_url}/robot?idle=hide")
         await robot.wait("!!window.__robotLive && !!window.__robotLive.robot", 60, "robot 3D loaded")
+        await idle.wait("!!window.__robotLive && !!window.__robotLive.robot", 60, "idle=hide: robot 3D loaded")
+        hidden = await idle.eval(f"[{OPACITY}, getComputedStyle(document.documentElement).backgroundColor,"
+                                 " document.getElementById('hud').textContent]")
+        expect(hidden == ["0", "rgba(0, 0, 0, 0)", ""], f"idle=hide, no song: nothing shown {hidden}", failures)
         game = Game(f"ws://127.0.0.1:{port}/ws/game")
         game.set(start=20.0)
         await game.open(message)
         await robot.wait("!!window.__robotLive.dance", 30, "chart received and danced")
+        await idle.wait(SHOWN, 30, "idle=hide: shown with the song")
+        await asyncio.sleep(FADED)
+        shown = await idle.eval(f"[{OPACITY}, getComputedStyle(document.querySelector('.pip-room')).display]")
+        expect(shown == ["1", "block"], f"idle=hide, a song: the room and the robot shown {shown}", failures)
+        await idle.send("Emulation.setDefaultBackgroundColorOverride", color={"r": 0, "g": 0, "b": 0, "a": 0})
+        await idle.screenshot(out / "robot_idle_hide.png")
         # The same chart again, seconds later, with the model's rating: the robot's style follows it.
         await robot.wait("Number.isFinite(window.__robotLive.dance.chart.rated)", 60, "rating received")
         # reglages.py saved while the robot dances: its style follows at once, its flights with a new anticipation.
@@ -218,6 +235,27 @@ async def run(args: argparse.Namespace) -> int:
         error = await clock_error(robot, game)
         expect(error < CLOCK_TOLERANCE, f"playing, messages late by 0 to 40 ms: {1000 * error:.1f} ms off", failures)
         await robot.screenshot(out / "robot.png")
+        # Seen from the front, then from above: over a pad in 3D, the painted one and its room hidden; its keys lit.
+        # The robot's tab in front: one behind isn't drawn (no requestAnimationFrame there).
+        await robot.send("Page.bringToFront")
+        for word, view in (("FRONT", "front"), ("top", "top")):
+            settings.write_text(f'VUE = "{word}"\n', encoding="utf-8")
+            await robot.wait(f"window.__robotLive.robot.viewpoint === '{view}'", 5, f"VUE = {word}: taken")
+            seen = await robot.eval("[document.documentElement.classList.contains('pad-3d'),"
+                                    " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
+                                    " getComputedStyle(document.querySelector('.pip-room')).visibility]")
+            expect(seen == [True, "hidden", "hidden"], f"from {view}: the painted pad hidden {seen}", failures)
+            await robot.wait("window.__robotLive.robot.pad3d.levels.some((level) => level > 0.5)", 10,
+                             f"from {view}: a key of the pad in 3D lit")
+            await robot.screenshot(out / f"robot_{view}.png")
+        settings.unlink()
+        await robot.wait("window.__robotLive.robot.viewpoint === 'back'", 5, "reglages.py gone: from behind again")
+        back = await robot.eval("[document.documentElement.classList.contains('pad-3d'),"
+                                " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
+                                " window.__robotLive.robot.pad3d.group.visible]")
+        expect(back == [False, "visible", False], f"from behind: the painted pad again {back}", failures)
+        # The idle=hide tab in front again, as before: its stage fades in and out with the song.
+        await idle.send("Page.bringToFront")
 
         game.set(start=game.music(time.time()), rate=1.5)
         await asyncio.sleep(1.0)
@@ -238,6 +276,10 @@ async def run(args: argparse.Namespace) -> int:
 
         await game.send({"type": "stop", "player": "P1"})
         await robot.wait("window.__robotLive.dance === null", 5, "stop: the robot rests")
+        await idle.wait(f"!{SHOWN}", 5, "idle=hide: hidden once the song is left")
+        await asyncio.sleep(FADED)
+        gone = await idle.eval(f"[{OPACITY}, document.getElementById('hud').textContent]")
+        expect(gone == ["0", ""], f"idle=hide, the song left: nothing shown {gone}", failures)
         await game.close()
         await robot.wait("document.getElementById('hud').textContent.includes('En attente du jeu')", 5, "game gone, said")
 
@@ -275,9 +317,14 @@ async def run(args: argparse.Namespace) -> int:
         await bare.screenshot(out / "robot_transparent.png")
         await simulator.send("Emulation.setDeviceMetricsOverride", width=760, height=640, deviceScaleFactor=1, mobile=False)
         await simulator.screenshot(out / "simulator.png")
-        for name, page in (("robot", robot), ("robot?bg=transparent", bare), ("simulator", simulator)):
+        await idle.wait(SHOWN, 10, "idle=hide: the simulator's song shown")
+        pages = (("robot", robot), ("robot?bg=transparent", bare), ("robot?idle=hide", idle), ("simulator", simulator))
+        for name, page in pages:
             expect(not page.errors, f"{name}: no error in the page {page.errors[:3]}", failures)
-        for connection in (robot_connection, bare_connection, simulator_connection):
+        # The simulator closed in the middle of its song, as the game quitting: it sends no stop.
+        await simulator.send("Page.close")
+        await idle.wait(f"!{SHOWN}", 10, "idle=hide: hidden once the game is gone in the middle of a song")
+        for connection in (robot_connection, bare_connection, idle_connection, simulator_connection):
             await connection.close()
     finally:
         if browser:

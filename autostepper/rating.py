@@ -6,6 +6,7 @@ adjust the density until the rating matches the requested level.
 from __future__ import annotations
 
 import pickle
+import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -105,14 +106,33 @@ def rating_features(chart: Chart, timing: Timing, tech: Optional[dict] = None) -
     }
 
 
+def load_model(path: Path):
+    """Unpickle a model trained by ``tools/train_models.py``.
+
+    scikit-learn warns whenever the version that loads a model is not the one that trained it. Between patch releases
+    the models are the same: trained with 1.9.0, the rating model gives bit-identical predictions with 1.9.1 on 20,000
+    feature rows. So only a change of major or minor version is shown, where a model can really break.
+    """
+    with warnings.catch_warnings(record=True) as caught:
+        with path.open("rb") as handle:
+            model = pickle.load(handle)
+    for caught_warning in caught:
+        message = caught_warning.message
+        original = getattr(message, "original_sklearn_version", None)
+        current = getattr(message, "current_sklearn_version", None)
+        if original and current and original.split(".")[:2] == current.split(".")[:2]:
+            continue
+        warnings.warn_explicit(message, caught_warning.category, caught_warning.filename, caught_warning.lineno)
+    return model
+
+
 _model = None
 
 
 def _load_model():
     global _model
     if _model is None and MODEL_PATH.exists():
-        with MODEL_PATH.open("rb") as handle:
-            _model = pickle.load(handle)
+        _model = load_model(MODEL_PATH)
     return _model
 
 

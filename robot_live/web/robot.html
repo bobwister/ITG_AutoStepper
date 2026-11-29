@@ -6,6 +6,8 @@
 <title>Robot danseur</title>
 <link rel="icon" href="/static/autostepper.ico" sizes="any">
 <link rel="stylesheet" href="/live/robot.css">
+<!-- ?idle=hide (robot.js): nothing from the first picture, rather than the stage fading out once the module runs. -->
+<script>if (new URLSearchParams(location.search).get("idle") === "hide") document.documentElement.classList.add("idle-hide");</script>
 <!-- Three.js, shipped with the editor (it works offline), at the same addresses as there. -->
 <script type="importmap">{ "imports": { "three": "/static/vendor/three/build/three.module.min.js", "three/addons/": "/static/vendor/three/examples/jsm/" } }</script>
 </head>

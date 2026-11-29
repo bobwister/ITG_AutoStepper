@@ -16,7 +16,6 @@ from __future__ import annotations
 import bisect
 import hashlib
 import math
-import pickle
 import random
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,9 +43,7 @@ _models: dict[str, object] = {}
 
 def _load_model(name: str):
     if name not in _models:
-        path = MODELS_DIR / f"{name}.pkl"
-        with path.open("rb") as handle:
-            _models[name] = pickle.load(handle)
+        _models[name] = rating.load_model(MODELS_DIR / f"{name}.pkl")
     return _models[name]
 
 

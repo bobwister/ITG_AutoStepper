@@ -151,6 +151,8 @@ class Hub:
         if self._asked.get(player) != turn:
             return
         if failure is not None:
+            # In the console too: a page that shows the robot only during a song (?idle=hide) shows nothing.
+            print(f"{player} : {failure}", flush=True)
             self.charts.pop(player, None)
             self.broadcast({"type": "error", "player": player, "message": failure})
             return
@@ -170,7 +172,14 @@ class Hub:
     def game_left(self) -> None:
         self.games -= 1
         if self.games == 0:
-            # The robot stops where it is: no clock comes any more.
+            # The game gone, it plays nothing: closed in the middle of a song, it sent no stop. On its return it says
+            # again what it plays (the theme and the simulator send their chart on connecting): the chart from before
+            # would show the robot outside a song, to the pages that show it only during one (?idle=hide).
+            for player in self._asked:
+                self._asked[player] += 1  # a reading under way is dropped
+            for player in list(self.charts):
+                del self.charts[player]
+                self.broadcast({"type": "stop", "player": player})
             if self.clock is not None:
                 self.clock = {**self.clock, "paused": True}
             self.broadcast({"type": "game", "connected": False})

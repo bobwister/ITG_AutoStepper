@@ -1,11 +1,13 @@
 // The robot of the picture in picture in 3D, dancing the chart: an experiment, shown on request instead
 // of the drawing. dancer.js says where its feet and hips are; here its bones follow, and it is drawn over
-// the painted pad, seen by the camera that painted it.
+// the painted pad, seen by the camera that painted it. Or, for the live robot (robot_live's reglages.py, VUE),
+// seen from the front or from above, over a pad in 3D (pad3d.js): the painted one is seen from behind only.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { PANEL, STYLE, ankleOf, planDance, poseAt } from "./dancer.js";
+import { PAD_WIDTH, Pad3D } from "./pad3d.js";
 
 // The models it can dance with: the lite exports of _assets/robot_itg and _assets/robot_itg_v3. One rig for
 // both (bone names, hierarchy, bind pose at rest): the lengths and places of the bones, and their rest
@@ -19,6 +21,11 @@ export const MODELS = {
 // tools/pip_camera.py: 4.8 px off the keys on average, 8.2 at most. In panel pitches and pad-image pixels.
 const PAD_CAMERA = { height: 5.4376, distance: 8.4740, pitch: 0.4499, focal: 1124.07, centre: [214.60, -35.26] };
 const PAD_IMAGE_WIDTH = 425;
+// Where the robot is seen from: from behind, by the camera that painted the pad; from the front, by the same camera
+// turned around the pad; from above, straight down, the screen's side (Up) at the top of the picture.
+export const VIEWPOINTS = ["back", "front", "top"];
+// From above: the camera this high over the pad (metres), the pad this much of the picture's width.
+const TOP_CAMERA = { height: 5, fill: 0.92 };
 // Knees a little bent at rest, and legs never quite straight.
 const KNEE_BEND = 0.045;
 const STRETCH = 0.965;
@@ -94,10 +101,13 @@ export class Robot3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera();
-    this.camera.position.set(0, PAD_CAMERA.height * PANEL, PAD_CAMERA.distance * PANEL);
-    this.camera.rotation.set(-PAD_CAMERA.pitch, 0, 0);
-    this.camera.updateMatrixWorld();
     this._light();
+    // The pad in 3D, made when first seen from elsewhere than behind.
+    this.pad3d = null;
+    this.viewpoint = null;
+    this.setViewpoint("back");
+    // Something else than the pose to draw again (the keys of the pad in 3D lit), the second being the same.
+    this.dirty = false;
     this.steps = null;
     this.style = STYLE;
     this.plan = planDance(null);
@@ -145,6 +155,42 @@ export class Robot3D {
       this.second = null;
     }
     return true;
+  }
+
+  /** Sees the robot from behind (`back`, the painted pad), the front (`front`) or above (`top`): one of VIEWPOINTS. */
+  setViewpoint(viewpoint) {
+    if (!VIEWPOINTS.includes(viewpoint)) viewpoint = "back";
+    if (viewpoint === this.viewpoint) return;
+    this.viewpoint = viewpoint;
+    const height = PAD_CAMERA.height * PANEL;
+    const distance = PAD_CAMERA.distance * PANEL;
+    if (viewpoint === "back") {
+      this.camera.position.set(0, height, distance);
+      this.camera.rotation.set(-PAD_CAMERA.pitch, 0, 0, "XYZ");
+    } else if (viewpoint === "front") {
+      // Around the pad: the robot faces the camera, its Left key on the right of the picture.
+      this.camera.position.set(0, height, -distance);
+      this.camera.rotation.set(-PAD_CAMERA.pitch, Math.PI, 0, "YXZ");
+    } else {
+      this.camera.position.set(0, TOP_CAMERA.height, 0);
+      this.camera.rotation.set(-Math.PI / 2, 0, 0, "XYZ");
+    }
+    this.camera.updateMatrixWorld();
+    const painted = viewpoint === "back";
+    if (!painted && !this.pad3d) {
+      this.pad3d = new Pad3D();
+      this.scene.add(this.pad3d.group);
+    }
+    if (this.pad3d) this.pad3d.group.visible = !painted;
+    // On the painted pad, only the robot's shadow is drawn; the pad in 3D takes it itself.
+    this.floor.visible = painted;
+    // The camera's image is set again, and the robot drawn, on the next show.
+    this.size = null;
+  }
+
+  /** How lit each key is, from 0 to 1 (left, down, up, right): the pad in 3D's. The painted one's are the page's. */
+  light(levels) {
+    if (this.pad3d?.group.visible && this.pad3d.light(levels)) this.dirty = true;
   }
 
   _light() {
@@ -251,14 +297,18 @@ export class Robot3D {
     const height = this.canvas.clientHeight;
     if (!width || !height) return;
     if (!this.size) this._resize(width, height);
-    else if (second === this.second) return;
-    this.second = second;
-    this.pose = poseAt(this.plan, second, this.body);
-    this._pose(this.pose);
+    else if (second === this.second && !this.dirty) return;
+    this.dirty = false;
+    if (second !== this.second) {
+      this.second = second;
+      this.pose = poseAt(this.plan, second, this.body);
+      this._pose(this.pose);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
-  // The camera's image falls on the painted pad wherever the page has put it.
+  // The camera's image falls on the painted pad wherever the page has put it: from the front too, the camera turned
+  // around it, so the pad in 3D falls where the painted one is (hidden then). From above, the pad in the middle.
   _resize(width, height) {
     this.size = [width, height];
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -266,9 +316,13 @@ export class Robot3D {
     const view = this.canvas.getBoundingClientRect();
     const pad = this.pad.getBoundingClientRect();
     const scale = pad.width / PAD_IMAGE_WIDTH;
-    const focal = PAD_CAMERA.focal * scale;
-    const x = pad.left - view.left + PAD_CAMERA.centre[0] * scale;
-    const y = pad.top - view.top + PAD_CAMERA.centre[1] * scale;
+    let focal = PAD_CAMERA.focal * scale;
+    let x = pad.left - view.left + PAD_CAMERA.centre[0] * scale;
+    let y = pad.top - view.top + PAD_CAMERA.centre[1] * scale;
+    if (this.viewpoint === "top") {
+      focal = TOP_CAMERA.fill * width * TOP_CAMERA.height / PAD_WIDTH;
+      [x, y] = [width / 2, height / 2];
+    }
     const near = 0.1;
     this.camera.projectionMatrix.makePerspective(-x / focal * near, (width - x) / focal * near, y / focal * near, -(height - y) / focal * near, near, 40);
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
@@ -341,6 +395,7 @@ export class Robot3D {
     this.disposed = true;
     this.resizer.disconnect();
     // The models out of the scene too: a model still loading frees itself (see _load).
+    this.pad3d?.dispose();
     free(this.scene);
     for (const rig of this.loaded) free(rig.group);
     if (this.environment) this.environment.dispose();

@@ -83,7 +83,7 @@ def song():
 # The model's rating of every chart, in the tests that go through the server: it comes after the chart.
 RATED = 9.5
 # The robot's style when reglages.py sets none by hand.
-SETTINGS = {"type": "settings", "low": None, "centre": None, "anticipation": None, "error": None}
+SETTINGS = {"type": "settings", "low": None, "centre": None, "anticipation": None, "view": "back", "error": None}
 
 
 @pytest.fixture
@@ -190,6 +190,31 @@ def test_the_pages_get_the_chart_and_the_clock_of_the_game(client):
         assert view.receive_json() == {"type": "game", "connected": False}
 
 
+def test_a_game_gone_in_the_middle_of_a_song_plays_nothing_any_more(client):
+    with client.websocket_connect(f"{WS}/ws/view") as view:
+        view.receive_json()
+        view.receive_json()
+        with client.websocket_connect(f"{WS}/ws/game") as game:
+            view.receive_json()
+            game.send_json(CHART)
+            assert view.receive_json()["type"] == "loading"
+            assert view.receive_json()["type"] == "chart"
+            assert view.receive_json()["rated"] == RATED
+            game.send_json({"type": "clock", "music": 1.5, "engine": 2})
+            view.receive_json()
+        # Closed without a stop (the game quit, or crashed): the pages are told the song is over, then the game gone.
+        assert view.receive_json() == {"type": "stop", "player": "P1"}
+        assert view.receive_json() == {"type": "game", "connected": False}
+        # Back on another screen: no robot from the song before, for a page that comes then.
+        with client.websocket_connect(f"{WS}/ws/game"):
+            assert view.receive_json() == {"type": "game", "connected": True}
+            with client.websocket_connect(f"{WS}/ws/view") as late:
+                welcome = [late.receive_json() for _ in range(3)]
+                assert [message["type"] for message in welcome] == ["game", "settings", "clock"]
+                assert welcome[2]["paused"] is True
+    assert client.get("/api/state").json()["players"] == {}
+
+
 def test_what_the_game_sends_wrong_is_said_or_ignored(client):
     with client.websocket_connect(f"{WS}/ws/view") as view:
         view.receive_json()
@@ -238,14 +263,22 @@ def test_the_robot_is_set_as_in_the_editor_by_reglages_py(tmp_path):
     assert style.read(path) == style.DEFAULTS  # no file
     path.write_text("# hand set\nOPTIMISATION_HAUTEUR_PIEDS = 40\nJEU_AU_CENTRE = AUTO\nANTICIPATION = 'défaut'\n",
                     encoding="utf-8")
-    assert style.read(path) == {"low": 40, "centre": None, "anticipation": None}
+    assert style.read(path) == {"low": 40, "centre": None, "anticipation": None, "view": "back"}
     # Notepad's Windows-1252 will do too.
     path.write_bytes("JEU_AU_CENTRE = 72.5  # é\nANTICIPATION = 250\n".encode("cp1252"))
-    assert style.read(path) == {"low": None, "centre": 72.5, "anticipation": 250}
-    assert style.describe(style.read(path)) == "hauteur des pieds AUTO, jeu au centre 72.5 %, anticipation 250 ms"
+    assert style.read(path) == {"low": None, "centre": 72.5, "anticipation": 250, "view": "back"}
+    assert style.describe(style.read(path)) == ("hauteur des pieds AUTO, jeu au centre 72.5 %, anticipation 250 ms, "
+                                                "vue de dos")
+    # Where the robot is seen from: a word, in the case one likes.
+    for word, view in [('"FRONT"', "front"), ("top", "top"), ("' Back '", "back"), ('"Top"', "top")]:
+        path.write_text(f"VUE = {word}\n", encoding="utf-8")
+        assert style.read(path)["view"] == view
+    assert style.describe(style.read(path)).endswith(", vue de dessus")
     for text, said in [("ANTICIPATION = 20", "de 50 à 400 ms"), ("JEU_AU_CENTRE = 'beaucoup'", "de 0 à 100 %"),
                        ("HAUTEUR = 3", "HAUTEUR inconnu"), ("JEU_AU_CENTRE = (", "ligne 1"),
-                       ("import os", "NOM = valeur"), ("JEU_AU_CENTRE = True", "de 0 à 100 %")]:
+                       ("import os", "NOM = valeur"), ("JEU_AU_CENTRE = True", "de 0 à 100 %"),
+                       ("VUE = 'côté'", 'VUE vaut "BACK", "FRONT" ou "TOP"'), ("VUE = 'DOS'", "VUE vaut"),
+                       ("VUE = 2", "VUE vaut")]:
         path.write_text(text, encoding="utf-8")
         with pytest.raises(style.SettingsError, match=said):
             style.read(path)
@@ -256,13 +289,15 @@ def test_a_change_of_reglages_py_reaches_the_robot_at_once(client, settings_file
     with client.websocket_connect(f"{WS}/ws/view") as view:
         view.receive_json()
         assert view.receive_json() == SETTINGS
-        settings_file.write_text("JEU_AU_CENTRE = 60\nANTICIPATION = 120\n", encoding="utf-8")
-        assert receive_within(view, 3) == {**SETTINGS, "centre": 60, "anticipation": 120}
+        settings_file.write_text("JEU_AU_CENTRE = 60\nANTICIPATION = 120\nVUE = 'FRONT'\n", encoding="utf-8")
+        assert receive_within(view, 3) == {**SETTINGS, "centre": 60, "anticipation": 120, "view": "front"}
         # A file that's wrong is said; the robot keeps its style from before.
         settings_file.write_text("JEU_AU_CENTRE = 160\n", encoding="utf-8")
         wrong = receive_within(view, 3)
-        assert (wrong["centre"], wrong["anticipation"]) == (60, 120) and "JEU_AU_CENTRE" in wrong["error"]
-        assert client.get("/api/state").json()["settings"] == {"low": None, "centre": 60, "anticipation": 120}
+        assert (wrong["centre"], wrong["anticipation"], wrong["view"]) == (60, 120, "front")
+        assert "JEU_AU_CENTRE" in wrong["error"]
+        assert client.get("/api/state").json()["settings"] == {"low": None, "centre": 60, "anticipation": 120,
+                                                               "view": "front"}
         # Back to AUTO, once the file is gone.
         os.remove(settings_file)
         assert receive_within(view, 3) == SETTINGS

@@ -74,6 +74,7 @@ def main() -> None:
     if port != args.port:
         print(f"Port {args.port} occupé : le jeu devra se connecter sur le port {port}.")
     print(f"Robot danseur : {url}/robot")
+    print(f"OBS           : {url}/robot?idle=hide   (source Navigateur : rien hors des chansons)")
     print(f"Simulateur    : {url}/simulator")
     print(f"Jeu (WebSocket) : ws://127.0.0.1:{port}/ws/game")
     print(f"Réglages        : {live.hub.settings_file}")
