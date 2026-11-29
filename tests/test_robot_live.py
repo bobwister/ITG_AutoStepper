@@ -234,7 +234,7 @@ def test_what_the_game_sends_wrong_is_said_or_ignored(client):
 def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
     # As Scripts/SL-DancingRobot.lua sends a chart: a line of JSON, then the simfile's bytes, here Windows-1252.
     header = b'{"type":"chart","player":"P2","kind":"ssc","steps_type":"StepsType_Dance_Single",' \
-             b'"difficulty":"Difficulty_Edit","description":"Second","meter":12}'
+             b'"difficulty":"Difficulty_Edit","description":"Second","meter":12,"view":"top"}'
     body = SIMFILE.replace("Robot Test", "Robot Été").encode("cp1252")
     with client.websocket_connect(f"{WS}/ws/view") as view:
         view.receive_json()
@@ -246,6 +246,7 @@ def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
             chart = view.receive_json()
             assert chart["type"] == "chart" and chart["player"] == "P2"
             assert chart["title"] == "Robot Été" and chart["description"] == "Second" and chart["meter"] == 12
+            assert chart["view"] == "top"
             assert view.receive_json()["rated"] == RATED
             game.send_bytes(b'{"type":"chart","player":"P2","kind":"dwi"}\n#TITLE:Old;')
             view.receive_json()
@@ -254,6 +255,32 @@ def test_the_theme_sends_the_simfile_as_it_is_on_disk(client):
             game.send_bytes(b"\xff not json\n")
             game.send_json({"type": "clock", "music": 1, "engine": 2})
             assert view.receive_json()["type"] == "clock"
+
+
+def test_the_view_chosen_in_the_game_goes_with_its_chart(client):
+    # The theme's Tech-Back, Tech-Face, Tech-Top: the pages show the robot from there, ahead of VUE in reglages.py.
+    with client.websocket_connect(f"{WS}/ws/view") as view:
+        view.receive_json()
+        view.receive_json()
+        with client.websocket_connect(f"{WS}/ws/game") as game:
+            view.receive_json()
+            game.send_json({**CHART, "view": "front"})
+            assert view.receive_json() == {"type": "loading", "player": "P1"}
+            assert view.receive_json()["view"] == "front"
+            rated = view.receive_json()
+            assert (rated["rated"], rated["view"]) == (RATED, "front")
+            assert client.get("/api/state").json()["players"]["P1"]["view"] == "front"
+            # The same chart again, seen from elsewhere: its reading kept, with the view now asked.
+            game.send_json({**CHART, "view": " Top "})
+            assert view.receive_json() == {"type": "loading", "player": "P1"}
+            assert view.receive_json() == {**rated, "view": "top"}
+            with client.websocket_connect(f"{WS}/ws/view") as late:
+                assert [late.receive_json() for _ in range(3)][2]["view"] == "top"
+            # No view, or one the robot hasn't: none, the pages follow reglages.py.
+            for wrong in ({}, {"view": None}, {"view": "side"}, {"view": 3}):
+                game.send_json({**CHART, **wrong})
+                assert view.receive_json() == {"type": "loading", "player": "P1"}
+                assert view.receive_json() == {**rated, "view": None}, wrong
 
 
 def test_the_robot_is_set_as_in_the_editor_by_reglages_py(tmp_path):
@@ -309,6 +336,16 @@ def test_a_page_from_elsewhere_cannot_drive_the_robot(client):
             game.receive_text()
     with client.websocket_connect(f"{WS}/ws/game", headers={"origin": "http://127.0.0.1:8766"}):
         pass
+
+
+def test_a_browser_asks_for_the_pages_files_again_at_each_load(client):
+    # OBS kept robot.js from before an update for hours: now it asks each time, and gets a 304 if unchanged.
+    for path in ("/live/robot.js", "/live/robot.css", "/static/dancer.js"):
+        first = client.get(path)
+        assert first.headers["cache-control"] == "no-cache", path
+        again = client.get(path, headers={"if-none-match": first.headers["etag"]})
+        assert again.status_code == 304 and again.headers["cache-control"] == "no-cache", path
+    assert client.get("/robot").headers["cache-control"] == "no-store"
 
 
 def test_this_machine_must_address_the_server_by_its_own_name(client):

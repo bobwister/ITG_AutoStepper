@@ -254,6 +254,20 @@ async def run(args: argparse.Namespace) -> int:
                                 " getComputedStyle(document.querySelector('.pip-pad')).visibility,"
                                 " window.__robotLive.robot.pad3d.group.visible]")
         expect(back == [False, "visible", False], f"from behind: the painted pad again {back}", failures)
+        # The view chosen in the game, with its chart (the theme's Tech-Face): ahead of VUE in reglages.py.
+        await game.send({**message, "view": "front"})
+        await robot.wait("window.__robotLive.robot.viewpoint === 'front'", 10, "the game's view: taken")
+        settings.write_text('VUE = "TOP"\n', encoding="utf-8")
+        await robot.wait("document.getElementById('hud').textContent.includes('choisie dans le jeu')", 5,
+                         "VUE saved, the game's view said")
+        expect(await robot.eval("window.__robotLive.robot.viewpoint === 'front'"), "the game's view kept over VUE",
+               failures)
+        settings.unlink()
+        await robot.wait("window.__robotLive.settings.view === 'back'", 5, "reglages.py gone again")
+        # A chart that says no view (the simulator): reglages.py's again.
+        await game.send(message)
+        await robot.wait("window.__robotLive.robot.viewpoint === 'back' && window.__robotLive.gameView === null", 10,
+                         "no view from the game: that of reglages.py")
         # The idle=hide tab in front again, as before: its stage fades in and out with the song.
         await idle.send("Page.bringToFront")
 

@@ -20,7 +20,8 @@ JEU_AU_CENTRE = 70
 #   "DÉFAUT" : 191 ms
 ANTICIPATION = 400
 
-# Vue : d'où l'on voit le robot.
+# Vue : d'où l'on voit le robot, quand le jeu ne la choisit pas (le simulateur). L'option Robot danseur du thème,
+# Tech-Back, Tech-Face ou Tech-Top, l'emporte sur ce réglage.
 #   "BACK"  : de dos, sur le pad peint, comme dans l'éditeur (par défaut)
 #   "FRONT" : de face, sur un pad en 3D : le robot regarde la caméra, sa flèche Gauche à droite de l'image
 #   "TOP"   : vu de dessus, sur un pad en 3D, la flèche Haut en haut de l'image

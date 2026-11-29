@@ -4,7 +4,8 @@
 of its pill (AUTO for the feet's height and the play on the centre: from the chart; DÉFAUT for the anticipation).
 The pages get them as the editor keeps them (app.js, ``danceStyle``): ``low``, ``centre`` in percent and
 ``anticipation`` in milliseconds, each None when not set by hand. And where the robot is seen from, which the editor
-doesn't have: ``view``, ``back`` by default (from behind, over the painted pad), ``front`` or ``top``.
+doesn't have: ``view``, ``back`` by default (from behind, over the painted pad), ``front`` or ``top``. The game may
+choose the view with its chart instead (server._view_of): the pages then follow the game's.
 """
 from __future__ import annotations
 

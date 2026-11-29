@@ -2,9 +2,13 @@
 // and with the same messages: `chart` when a song starts, `clock` all along, `stop` when it is left.
 //
 // The game's clock is this page's (performance.now, as the game's time since start), and the music's second is that
-// of the sound heard: Web Audio's output timestamp pairs the two, as the game reads its music's position.
+// of the sound heard: Web Audio's output timestamp pairs the two, as the game reads its music's position. Without a
+// sound heard (no output device, or one the game holds alone, or a headless browser), Web Audio's clock stands still:
+// the music's second then runs on this page's clock, as for a song without audio.
 
 const CLOCK_PER_SECOND = 30;
+// Web Audio's clock standing still this long (seconds) while playing: no sound comes out.
+const AUDIO_STALL = 1;
 // Played from the start, the music begins this many seconds before the song's second 0, as the game leaves a lead-in.
 const LEAD_IN = 2;
 // Latest a message leaves with the simulated jitter, in seconds.
@@ -29,6 +33,8 @@ let buffer = null;
 let source = null;
 let duration = 0;
 const transport = { playing: false, from: -LEAD_IN, at: 0, rate: 1 };
+// The audio context's time last seen to move, and when (this page's clock, seconds).
+let audioWatch = { time: 0, at: 0 };
 
 /** The music's second and the game's clock (seconds) at that moment: what a clock message says. */
 function now() {
@@ -54,6 +60,7 @@ async function startPlaying() {
     if (transport.from >= 0) source.start(at, transport.from);
     else source.start(at - transport.from / transport.rate, 0);
     transport.at = at;
+    audioWatch = { time: context.currentTime, at: performance.now() / 1000 };
   } else {
     transport.at = performance.now() / 1000;
   }
@@ -70,6 +77,22 @@ function stopPlaying() {
     source = null;
   }
   $("play").textContent = "▶ Lecture";
+}
+
+/** Web Audio's clock standing still while playing: no sound comes out. The music goes on without it, from where it
+ *  stands, on this page's clock. */
+function checkAudio() {
+  if (!transport.playing || !buffer) return;
+  const at = performance.now() / 1000;
+  if (context.currentTime !== audioWatch.time) {
+    audioWatch = { time: context.currentTime, at };
+    return;
+  }
+  if (at - audioWatch.at < AUDIO_STALL) return;
+  stopPlaying();
+  buffer = null;
+  $("song").textContent += " (pas de son en sortie : la position avance seule)";
+  startPlaying();
 }
 
 /** Changes the playback while keeping it playing if it was: to another second, or at another rate. */
@@ -107,6 +130,7 @@ function sendStop() {
 }
 
 setInterval(() => {
+  checkAudio();
   if (!inSong) return;
   const { music, engine } = now();
   send({ type: "clock", music, engine, rate: transport.rate, paused: !transport.playing });

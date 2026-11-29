@@ -14,6 +14,7 @@
 // The robot's style, the sliders of the editor's "Style du robot 3D" panel, is set in robot_live/reglages.py: the
 // server sends it on arrival and again each time that file is saved (`settings` messages). Where the robot is seen
 // from too: from behind over the painted pad, or from the front or above over a pad in 3D (robot3d.js's viewpoints).
+// The game may choose it instead, with its chart (the theme's Tech-Back, Tech-Face, Tech-Top): then it wins.
 
 import { autoDanceStyle } from "/static/dance-style.js";
 import { STYLE } from "/static/dancer.js";
@@ -114,6 +115,10 @@ let player = WANTED;
 let settings = { low: null, centre: null, anticipation: null, view: "back" };
 const VIEWS = { back: "de dos", front: "de face", top: "de dessus" };
 let settingsSeen = false;
+// Where the game chose the robot to be seen from, with the last chart of the player danced: back, front or top, ahead
+// of reglages.py; null when it chose none (the simulator). Kept once the song is left, until the next chart: the robot
+// doesn't turn round between two songs.
+let gameView = null;
 
 function mine(message) {
   return message.player === player || (!WANTED && player === null);
@@ -135,11 +140,12 @@ function waiting() {
   else say(gameHere ? "En attente d'une chanson…" : "En attente du jeu (ITGmania ou le simulateur)…");
 }
 
-/** Where the robot is seen from, as set in reglages.py. From the front or above, robot3d.js draws a pad in 3D: the
- *  painted one is hidden, and the room with it (robot.css, html.pad-3d). Before the robot is there, the painted one. */
+/** Where the robot is seen from, as the game chose it, else as set in reglages.py. From the front or above,
+ *  robot3d.js draws a pad in 3D: the painted one is hidden, and the room with it (robot.css, html.pad-3d). Before
+ *  the robot is there, the painted one. */
 function showView() {
   if (!robot) return;
-  robot.setViewpoint(settings.view);
+  robot.setViewpoint(gameView ?? settings.view);
   page.classList.toggle("pad-3d", robot.viewpoint !== "back");
 }
 
@@ -179,14 +185,15 @@ function styleOf(chart) {
   return { lift: 1 - low / 100, centre: centre / 100 };
 }
 
-/** "Hauteur des pieds AUTO · Jeu au centre 40 % · Anticipation 191 ms (défaut) · Vue de dos". */
+/** "Hauteur des pieds AUTO · Jeu au centre 40 % · Anticipation 191 ms (défaut) · Vue de dos", the view followed by
+ *  "(choisie dans le jeu)" when the game chose it: VUE in reglages.py then changes nothing. */
 function describeSettings() {
   const { low, centre, anticipation: early, view } = settings;
   return [
     `Hauteur des pieds ${low === null ? "AUTO" : `${low} %`}`,
     `Jeu au centre ${centre === null ? "AUTO" : `${centre} %`}`,
     `Anticipation ${early === null ? `${Math.round(1000 * ANTICIPATION)} ms (défaut)` : `${early} ms`}`,
-    `Vue ${VIEWS[view]}`,
+    gameView ? `Vue ${VIEWS[gameView]} (choisie dans le jeu)` : `Vue ${VIEWS[view]}`,
   ].join(" · ");
 }
 
@@ -225,6 +232,8 @@ function receive(message, now) {
     case "chart":
       if (!mine(message)) break;
       player = message.player;
+      gameView = message.view in VIEWS ? message.view : null;
+      showView();
       // The same chart again, with the model's rating: only the style changes.
       if (dance && dance.chart.id === message.id) {
         dance = { ...dance, chart: message, style: styleOf(message) };
@@ -304,6 +313,7 @@ window.__robotLive = {
   get dance() { return dance; },
   get robot() { return robot; },
   get settings() { return settings; },
+  get gameView() { return gameView; },
   lights,
 };
 

@@ -3,8 +3,9 @@
 Two kinds of WebSocket clients, which can't talk to each other directly:
 
 - the game (``/ws/game``): ITGmania, or the simulator page standing in for it. It sends a ``chart`` message
-  when a song starts (the text of its simfile and the chart played), ``clock`` messages all along (the second
-  of the music, the game's own clock, the rate, paused or not), and ``stop`` when the song is left.
+  when a song starts (the text of its simfile and the chart played, and maybe where the robot is seen from),
+  ``clock`` messages all along (the second of the music, the game's own clock, the rate, paused or not), and
+  ``stop`` when the song is left.
 - the pages that show the robot (``/ws/view``): the robot page, in a window or in OBS. Each gets what the game
   plays at once on arrival, then every message after.
 
@@ -100,7 +101,7 @@ class Hub:
         return {
             "games": self.games, "views": len(self.views), "clock": self.clock,
             "settings": self.settings, "settings_error": self.settings_error,
-            "players": {player: {key: chart[key] for key in ("title", "artist", "difficulty", "meter")}
+            "players": {player: {key: chart[key] for key in ("title", "artist", "difficulty", "meter", "view")}
                         for player, chart in self.charts.items()},
         }
 
@@ -136,6 +137,7 @@ class Hub:
 
     async def _read(self, message: dict) -> None:
         player = _player_of(message)
+        view = _view_of(message)
         turn = self._asked[player] = self._asked.get(player, 0) + 1
         self.broadcast({"type": "loading", "player": player})
         # The chart goes to the pages as soon as it is read, then again with the model's rating, seconds later:
@@ -156,16 +158,18 @@ class Hub:
             self.charts.pop(player, None)
             self.broadcast({"type": "error", "player": player, "message": failure})
             return
-        self._show(player, prepared)
+        self._show(player, prepared, view)
         try:
             rated = await asyncio.to_thread(charts.prepare, message)
         except Exception:  # read once already: the robot dances it as it is
             return
         if self._asked.get(player) == turn and rated["rated"] != prepared["rated"]:
-            self._show(player, rated)
+            self._show(player, rated, view)
 
-    def _show(self, player: str, prepared: dict) -> None:
-        chart = {"type": "chart", "player": player, **prepared}
+    def _show(self, player: str, prepared: dict, view: Optional[str]) -> None:
+        # The view goes with the message, not with the reading kept for the next time (charts.prepare): the same
+        # chart may be played again seen from elsewhere.
+        chart = {"type": "chart", "player": player, **prepared, "view": view}
         self.charts[player] = chart
         self.broadcast(chart)
 
@@ -188,6 +192,15 @@ class Hub:
 def _player_of(message: dict) -> str:
     player = message.get("player")
     return player if isinstance(player, str) and player else DEFAULT_PLAYER
+
+
+def _view_of(message: dict) -> Optional[str]:
+    """Where the game asks for the robot to be seen from: "back", "front" or "top", as VUE in reglages.py (the
+    theme's Tech-Back, Tech-Face and Tech-Top). None when it doesn't say: the pages then follow reglages.py."""
+    view = message.get("view")
+    if isinstance(view, str) and view.strip().lower() in style.SETTINGS["VUE"].said:
+        return view.strip().lower()
+    return None
 
 
 def _number(value: Any) -> Optional[float]:
@@ -282,13 +295,23 @@ async def _lifespan(_: FastAPI):
     watcher.cancel()
 
 
+class _Revalidated(StaticFiles):
+    """Files the browser asks for again at each load: a few bytes when unchanged (304, by their ETag). Without this, a
+    browser keeps a file for a tenth of its age without asking: OBS showed the robot of before an update for hours."""
+
+    def file_response(self, *args: Any, **kwargs: Any):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 hub = Hub()
 app = FastAPI(title="ITG Robot Live", lifespan=_lifespan)
 # A tool of this machine, which the network may watch with --reseau.
 app.add_middleware(_Guard)
 # The editor's own modules and pictures, at the same addresses: the robot's models are fetched from /static/pip.
-app.mount("/static", StaticFiles(directory=AUTOSTEPPER_WEB), name="static")
-app.mount("/live", StaticFiles(directory=LIVE_DIR), name="live")
+app.mount("/static", _Revalidated(directory=AUTOSTEPPER_WEB), name="static")
+app.mount("/live", _Revalidated(directory=LIVE_DIR), name="live")
 
 
 @app.get("/")
