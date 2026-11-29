@@ -2374,6 +2374,9 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     for row in rows:
         row.mines_lift = mines_lift
         row.walk_read = True
+    # Who holds each hold beside which notes take turns, from this walk: before a profile moves the feet (see
+    # ``_mark_beside_holders``). Its flags only act outside a chart written for brackets.
+    beside_held = _mark_beside_holders(rows)
     if _leans_on_brackets(rows):
         for row in rows:
             row.bracket_style = True
@@ -2392,7 +2395,7 @@ def assign_feet(rows: list[Row], engine: bool = False, profile: Optional[DoubleS
     # Each of these can flag something, so all of them must run.
     marks = [mine_lines, _mark_jack_chains(rows, sideswitching, ja_bpm_max, footswitching), _mark_bracket_runs(rows), _mark_long_runs(rows),
              _mark_slow_runs(rows, footswitching), mines_lift, _mark_wanted_brackets(rows), sideswitching and _mark_held_brackets(rows),
-             not rows[0].bracket_style and _mark_beside_holders(rows)]
+             not rows[0].bracket_style and beside_held]
     if any(marks):
         _mark_stream_repeats(rows)
         if not _search_feet(rows, engine):
@@ -2753,8 +2756,8 @@ def _mark_beside_turns(rows: list[Row]) -> None:
 
 
 def _mark_beside_holders(rows: list[Row]) -> bool:
-    """After the first walk, outside a chart written for brackets: the holds of ``_mark_beside_turns`` that the walk
-    gives to the foot that brackets their arrow. Return whether there is any.
+    """After the first walk, the reference one: the holds of ``_mark_beside_turns`` that the walk gives to the foot that
+    brackets their arrow. Return whether there is any. The flags act outside a chart written for brackets only.
 
     On those, the free foot playing a turn pays a double step (``beside_paired``), so does the free foot playing the
     note of the hold's tail row after a turn (``beside_kept``), and the toe may keep the hold between the turns
@@ -2768,6 +2771,11 @@ def _mark_beside_holders(rows: list[Row]) -> bool:
     the free foot simply plays the notes beside it. Charging it there, the search crossed the feet measures earlier to
     bring the bracket foot onto the hold: at measure 19 of The Island (MaxNRG remix) (Favorites, Hard 14), the right
     foot plays Right again at beat 3.50, and holds the Down of measure 21, Up and Left taking turns beside it.
+
+    Read on the reference walk, not on the one of a profile: a profile that rules out a crossover the reference walk
+    makes on a turn (the left foot on Right at measure 23 beat 1.50 of Clumsy Communication, before these flags) moves
+    the hold to the other foot, and that walk would no longer show the bracket foot on it. A player who avoids
+    crossovers reads the bracket taps all the same.
     """
     found = False
     for head, under, tail, beside in _beside_figures(rows):

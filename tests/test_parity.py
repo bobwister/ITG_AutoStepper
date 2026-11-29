@@ -4003,10 +4003,17 @@ CLUMSY_COMMUNICATION_22_TO_30_TECH = {
 }
 
 
+# A player who avoids crossovers reads the same: none is there. With a double step profile from 150 BPM (the player's
+# own setting is 160 BPM for double steps, 120 BPM for jacks), the 24ths of measure 23 are below its speed, and its walk
+# moved the hold of Up to the left foot to keep it off Right, which then no longer showed the bracket foot on that hold:
+# double steps from measure 22 beat 4.50, and in measures 27 and 28.
+@pytest.mark.parametrize("ds_bpm_min", [None, 120.0, 160.0, 300.0])
 @pytest.mark.parametrize("mirror", [False, True])
-def test_the_reference_passage_of_clumsy_communication(mirror):
+def test_the_reference_passage_of_clumsy_communication(mirror, ds_bpm_min):
     lines = measure_lines(CLUMSY_COMMUNICATION_22_TO_31, 21 * 192)
-    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_100)
+    profile = None if ds_bpm_min is None else parity.DoubleStepProfile(ds_bpm_min, 120.0)
+    _, rows, annotations = parity.analyze(chart_of(mirrored_lines(lines) if mirror else lines), TIMING_100,
+                                          profile=profile)
     inside = [i for i, row in enumerate(rows) if 22 <= measure_and_beat(row.row)[0] <= 30]
     read: dict[int, list[str]] = {}
     for i in inside:
