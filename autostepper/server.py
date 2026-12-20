@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import desktop, generate, library as songs_library, metrics, parity, physics, rating, simfile
+from . import audio, desktop, generate, library as songs_library, metrics, parity, physics, rating, simfile, sync
 from .reading import reading_dict as _reading_dict
 from .simfile import Chart, ROWS_PER_MEASURE, Timing
 
@@ -99,6 +99,30 @@ class SongEntry:
     skipped_charts: int = 0  # charts of other game modes: kept when saving, not analyzed
     # The voices of an opened simfile come after its charts: "pending" until then.
     separating_voices: bool = False
+    # What its audio says of its timing, also after its charts: "pending" until then, "" when it can't be heard.
+    sync_status: str = ""
+    sync: Optional[dict] = None
+    spectral: Optional[audio.Spectral] = None
+    tempo: Optional[audio.TempoResult] = None
+    # The analysis generation works on, made when first needed, and the charts it added to the file's own.
+    grid: Optional[generate.SongAnalysis] = None
+    generated: set[str] = field(default_factory=set)
+
+    @property
+    def generable(self) -> bool:
+        """Whether charts can be generated. On an opened simfile, that takes an audio we can read."""
+        if self.song is None:
+            return True
+        return bool(self.charts) and self.analysis is not None and self.analysis.waveform.size > 0
+
+    @property
+    def file_slots(self) -> set[str]:
+        """The difficulties an opened simfile came with: generation never replaces them."""
+        return set(self.charts) - self.generated if self.song is not None else set()
+
+    def compare_sync(self) -> None:
+        if self.spectral is not None and self.tempo is not None:
+            self.sync = sync.compare(self.analysis.timing, self.spectral, self.tempo)
 
     @property
     def voices(self) -> str:
@@ -272,6 +296,8 @@ def _summary(entry: SongEntry) -> dict:
         "source": "simfile" if entry.song else "audio",
         "has_audio": entry.has_audio, "edited": entry.edited, "exportable": entry.exportable,
         "voices": entry.voices,
+        "generable": entry.generable, "file_slots": sorted(entry.file_slots),
+        "sync_status": entry.sync_status, "sync": entry.sync,
     }
 
 
@@ -388,6 +414,7 @@ def _chart_dict(entry: SongEntry, slot: str) -> dict:
         "rows": [[row, line] for row, line in chart.sorted_rows()],
         "report": entry.reports.get(slot, {}),
         "timing": _timing_dict(chart.timing) if chart.timing else None,
+        "generated": entry.song is None or slot in entry.generated,
     }
 
 
@@ -422,9 +449,19 @@ def _generation_task(entry: SongEntry, difficulties: list[DifficultyPayload], se
             entry.status, entry.label, entry.error = "error", "Analyse manquante", "Analyse manquante"
             return
         entry.status, entry.error = "generating", ""
-        total = max(len(difficulties), 1)
+        opened = entry.song is not None
+        # The charts may have changed since the request: those of the file are never replaced.
+        wanted_list = [wanted for wanted in difficulties if wanted.slot not in entry.file_slots]
+        total = max(len(wanted_list), 1)
         try:
-            for index, wanted in enumerate(difficulties):
+            analysis = entry.analysis
+            if opened:
+                if entry.grid is None:
+                    entry.label, entry.progress = "Analyse de la musique sur la synchro du fichier", 0.0
+                    _listen(entry)
+                    entry.grid = generate.simfile_grid(entry.analysis, entry.spectral)
+                analysis = entry.grid
+            for index, wanted in enumerate(wanted_list):
                 def report(fraction: float, label: str, position: int = index, slot: str = wanted.slot) -> None:
                     entry.progress = (position + fraction) / total
                     entry.label = f"{generate.SLOT_NAMES.get(slot, slot)} : {label}"
@@ -433,19 +470,42 @@ def _generation_task(entry: SongEntry, difficulties: list[DifficultyPayload], se
                     slot=wanted.slot, meter=wanted.meter, stream=wanted.stream, speed=wanted.speed,
                     tech=wanted.tech, focus=wanted.focus,
                     seed=(wanted.seed if wanted.seed is not None else seed) + index * 101,
-                    credit=entry.credit,
+                    # An opened simfile's credit is its stepartist's, who didn't write this chart.
+                    credit="AutoStepper" if opened else entry.credit,
+                    auto_meter=_auto_meter(entry, wanted.slot) if opened else None,
                 )
-                chart, report_data = generate.generate_chart(entry.analysis, request, report)
+                chart, report_data = generate.generate_chart(analysis, request, report)
+                if opened:
+                    replaced = entry.charts.get(wanted.slot)
+                    entry.song.charts = [other for other in entry.song.charts if other is not replaced] + [chart]
+                    entry.generated.add(wanted.slot)
+                    entry.edited = True
+                # The report first: the interface may read the song at any time.
+                entry.reports[wanted.slot] = _report_dict(chart, analysis.timing, analysis, report_data.rated) | {
+                    "stream_flags": report_data.stream_flags}
                 entry.charts[wanted.slot] = chart
-                entry.reports[wanted.slot] = _report_dict(chart, entry.analysis.timing, entry.analysis, report_data.rated)
-                entry.reports[wanted.slot]["stream_flags"] = report_data.stream_flags
                 _search_physics_later(entry, {wanted.slot: chart})
-            entry.status, entry.label, entry.progress = "done", "Terminé", 1.0
+            entry.status, entry.label, entry.progress = "done", entry.opened_label if opened else "Terminé", 1.0
         except Exception as error:  # surface the failure in the queue
             traceback.print_exc()
             entry.status, entry.label, entry.error = "error", "Erreur de génération", str(error)
 
     return run
+
+
+def _auto_meter(entry: SongEntry, slot: str) -> int:
+    """The AUTO level of a difficulty added to an opened simfile."""
+    levels = {name: entry.charts[name].meter for name in entry.file_slots}
+    return generate.auto_meter_beside(slot, levels, entry.grid.natural_meter if entry.grid else 11.0)
+
+
+def _listen(entry: SongEntry) -> None:
+    """Hear the tempo of an opened simfile's audio, once."""
+    if entry.spectral is None:
+        spectral, entry.tempo = generate.listen(entry.path)
+        entry.spectral = spectral
+        entry.compare_sync()
+        entry.sync_status = "ready"
 
 
 def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Path]) -> Callable[[], None]:
@@ -480,10 +540,27 @@ def _simfile_task(entry: SongEntry, song: simfile.Song, audio_path: Optional[Pat
             if audio_path is not None and entry.analysis.waveform.size:
                 # Behind whatever else was queued meanwhile: the charts of other songs come first.
                 entry.separating_voices = True
+                entry.sync_status = "pending"
+                session.tasks.put(_sync_task(entry))
                 session.tasks.put(_voices_task(entry, audio_path))
         except Exception as error:  # surface the failure in the queue
             traceback.print_exc()
             entry.status, entry.label, entry.error = "error", "Chart illisible", str(error)
+
+    return run
+
+
+def _sync_task(entry: SongEntry) -> Callable[[], None]:
+    """Compare the timing of an opened simfile with its audio. Its charts don't wait for this either."""
+    def run() -> None:
+        try:
+            if session.songs.get(entry.id) is entry:  # not if the song was removed meanwhile
+                _listen(entry)
+        except Exception:  # the charts stand without the comparison
+            traceback.print_exc()
+        finally:
+            if entry.sync_status == "pending":
+                entry.sync_status = "failed"
 
     return run
 
@@ -846,17 +923,23 @@ def song_audio(song_id: str) -> FileResponse:
 def start_generation(payload: GeneratePayload) -> dict:
     if not payload.difficulties:
         raise HTTPException(status_code=400, detail="Aucune difficulté sélectionnée")
-    started = []
+    started, refused = [], []
     for song_id in payload.song_ids:
         entry = session.get(song_id)
         if entry.status in ("error",) and entry.analysis is None:
             continue
         if entry.song is not None:
-            continue  # an opened chart is there to be inspected, not replaced
+            # More difficulties for an opened simfile, never in place of its own.
+            if not entry.generable:
+                refused.append(f"{entry.title or entry.name} : génération impossible sans audio lisible")
+                continue
+            if all(wanted.slot in entry.file_slots for wanted in payload.difficulties):
+                refused.append(f"{entry.title or entry.name} : le fichier contient déjà ces difficultés")
+                continue
         entry.status, entry.label, entry.progress = "pending", "En file d'attente", 0.0
         session.tasks.put(_generation_task(entry, payload.difficulties, payload.seed))
         started.append(song_id)
-    return {"started": started}
+    return {"started": started, "refused": refused}
 
 
 @app.post("/api/songs/{song_id}/timing")
@@ -886,6 +969,8 @@ def change_timing(song_id: str, payload: TimingPayload) -> dict:
             if opened:
                 # Nothing was derived from this timing but the voices: the file's grid simply moves.
                 entry.analysis.timing = entry.song.timing = timing
+                entry.grid = None  # made again on this timing if more charts are generated
+                entry.compare_sync()
                 generate.rescore(entry.analysis)
                 entry.edited = entry.edited or changed
             else:
@@ -974,6 +1059,7 @@ def set_profile(payload: ReadingPayload) -> dict:
 def delete_chart(song_id: str, slot: str) -> dict:
     entry = session.get(song_id)
     chart = entry.charts.pop(slot, None)
+    entry.generated.discard(slot)
     entry.reports.pop(slot, None)
     if entry.song is not None and chart is not None:
         entry.song.charts = [other for other in entry.song.charts if other is not chart]
@@ -1031,14 +1117,18 @@ def export_songs(payload: ExportPayload) -> dict:
 @app.post("/api/estimate")
 def estimate(payload: EstimatePayload) -> dict:
     """What each setting will mean for this song: live feedback for the sliders."""
-    analysis = None
-    if payload.song_id and payload.song_id in session.songs and session.songs[payload.song_id].song is None:
-        analysis = session.songs[payload.song_id].analysis
+    entry = session.songs.get(payload.song_id or "")
+    opened = entry is not None and entry.song is not None and entry.analysis is not None
+    # An opened simfile has no grid to read the music on until a first chart is generated for it.
+    analysis = entry.grid if opened else entry.analysis if entry is not None else None
     natural = analysis.natural_meter if analysis else 11.0
-    bpm = analysis.bpm if analysis else 140.0
+    bpm = analysis.bpm if analysis else sync.main_bpm(entry.analysis.timing, entry.analysis.duration) if opened else 140.0
     results = {}
     for wanted in payload.difficulties:
-        meter = wanted.meter if wanted.meter is not None else generate.auto_meter_for_slot(wanted.slot, natural)
+        if wanted.meter is not None:
+            meter = wanted.meter
+        else:
+            meter = _auto_meter(entry, wanted.slot) if opened else generate.auto_meter_for_slot(wanted.slot, natural)
         request = generate.ChartRequest(slot=wanted.slot, meter=meter, stream=wanted.stream,
                                         speed=wanted.speed, tech=wanted.tech)
         limits = generate.compute_limits(meter, request, bpm)

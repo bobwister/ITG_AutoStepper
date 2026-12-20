@@ -140,8 +140,26 @@ main { flex: 1; min-height: 0; position: relative; }
 .song-wave { width: 100%; height: 86px; display: block; background: rgba(3, 7, 16, 0.7); }
 .song-sections { display: flex; gap: 12px; font-size: 10.5px; color: var(--muted); margin-top: 5px; flex-wrap: wrap; }
 .song-sections i { display: inline-block; width: 10px; height: 8px; margin-right: 4px; }
+/* An opened file's timing against the one heard in its audio */
+.song-sync { margin-top: 7px; padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--cyan); background: rgba(8, 14, 28, 0.6); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; }
+.song-sync.warn { border-left-color: var(--warn); }
+.song-sync p { margin: 0; flex: 1 1 260px; line-height: 1.35; }
+.song-sync.warn p { color: var(--warn); }
+.sync-title { flex: 1 0 100%; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; }
+.sync-table { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 14px; font-variant-numeric: tabular-nums; }
+.sync-table b { color: var(--cyan-bright); font-weight: 600; }
+.sync-table [title] { cursor: help; }
+.sync-gap.off { color: var(--warn); font-weight: 600; }
+#timing-sync.warn { color: var(--warn); }
 
 /* Difficulty rows */
+.diff-taken { display: none; }
+.diff-rows .diff-row.taken .diff-settings { display: block; opacity: 1; filter: none; }
+.diff-rows .diff-row.taken .diff-settings > :not(.diff-taken) { display: none; }
+.diff-row.taken .diff-taken { display: block; font-size: 12px; color: var(--muted); padding: 7px 0; }
+.diff-row.taken .diff-toggle { cursor: default; }
+.diff-row.taken .diff-name { opacity: 0.8; }
+.result-head .added { font-size: 10.5px; color: var(--cyan-bright); border: 1px solid var(--cyan); border-radius: 6px; padding: 0 5px; }
 .diff-panel { flex: none; }
 .diff-head { display: grid; grid-template-columns: 158px minmax(0, 1fr); align-items: center; margin-bottom: 7px; gap: 10px; }
 .diff-columns { display: grid; grid-template-columns: 152px repeat(4, minmax(0, 1fr)); gap: 12px; font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase; color: var(--muted); }

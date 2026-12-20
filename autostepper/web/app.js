@@ -319,6 +319,7 @@ function buildDifficultyRows() {
           <button class="step plus" aria-label="Monter le niveau">+</button>
           <button class="pill auto-level" title="Le niveau est déduit de la densité de la musique">AUTO</button>
         </div>
+        <div class="diff-taken"></div>
         ${["stream", "speed", "tech", "focus"].map((key) => `
           <div class="slider" data-key="${key}">
             <div class="slider-top"><span class="value"></span><button class="pill auto">AUTO</button></div>
@@ -359,8 +360,16 @@ function renderDifficultyRows() {
     const slot = row.dataset.slot;
     const settings = state.settings[slot];
     const estimate = state.estimates[slot];
-    row.classList.toggle("on", settings.on);
-    row.querySelector(".toggle").checked = settings.on;
+    // A difficulty the opened file already has is never generated over.
+    const taken = takenSlots().has(slot);
+    row.classList.toggle("on", settings.on && !taken);
+    row.classList.toggle("taken", taken);
+    row.querySelector(".toggle").checked = settings.on && !taken;
+    row.querySelector(".toggle").disabled = taken;
+    if (taken) {
+      const chart = selectedSong().charts.find((c) => c.slot === slot);
+      row.querySelector(".diff-taken").textContent = `Déjà dans le fichier, niveau ${chart ? chart.meter : "?"} : conservée telle quelle`;
+    }
     row.querySelector(".level").classList.toggle("auto", settings.autoLevel);
     row.querySelector(".level .value").textContent = settings.autoLevel ? `≈${levelShown(slot)}` : settings.level;
     row.querySelector(".auto-level").classList.toggle("on", settings.autoLevel);
@@ -399,7 +408,7 @@ function requestPayload() {
   const list = [];
   for (const info of SLOTS) {
     const s = state.settings[info.slot];
-    if (!s.on) continue;
+    if (!s.on || takenSlots().has(info.slot)) continue;
     list.push(difficultyOf(info.slot));
   }
   return list;
@@ -483,9 +492,15 @@ function sortCharts(charts) {
   return [...charts].sort((a, b) => slotRank(a.slot) - slotRank(b.slot));
 }
 
-// Songs generation can run on: an opened simfile is there to be inspected.
-const generableSongs = () => state.songs.filter((s) => s.source !== "simfile");
-const readySongs = () => generableSongs().filter((s) => s.status === "ready" || s.status === "done");
+const selectedSong = () => state.songs.find((s) => s.id === state.selectedId);
+const isOpened = (song) => Boolean(song) && song.source === "simfile";
+/** The difficulties the selected song came with, when it is an opened simfile. */
+const takenSlots = () => new Set(isOpened(selectedSong()) ? selectedSong().file_slots : []);
+
+// Songs generation runs on: an opened simfile on its own, when selected, since what it lacks depends on the file.
+// Otherwise all the audio files at once.
+const generableSongs = () => (isOpened(selectedSong()) ? [selectedSong()].filter((s) => s.generable) : state.songs.filter((s) => !isOpened(s)));
+const readySongs = () => generableSongs().filter((s) => s.status === "ready" || s.status === "done" || (isOpened(s) && s.status === "error"));
 
 const formatNumber = (value) => (Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, ""));
 
@@ -493,6 +508,7 @@ async function selectSong(id) {
   state.selectedId = id;
   state.detailKey = "";
   renderQueue();
+  updateGenerateButton();
   await refreshDetail();
   refreshEstimates();
 }
@@ -504,10 +520,11 @@ function updateGenerateButton() {
   const button = $("btn-generate");
   button.disabled = !ready.length || !count || busy;
   let hint;
-  if (!generableSongs().length) hint = "Déposez d'abord une chanson";
+  if (!generableSongs().length) hint = isOpened(selectedSong()) ? "Pas d'audio lisible pour cette chart" : "Déposez d'abord une chanson";
   else if (!count) hint = "Activez au moins une difficulté";
   else if (busy) hint = "Traitement en cours…";
   else if (!ready.length) hint = "Aucune chanson prête";
+  else if (isOpened(ready[0])) hint = `${count} chart${count > 1 ? "s" : ""} à ajouter à ce fichier`;
   else hint = `${count} chart${count > 1 ? "s" : ""} pour ${ready.length} chanson${ready.length > 1 ? "s" : ""}`;
   $("generate-hint").textContent = hint;
   $("btn-export").disabled = !state.songs.some((s) => s.exportable);
@@ -530,10 +547,12 @@ async function refreshState(force = false) {
     renderQueue();
     updateGenerateButton();
     const selected = state.songs.find((s) => s.id === state.selectedId);
-    const key = selected ? `${selected.id}|${selected.status}|${selected.voices}|${selected.charts.map((c) => `${c.slot}${c.meter}`).join()}` : "";
+    const key = selected ? `${selected.id}|${selected.status}|${selected.voices}|${selected.sync_status}|${selected.charts.map((c) => `${c.slot}${c.meter}`).join()}` : "";
     if (force || key !== state.detailKey) {
       state.detailKey = key;
       await refreshDetail();
+      // An opened song's AUTO levels follow the charts it has.
+      if (isOpened(selected)) refreshEstimates();
     }
   } catch (error) { console.warn(error); }
   const busy = state.songs.some((s) => ["analyzing", "generating", "pending"].includes(s.status)) || lib.info.status === "scanning";
@@ -556,12 +575,63 @@ async function refreshDetail() {
 }
 
 // ---------------------------------------------------------------- song card
+const signed = (value, digits) => `${value < 0 ? "−" : "+"}${Math.abs(value).toFixed(digits)}`;
+
+/** The timing written in an opened file against the one heard in its audio: what to say, and whether it's a warning. */
+function syncVerdict(song) {
+  if (song.sync_status === "pending") return { pending: true, warn: false, message: "Analyse du spectrogramme en cours…" };
+  if (song.sync_status === "failed") return { warn: false, message: "L'analyse du spectrogramme n'a pas abouti : synchro non comparée." };
+  const sync = song.sync;
+  if (!sync) return null;
+  if (sync.tempo === "other") {
+    return { warn: true, message: "BPM différents : les offsets ne se comparent pas. À vérifier à l'oreille, avec les claps de l'éditeur." };
+  }
+  const notes = [];
+  if (sync.tempo === "part") notes.push("Le fichier change de BPM : l'analyse n'a retenu qu'un de ses tempos.");
+  else if (sync.tempo !== "same") notes.push(`Même tempo, que l'analyse lit ${sync.tempo === "double" ? "au double" : "à la moitié"}.`);
+  if (sync.offset_ok === null) notes.push("Offset non comparé : aucun passage assez long à BPM constant.");
+  else if (sync.offset_ok) notes.push(sync.tempo === "same" ? "La synchro du fichier concorde avec l'analyse." : "L'offset concorde.");
+  else if (sync.offbeat) notes.push("Offset écarté d'une fraction de temps : l'analyse a pu se caler sur un contretemps. À vérifier à l'oreille.");
+  else notes.push("Offset différent : à vérifier à l'oreille, avec les claps de l'éditeur.");
+  return { warn: sync.offset_ok === false, message: notes.join(" ") };
+}
+
+function renderSync(detail) {
+  const box = $("song-sync");
+  const verdict = isOpened(detail) ? syncVerdict(detail) : null;
+  box.hidden = !verdict;
+  if (!verdict) return;
+  box.classList.toggle("warn", verdict.warn);
+  const sync = detail.sync;
+  const row = (label, written, heard, gap, off, title) => `
+    <span class="sync-name">${label}</span><span>Fichier <b>${written}</b></span>
+    <span title="${title}">Analysé <b>${heard}</b></span><span class="sync-gap${off ? " off" : ""}">${gap}</span>`;
+  let table = "";
+  if (sync) {
+    const bpmGap = sync.bpm - sync.file_bpm;
+    const gapText = sync.tempo === "double" ? "× 2" : sync.tempo === "half" ? "÷ 2" : sync.tempo === "part" ? "Dans le fichier" : Math.abs(bpmGap) < 0.001 ? "Aucun écart" : `Écart ${signed(bpmGap, 3)}`;
+    const main = (value, variable) => `${formatNumber(value)}${variable ? " (variable)" : ""}`;
+    table = `<div class="sync-table">
+      ${row("BPM", main(sync.file_bpm, sync.file_variable), main(sync.bpm, sync.variable), gapText, sync.tempo === "other", "BPM détecté dans l'audio, sans tenir compte du fichier. Variable : celui qui dure le plus longtemps")}
+      ${row("Offset", `${sync.file_offset.toFixed(3)} s`, sync.offset === null ? "—" : `${sync.offset.toFixed(3)} s`,
+    sync.offset === null ? "Non comparé" : `Écart ${signed(sync.offset_gap_ms, 0)} ms`, sync.offset_ok === false,
+    "Offset qui pose les temps du fichier sur ceux de la musique, au temps près : l'analyse ne peut pas dire lequel est le premier. Jusqu'à 15 ms, l'écart est dans la marge de la détection")}
+    </div>`;
+  }
+  box.innerHTML = `<span class="sync-title">Synchro : fichier et spectrogramme</span>${table}
+    <p>${verdict.message}${sync ? " Le fichier n'est pas modifié." : ""}</p>`;
+}
+
 function renderSongCard() {
   const card = $("song-card");
   const detail = state.detail;
   const opened = Boolean(detail) && detail.source === "simfile";
   card.hidden = !detail;
-  $("diff-panel").hidden = opened;
+  $("diff-panel").hidden = opened && !detail.generable;
+  $("diff-title").textContent = opened ? "Ajouter" : "Difficultés";
+  $("diff-title").title = opened ? "Difficultés à générer en plus de celles du fichier, sur son BPM et son offset" : "";
+  renderDifficultyRows();
+  renderSync(detail);
   if (!detail) return;
   if (document.activeElement !== $("song-title")) $("song-title").value = detail.title || detail.name;
   if (document.activeElement !== $("song-artist")) $("song-artist").value = detail.artist || "";
@@ -582,7 +652,7 @@ function renderSongCard() {
     if (opened) {
       const notes = [];
       if (detail.status === "error") notes.push(detail.error);
-      if (!detail.has_audio) notes.push(detail.music ? `Audio introuvable (${detail.music}) : lecture sans musique` : "Pas d'audio : lecture sans musique");
+      if (!detail.has_audio) notes.push(detail.music ? `Audio introuvable (${detail.music}) : lecture sans musique, pas de génération` : "Pas d'audio : lecture sans musique, pas de génération");
       if (detail.skipped_charts) notes.push(`${detail.skipped_charts} chart(s) d'un autre mode de jeu non analysée(s), conservée(s) à l'enregistrement`);
       $("song-legend").textContent = notes.join(" · ");
       return;
@@ -793,13 +863,13 @@ function renderResults() {
     const stats = report.stats;
     const gap = Math.abs(report.rated - chart.meter) > 1;
     let ratedTitle = "Niveau estimé par le modèle entraîné sur les charts de référence";
-    if (gap) ratedTitle = opened ? "Écart notable entre le niveau annoncé par le fichier et l'estimation du modèle" : "Écart notable : la musique de ce passage ne porte pas ce niveau. Monter Stream au-dessus de 50 % le force, au prix du relief.";
+    if (gap) ratedTitle = opened && !chart.generated ? "Écart notable entre le niveau annoncé par le fichier et l'estimation du modèle" : "Écart notable : la musique de ce passage ne porte pas ce niveau. Monter Stream au-dessus de 50 % le force, au prix du relief.";
     const card = document.createElement("div");
     card.className = "result-card";
     card.style.setProperty("--c", info.color);
     card.innerHTML = `
       <div class="result-head">
-        <span class="slot">${info.name}</span>
+        <span class="slot">${info.name}</span>${opened && chart.generated ? `<span class="added" title="Générée par AutoStepper, absente du fichier d'origine">ajoutée</span>` : ""}
         <span class="rated${gap ? " off" : ""}" title="${ratedTitle}">noté ${report.rated.toFixed(1)} par le modèle</span>
         <span class="meter">${chart.meter}</span>
       </div>
@@ -824,7 +894,7 @@ function renderResults() {
       </div>` : ""}
       <div class="result-actions">
         <button class="btn accent small wide open">Prévisualiser / éditer</button>
-        ${opened ? "" : `<button class="btn ghost small again" title="Nouvelle version de cette difficulté, avec une autre graine">Autre version</button>`}
+        ${opened && !chart.generated ? "" : `<button class="btn ghost small again" title="Nouvelle version de cette difficulté, avec une autre graine">Autre version</button>`}
       </div>`;
     grid.appendChild(card);
     if (opened && chart.description) {
@@ -836,7 +906,7 @@ function renderResults() {
     }
     drawDensity(card.querySelector("canvas"), report.nps, info.hex === "#f7f7f7" ? "#c7d4e4" : info.hex, 44);
     card.querySelector(".open").addEventListener("click", () => openEditor(detail.id, info.slot));
-    if (!opened) card.querySelector(".again").addEventListener("click", () => regenerateOne(detail.id, info.slot));
+    if (!opened || chart.generated) card.querySelector(".again").addEventListener("click", () => regenerateOne(detail.id, info.slot));
   }
   if (finished && state.scrollToResults && slots.length) {
     state.scrollToResults = false;
@@ -1307,6 +1377,13 @@ function fillTiming() {
   if (own) note = "Cette chart a sa propre synchro dans le fichier : elle ne se règle pas ici.";
   else if (detail.source === "simfile") note = "Changer l'offset ou le BPM garde les notes sur leurs lignes.";
   $("timing-note").textContent = note;
+  // What the audio says of the file's timing, where it can be corrected.
+  const verdict = isOpened(detail) && !own ? syncVerdict(detail) : null;
+  const heard = detail.sync;
+  $("timing-sync").hidden = !verdict;
+  $("timing-sync").classList.toggle("warn", Boolean(verdict?.warn));
+  $("timing-sync").textContent = !verdict ? "" : heard
+    ? `Analysé : ${formatNumber(heard.bpm)} BPM${heard.offset === null ? "" : `, offset ${heard.offset.toFixed(3)} (${signed(heard.offset_gap_ms, 0)} ms)`}. ${verdict.message}` : verdict.message;
 }
 
 function renderChartTabs() {
@@ -1862,8 +1939,9 @@ function bindActions() {
   $("btn-generate").addEventListener("click", async () => {
     const ready = readySongs().map((s) => s.id);
     try {
-      await postJson("/api/generate", { song_ids: ready, difficulties: requestPayload(), seed: Number($("seed").value) || 1 });
-      state.scrollToResults = true;
+      const result = await postJson("/api/generate", { song_ids: ready, difficulties: requestPayload(), seed: Number($("seed").value) || 1 });
+      for (const line of result.refused) toast(line, "error");
+      state.scrollToResults = result.started.length > 0;
       await refreshState(true);
     } catch (error) { toast(error.message, "error"); }
   });

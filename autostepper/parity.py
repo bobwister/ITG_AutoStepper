@@ -2252,6 +2252,30 @@ def _mark_wanted_brackets(rows: list[Row]) -> bool:
                 and (middle.where[LEFT_HEEL] != INVALID or middle.where[LEFT_TOE] != INVALID)
                 == (JUMP_FOOT[first.note_mask] == RIGHT_HEEL) and _bracket_lands_right(rows, index)):
             want(second)
+    # In a chart written for brackets, the same adjacent jump several times in a row, each within a footswitch's gap, read
+    # as a plain jump and then as a bracket: a bracket from the first one on, or the foot of the jump's side takes the
+    # other arrow from the foot that just landed there, a BR+FS for nothing. At measure 1 of Samba Do Brasil (Wister
+    # MEGAPACK 2, Challenge 10, 130 BPM), [L D] twice in 8ths to open the chart, as [D R] twice a measure later, already
+    # two brackets. Not when the other foot is on one of its arrows before, which only moves the switch to the first one
+    # (I (SX 14), ECFA 2021, Challenge 14, m49), nor after a tap of its own foot there, which a bracket would repeat.
+    start = 0
+    while start < len(rows):
+        end = start + 1
+        if is_jump(rows[start]) and rows[start].bracket_style:
+            while (end < len(rows) and rows[end].note_mask == rows[start].note_mask and not rows[end].new_start
+                   and _gap(rows[end - 1], rows[end]) < FOOTSWITCH_CUTOFF):
+                end += 1
+            run = rows[start:end]
+            before = rows[start - 1] if start else None
+            side_foot = JUMP_FOOT[run[0].note_mask]
+            taken = before is not None and any(
+                run[0].note_mask & (1 << c) and before.columns[c] != NONE
+                and _is_left(before.columns[c]) != _is_left(side_foot) for c in range(N))
+            if (not taken and not _tapped_by_its_foot(before, run[0])
+                    and any(not _is_bracket(first) and _is_bracket(second) for first, second in zip(run, run[1:]))):
+                for row in run:
+                    want(row)
+        start = end
     for first, second in zip(rows, rows[1:]):
         if (is_jump(first) and is_jump(second) and not second.new_start and _gap(first, second) < FOOTSWITCH_CUTOFF
                 and JUMP_FOOT[first.note_mask] == JUMP_FOOT[second.note_mask]

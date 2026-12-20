@@ -31,6 +31,8 @@ export const ANTICIPATION = FLIGHT.least + FLIGHT.perPanel * Math.SQRT2;
 const MINE_CLEARANCE = 0.1;
 // A foot leaving its hold for its next arrow as the hold ends lets go of it this close to its end.
 const HOLD_LET_GO = 0.03;
+// A foot can be off a hold it comes back to this long at most, in seconds: the game drops a hold after 0.32.
+const HOLD_OFF_MOST = 0.3;
 // A note the analysis has no foot for (not analysed yet, just added) moves a foot of its own.
 const UNKNOWN_FOOT = "?";
 
@@ -39,7 +41,8 @@ const UNKNOWN_FOOT = "?";
  *
  * `spans`: for each column, its [start, end] in seconds, in order.
  * `steps`: for each foot (`l`, `r`), each time it stands on the pad, in order: `{ cols, down, up }`.
- * A foot tapping an arrow next to the one it holds stands on both, as on a bracket. Sent further by the
+ * A foot tapping an arrow next to the one it holds stands on both, as on a bracket: it lifts off its hold to land
+ * on the two, and the key of the hold is off meanwhile. Sent further by the
  * analysis, it lets go of the hold, whose key stays lit to its end all the same. Between two steps, the
  * foot is in the air, unless one ends as the next starts: then it turns from one to the other without
  * lifting (on a hold, off a bracket's key for a mine). A note the analysis has no foot for moves no foot.
@@ -104,13 +107,12 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
     if (placed[foot] && up > placed[foot].down) steps[foot].push({ ...placed[foot], up });
     placed[foot] = cols.length ? { cols, down } : null;
   };
-  // From where the foot stood to `place`, landing at `second`: off each key at its time in `leaving`. A key
-  // it keeps (a hold it pivots on) it never leaves: then it never lifts, it only turns onto its new keys.
+  // From where the foot stood to `place`, landing at `second`: off each key at its time in `leaving`. Not for a foot
+  // keeping a hold there: see `relandOnHold`.
   const settle = (foot, leaving, place, second) => {
     let on = placed[foot]?.cols || [];
     // Back on a key it left (the arrow next to its hold tapped again, or the Left of a bracket [L D] in the next
-    // bracket [L U]): the foot lifts off all its keys and lands, rather than turn onto the one it strikes again. It only
-    // turns on a key it keeps, a hold.
+    // bracket [L U]): the foot lifts off all its keys and lands, rather than turn onto the one it strikes again.
     if ([...leaving.keys()].some((col) => place.includes(col))) {
       return move(foot, Math.min(...leaving.values()), place, second);
     }
@@ -120,6 +122,28 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
       move(foot, at, on, at);
     }
     move(foot, second, place, second);
+  };
+  // A foot strikes a key beside the hold it keeps (`kept`, its keys there): it can't turn onto the two, it has to lift to
+  // stand on both, as a player does. Every key it was on goes off as it lifts, that of the hold too, until it lands: the
+  // pad shows where the feet are. At measure 25 of Samba Do Brasil (Wister MEGAPACK 2, Challenge 10), beat 3.75: Up held
+  // by the left foot, which taps Left. It lifts as early as its way asks, in place an instant before.
+  const relandOnHold = (foot, kept, leaving, place, second) => {
+    const { cols: from, down } = placed[foot];
+    const flight = Math.min(from.join() === place.join() ? RELANDING : flightTime(from, place), HOLD_OFF_MOST);
+    // Not before the end, or nearly, of another hold it was on.
+    const ended = from.filter((col) => holdEnd[col] > down && holdEnd[col] <= second).map((col) => holdEnd[col] - HOLD_LET_GO);
+    const lift = Math.max(second - flight, (down + second) / 2, ...ended);
+    for (const col of leaving.keys()) {
+      const span = spans[col][spans[col].length - 1];
+      if (span && span[0] < lift && holdEnd[col] <= second) span[1] = Math.max(lift, holdEnd[col]);
+    }
+    // The hold's own key has been given its span up to the hold's end (`release`): off from the lift to the landing.
+    for (const col of kept) {
+      const span = spans[col][spans[col].length - 1];
+      if (span && span[0] < lift && span[1] > lift) span[1] = lift;
+      spans[col].push([second, holdEnd[col]]);
+    }
+    move(foot, lift, place, second);
   };
   // A foot that only held a key is off it once the hold is over, as the key goes off. Before the notes of
   // a row (`before`), only for holds over before it: the foot may leave from there for one of those notes.
@@ -325,7 +349,9 @@ export function padMotion(sortedRows, rows, holds, feet, secondOf, stepsBack = [
         const span = spans[col][spans[col].length - 1];
         if (span && span[1] > at) span[1] = Math.max(span[0], at);
       }
-      settle(foot, leaving, place, second);
+      const kept = place.filter((col) => !cols.includes(col) && placed[foot]?.cols.includes(col));
+      if (kept.length) relandOnHold(foot, kept, leaving, place, second);
+      else settle(foot, leaving, place, second);
     }
 
     endHolds(second);

@@ -93,11 +93,12 @@
         </div>
         <canvas id="song-wave" class="song-wave" height="86"></canvas>
         <div class="song-sections" id="song-legend"></div>
+        <div class="song-sync" id="song-sync" hidden></div>
       </div>
 
       <div class="panel diff-panel" id="diff-panel">
         <div class="diff-head">
-          <h2>Difficultés</h2>
+          <h2 id="diff-title">Difficultés</h2>
           <div class="diff-columns">
             <span>Niveau</span>
             <span title="Endurance : part de mesures en stream continu">Stream</span>
@@ -168,6 +169,7 @@
         <button class="btn ghost small wide" id="timing-apply">Appliquer</button>
       </div>
       <p class="tech-note" id="timing-note">Changer l'offset garde les notes. Changer le BPM demande de régénérer.</p>
+      <p class="tech-note" id="timing-sync" hidden></p>
     </aside>
 
     <div class="edit-center">

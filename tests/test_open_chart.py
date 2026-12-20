@@ -245,9 +245,10 @@ def test_a_batch_without_simfile_is_refused(client, tmp_path):
     assert post_files(client, path).status_code == 400
 
 
-def test_generation_leaves_opened_charts_alone(client, opened):
-    result = client.post("/api/generate", json={"song_ids": [opened["id"]], "difficulties": [{"slot": "Hard"}]}).json()
-    assert result["started"] == []
+def test_generation_needs_the_audio_of_an_opened_chart(client, opened):
+    assert not opened["generable"] and opened["sync"] is None and opened["sync_status"] == ""
+    result = client.post("/api/generate", json={"song_ids": [opened["id"]], "difficulties": [{"slot": "Easy"}]}).json()
+    assert result["started"] == [] and "audio" in result["refused"][0]
     assert client.get(f"/api/songs/{opened['id']}").json()["chart_data"]["Hard"]["meter"] == 9
 
 

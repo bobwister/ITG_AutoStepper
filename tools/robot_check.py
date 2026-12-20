@@ -9,7 +9,7 @@ on each note its foot is down on its key as painted, and ``robot_ankles`` that t
 (``--model``, the v1 by default) bring its ankle there. ``--anticipation``: how early a foot sets off, in seconds, as
 the dance style's slider sets it (pad.js's padMotion), the default otherwise. Exit code 1 if a chart fails.
 
-Real charts have what a generated one rarely has: holds a foot pivots on, holds the analysis has a foot
+Real charts have what a generated one rarely has: holds a foot taps beside, holds the analysis has a foot
 let go of, fakes, 32nds at speed. That is where pad.js and dancer.js went wrong before.
 """
 from __future__ import annotations

@@ -24,7 +24,7 @@ from typing import Callable, Optional
 import numpy as np
 from scipy import ndimage
 
-from . import audio, features, layers as layer_analysis, metrics, parity, rating, score as score_module, simfile
+from . import audio, features, layers as layer_analysis, metrics, parity, rating, score as score_module, simfile, sync
 from .simfile import ROWS_PER_BEAT, ROWS_PER_MEASURE, Chart, Song, Timing
 from .stepper import ARROWS, RowPlan, Stepper, TechTargets, arrows_to_line, load_style, mirror_arrows
 
@@ -87,10 +87,11 @@ class SongAnalysis:
     measure_x: Optional[np.ndarray] = field(repr=False, default=None)     # per-measure features
     calm: Optional[np.ndarray] = field(repr=False, default=None)          # measures where the music drops
     predictions: dict = field(repr=False, default_factory=dict)           # model outputs per level
+    main_bpm: Optional[float] = None  # on a simfile's timing, whose highest BPM can be a gimmick's spike
 
     @property
     def bpm(self) -> float:
-        return self.timing.display_bpm()[1]
+        return self.main_bpm or self.timing.display_bpm()[1]
 
 
 def read_tags(path: Path) -> tuple[str, str]:
@@ -305,6 +306,33 @@ def simfile_analysis(song: Song, audio_path: Optional[Path]) -> SongAnalysis:
     )
 
 
+# Measures a chart can be generated on: past that, the timing is a gimmick a grid can't follow.
+MAX_GENERATED_MEASURES = 2000
+
+
+def listen(audio_path: Path) -> tuple[audio.Spectral, audio.TempoResult]:
+    """What the audio of an opened simfile says of its timing, the file's own aside."""
+    spectral = audio.compute_spectral(*audio.load_audio(audio_path))
+    return spectral, audio.estimate_tempo(spectral)
+
+
+def simfile_grid(opened: SongAnalysis, spectral: audio.Spectral) -> SongAnalysis:
+    """The full analysis of an opened simfile, to generate more charts for it on its own timing.
+
+    Apart from ``opened``, which the display keeps: see ``simfile_analysis``.
+    """
+    timing = opened.timing
+    measures = timing.sec_to_beat(spectral.duration) / 4.0
+    if not 1.0 <= measures <= MAX_GENERATED_MEASURES:
+        raise ValueError("La synchro de ce fichier (effets de BPM) ne permet pas d'y générer une chart")
+    if opened.layers is None:
+        opened.layers = layer_analysis.analyze(*audio.load_audio(opened.path))
+    grid = _finish_analysis(opened.path, spectral, None, timing, 1.0, [], lambda f, s: None, opened.layers,
+                            opened.waveform)
+    grid.main_bpm = sync.main_bpm(timing, spectral.duration)
+    return grid
+
+
 # Grid positions a score can hold. Past that, a timing is a gimmick, like a huge BPM spike, that a grid can't follow.
 MAX_SCORE_POSITIONS = 500_000
 
@@ -432,6 +460,26 @@ def auto_meter_for_slot(slot: str, natural: float) -> int:
     return int(table.get(slot, n))
 
 
+def auto_meter_beside(slot: str, charts: dict[str, int], natural: float) -> int:
+    """Default level of a difficulty added to a simfile, from the levels its charts already have.
+
+    The hardest chart tells the level of the song better than the model does, and the new one stays
+    between its neighbours. ``natural`` serves when the charts say nothing.
+    """
+    # The inverse of auto_meter_for_slot.
+    for known, above in (("Challenge", 0), ("Hard", 2), ("Medium", 3), ("Edit", -1)):
+        if known in charts:
+            natural = charts[known] + above
+            break
+    meter = auto_meter_for_slot(slot, natural)
+    ranks = {name: rank for rank, name in enumerate(simfile.DIFFICULTIES) if name != "Edit"}
+    if slot in ranks:
+        easier = [level for name, level in charts.items() if ranks.get(name, 99) < ranks[slot]]
+        harder = [level for name, level in charts.items() if ranks[slot] < ranks.get(name, -1)]
+        meter = min([max([meter, *easier]), *harder])
+    return max(1, meter)
+
+
 @dataclass
 class ChartRequest:
     slot: str = "Challenge"
@@ -443,6 +491,7 @@ class ChartRequest:
     seed: int = 1
     description: str = ""
     credit: str = "AutoStepper"
+    auto_meter: Optional[int] = None  # the level when ``meter`` is None, if the music isn't all there is to go by
 
 
 def tech_targets(meter: int, tech: Optional[float]) -> TechTargets:
@@ -526,6 +575,14 @@ def _masks(analysis: SongAnalysis, rows: np.ndarray, seconds: np.ndarray) -> np.
         ok &= ~((seconds > start - 0.08) & (seconds <= start + 0.03) & ~attacked)
     # A hole in the sound, even a short one, gets no step unless something attacks in it.
     hole = (x[:, index["level_mix"]] < 0.45) & ~attacked
+    timing = analysis.timing
+    if timing.warps or timing.fakes or timing.has_gimmicks():
+        # Only on a simfile's own timing: the game judges no step there.
+        beats = rows / ROWS_PER_BEAT
+        knot = np.clip(np.searchsorted(timing._beats, beats, side="right") - 1, 0, None)
+        ok &= np.array(timing._spb)[knot] > 0
+        for start, length in timing.fakes:
+            ok &= ~((beats >= start) & (beats < start + length))
     return ok & ~hole
 
 
@@ -1199,7 +1256,7 @@ def generate_chart(analysis: SongAnalysis, request: ChartRequest,
     report_progress = progress or (lambda fraction, label: None)
     meter = request.meter
     if meter is None:
-        meter = auto_meter_for_slot(request.slot, analysis.natural_meter)
+        meter = request.auto_meter or auto_meter_for_slot(request.slot, analysis.natural_meter)
     meter = int(np.clip(meter, 1, 30))
 
     targets = tech_targets(meter, request.tech)

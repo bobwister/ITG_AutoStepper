@@ -4075,3 +4075,24 @@ def test_the_reference_passage_of_clumsy_communication(mirror, ds_bpm_min):
             labels[measure, round(beat, 2)] = annotations[i]
     assert labels == CLUMSY_COMMUNICATION_22_TO_30_TECH
     assert not any(rows[i].ghost_tech for i in inside)
+
+
+# Measures 1 to 3 of Samba Do Brasil (Wister MEGAPACK 2, Challenge 10, 130 BPM), the first notes of a chart
+# written for brackets: [L D] twice in 8ths, then [D R] twice the same way, as a player reads both figures, two brackets.
+# The first [L D] was a plain jump, and the second a BR+FS, the left foot taking Down from the right one.
+SAMBA_DO_BRASIL_1_TO_3 = (
+    (96, "000M"), (108, "M000"), (120, "000M"), (132, "M000"), (144, "000M"), (168, "1100"), (192, "1100"),
+    (288, "M000"), (300, "000M"), (312, "M000"), (324, "000M"), (336, "M000"), (360, "0101"), (384, "0101"),
+    (480, "1100"), (492, "0100"), (504, "1000"), (528, "0011"), (552, "MM00"))
+TIMING_130_OPENING = simfile.Timing(offset=0.0, bpms=[(0.0, 130.0)])
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_the_same_jump_twice_to_open_a_bracket_chart_is_two_brackets(mirror):
+    lines = list(mirrored_lines(SAMBA_DO_BRASIL_1_TO_3) if mirror else SAMBA_DO_BRASIL_1_TO_3)
+    chart = chart_of([*lines, *((row + 576, line) for row, line in chart_from(BRACKET_WALK).rows.items())])
+    _, rows, annotations = parity.analyze(chart, TIMING_130_OPENING)
+    assert rows[0].bracket_style
+    assert [feet_on_arrows(row) for row in rows[:4]] == (
+        ["GG..", "GG..", ".D.D", ".D.D"] if not mirror else [".D.D", ".D.D", "GG..", "GG.."])
+    assert annotations[:4] == [["BR"]] * 4

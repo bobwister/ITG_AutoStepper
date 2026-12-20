@@ -202,8 +202,8 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 0.809]], [[1, 2]], [[1, 2]], [[0, 0.809]]]),
         ("bracket", [(0, "1100", "ll--"), (48, "0001", "---r"), (96, "0010", "--l-")], [],
          [[[0, 1.801]], [[0, 1.801]], [[2, 3]], [[1, 3]]]),
-        ("jack: the foot lifts just before landing again", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
-         [[[0, 0.94], [1, 2]], [], [], [[0.5, 2]]]),
+        ("back on its key after the other foot: it lifts as for any step", [(0, "1000", "l---"), (24, "0001", "---r"), (48, "1000", "l---")], [],
+         [[[0, 0.88], [1, 2]], [], [], [[0.5, 2]]]),
         # The foot giving up its key lifts as the other one sets off for it (SWITCH_LEAD): no double contact.
         ("footswitch: the key changes foot", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "r---"), (144, "0100", "-l--")], [],
          [[[0, 1.78], [2, 4]], [[3, 4]], [], [[1, 1.78]]]),
@@ -223,8 +223,11 @@ async def check_pad_feet(page: Page) -> None:
          [[], [[0, 0.85], [1, 3]], [], [[0, 2]]]),
         ("foot still down after its hold", [(0, "2000", "l---"), (48, "0001", "---r"), (96, "3000", "----"), (144, "0100", "-l--")], [(0, 0, 96)],
          [[[0, 2.809]], [[3, 4]], [], [[1, 4]]]),
-        ("foot leaving during its hold: down to the tail", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
-         [[[0, 2]], [[1, 3]], [], []]),
+        # Samba Do Brasil (Wister MEGAPACK 2, Challenge 10), measure 25: Up held, and its foot taps Left.
+        ("tap next to its hold: the foot lifts off the hold to land on both", [(0, "2000", "l---"), (48, "0100", "-l--"), (96, "3000", "----")], [(0, 0, 96)],
+         [[[0, 0.845], [1, 2]], [[1, 3]], [], []]),
+        ("from one side of its hold to the other: the foot lifts off both", [(0, "0020", "--l-"), (48, "1000", "l---"), (96, "0001", "---l"), (144, "0030", "----")], [(2, 0, 144)],
+         [[[1, 1.83]], [], [[0, 0.845], [1, 1.83], [2, 3]], [[2, 4]]]),
         # Up Up Up, Challenge, measure 27: the right foot holds Down, and the analysis sends it to Up meanwhile.
         ("hold let go: its foot taps a key out of its reach, the hold stays lit to its end",
          [(0, "1200", "lr--"), (24, "0010", "--r-"), (48, "0301", "---r")], [(1, 0, 48)],
@@ -232,7 +235,7 @@ async def check_pad_feet(page: Page) -> None:
         # Levitation Minneapolis, measure 49: the left foot holds Left, its toe on Up, and taps Up again.
         ("tap next to its hold, again: the foot lifts and lands in place",
          [(0, "2010", "l-l-"), (24, "0100", "-r--"), (48, "0010", "--l-"), (96, "3000", "----")], [(0, 0, 96)],
-         [[[0, 2]], [[0.5, 3]], [[0, 0.94], [1, 3]], []]),
+         [[[0, 0.94], [1, 2]], [[0.5, 3]], [[0, 0.94], [1, 3]], []]),
         # APT (Egg Scramble, Challenge 10), measure 34: from [LD] to [LU], Left struck again. The foot lifts off both keys
         # and flies there, rather than turn onto Left alone and lift in place.
         ("bracket to bracket on a shared key: the whole foot lifts", [(0, "1100", "ll--"), (48, "1010", "l-l-")], [],
@@ -247,22 +250,22 @@ async def check_pad_feet(page: Page) -> None:
          [[[0, 0.9]], [[0, 0.9]], [[1, 2]], []]),
         ("hold over just before the next arrow: the foot leaves from there",
          [(0, "0002", "---r"), (24, "0100", "-r--"), (48, "0003", "----"), (52, "0001", "---r")], [(3, 0, 48)],
-         [[], [[0.5, 1]], [], [[0, 1], [1.083, 2.083]]]),
+         [[], [[0.5, 1]], [], [[0, 0.345], [0.5, 1], [1.083, 2.083]]]),
         ("mine elsewhere: the foot stays", [(0, "1000", "l---"), (24, "0M00", "----"), (48, "0100", "-l--")], [],
          [[[0, 0.809]], [[1, 2]], [], []]),
         ("no analysis: the keys follow the notes", [(0, "1000", None), (48, "0100", None), (96, "1001", None)], [],
          [[[0, 0.809], [2, 3]], [[1, 1.83]], [], [[2, 3]]]),
         ("one arrow per beat is no silence: the feet stay", [(0, "1000", "l---"), (48, "0001", "---r"), (96, "1000", "l---")], [],
-         [[[0, 1.94], [2, 3]], [], [], [[1, 3]]]),
+         [[[0, 1.88], [2, 3]], [], [], [[1, 3]]]),
         # Temporal Veil, Challenge, measure 11: Right, Left a beat and a half later, then a jump. The right foot stays
         # on Right to jump from both feet: no time to rest at 180 BPM.
         ("a beat and a half is no silence: the foot stays on its key, to jump from there",
          [(0, "0001", "---r"), (72, "1000", "l---"), (120, "1001", "l--r")], [],
-         [[[0.5, 0.773], [0.833, 1.167]], [], [], [[0, 0.773], [0.833, 1.167]]], [(0, 180)]),
+         [[[0.5, 0.773], [0.833, 1.167]], [], [], [[0, 0.713], [0.833, 1.167]]], [(0, 180)]),
         ("just past two beats: a silence, feet up as its first beat ends", [(0, "1000", "l---"), (97, "0001", "---r")], [],
          [[[0, 1]], [], [], [[2.021, 3.021]]]),
         ("past two beats, but no time to rest: no silence", [(0, "1000", "l---"), (144, "0001", "---r"), (192, "1000", "l---")], [],
-         [[[0, 0.94], [1, 1.25]], [], [], [[0.75, 1.25]]], [(0, 240)]),
+         [[[0, 0.88], [1, 1.25]], [], [], [[0.75, 1.25]]], [(0, 240)]),
         ("silence: both feet lift one beat after the last arrow", [(0, "1000", "l---"), (24, "0001", "---r"), (192, "0100", "-l--")], [],
          [[[0, 1.5]], [[4, 5]], [], [[0.5, 1.5]]]),
         ("silence after a hold: counted from its end", [(0, "2000", "l---"), (96, "3000", "----"), (288, "0100", "-l--")], [(0, 0, 96)],
@@ -288,16 +291,17 @@ async def check_pad_feet(page: Page) -> None:
         "kick switch: off the key at the end of its hold, not before": {"l": [("0", 0, 1.167)], "r": [("3", 0.5, 1.03), ("0", 1.25, 2.25)]},
         "bracket and footswitch: the foot giving up its key lifts off its bracket": {"l": [("01", 1, 3)], "r": [("13", 0, 0.85), ("3", 2, 3)]},
         "footswitch out of a bracket on a hold: the hold stays down to its tail": {"l": [("1", 1, 3)], "r": [("13", 0, 0.85), ("3", 0.85, 2)]},
-        "foot leaving during its hold: down to the tail": {"l": [("0", 0, 1), ("01", 1, 2), ("1", 2, 3)], "r": []},
+        "tap next to its hold: the foot lifts off the hold to land on both": {"l": [("0", 0, 0.845), ("01", 1, 2), ("1", 2, 3)], "r": []},
+        "from one side of its hold to the other: the foot lifts off both": {"l": [("2", 0, 0.845), ("02", 1, 1.83), ("23", 2, 3), ("3", 3, 4)], "r": []},
         "hold let go: its foot taps a key out of its reach, the hold stays lit to its end": {"l": [("0", 0, 2)], "r": [("1", 0, 0.28), ("2", 0.5, 0.809), ("3", 1, 2)]},
         "tap next to its hold, again: the foot lifts and lands in place": {"l": [("02", 0, 0.94), ("02", 1, 2), ("2", 2, 3)], "r": [("1", 0.5, 3)]},
         "bracket to bracket on a shared key: the whole foot lifts": {"l": [("01", 0, 0.83), ("02", 1, 2)], "r": []},
         "mine under the foot": {"l": [("0", 0, 0.65), ("0", 1, 2)], "r": []},
         "mine on a bracket key as the foot leaves it: off both at the mine": {"l": [("01", 0, 0.9), ("2", 1, 2)], "r": []},
-        "hold over just before the next arrow: the foot leaves from there": {"l": [], "r": [("3", 0, 0.5), ("13", 0.5, 1), ("3", 1.083, 2.083)]},
+        "hold over just before the next arrow: the foot leaves from there": {"l": [], "r": [("3", 0, 0.345), ("13", 0.5, 1), ("3", 1.083, 2.083)]},
         "silence: both feet lift one beat after the last arrow": {"l": [("0", 0, 1.5), ("1", 4, 5)], "r": [("3", 0.5, 1.5)]},
         "a beat and a half is no silence: the foot stays on its key, to jump from there":
-            {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.773), ("3", 0.833, 1.167)]},
+            {"l": [("0", 0.5, 0.773), ("0", 0.833, 1.167)], "r": [("3", 0, 0.713), ("3", 0.833, 1.167)]},
         "no analysis: the keys follow the notes": {"l": [], "r": []},
     }
     async def motion_of(rows, holds, tempo, steps_back=(), holds_let_go=()):
@@ -1002,7 +1006,9 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     await asyncio.sleep(0.6)
     await page.screenshot(out / "07_opened_chart.png")
     expect(await page.eval("!document.getElementById('view-generate').classList.contains('hidden')"), "back on the song list")
-    expect(await page.eval("document.getElementById('diff-panel').hidden"), "no generation settings for an opened chart")
+    expect(await page.eval("!document.getElementById('diff-panel').hidden"), "generation settings for an opened chart with its audio")
+    taken = await page.eval("[...document.querySelectorAll('.diff-row.taken')].map((r) => r.dataset.slot).sort().join()")
+    expect(taken == await page.eval(f"[...{SELECTED}.file_slots].sort().join()") != "", f"the file's difficulties can't be generated over ({taken})")
     expect(await page.eval("document.getElementById('results-title').textContent") == "Charts du fichier", "results titled for a file")
     cards = await page.eval("document.querySelectorAll('.result-card').length")
     expect(cards == len([c for c in simfile.load(source).charts if c.steps_type == "dance-single"]), f"one card per chart ({cards})")
@@ -1080,11 +1086,36 @@ async def check_opened_chart(page: Page, song: Path, out: Path) -> None:
     expect(len(simfile.load(saved).charts) == len(simfile.load(source).charts), "all charts of the file kept")
     expect(simfile.load(saved).tags.get("BANNER") == simfile.load(source).tags.get("BANNER"), "file tags kept")
 
+    # The file's timing against the one heard in the audio, and one more difficulty generated on the file's.
+    timing = await page.eval("JSON.stringify(window.__autostepper.state.detail.analysis.timing)")
+    await page.eval("window.__autostepper.setView('generate'); document.querySelector('.stage').scrollTop = 0; true")
+    await page.wait(f"{SELECTED}.sync_status === 'ready' && document.querySelectorAll('#song-sync .sync-gap').length === 2", 60, "timing compared with the audio")
+    print("  sync:", await page.eval("document.getElementById('song-sync').innerText.replace(/\\s+/g, ' ')"))
+    await page.eval("""(() => {
+      for (const row of document.querySelectorAll('.diff-row:not(.taken)')) {
+        const box = row.querySelector('.toggle');
+        if (box.checked !== (row.dataset.slot === 'Easy')) box.click();
+      }
+      return true;
+    })()""")
+    await asyncio.sleep(0.5)
+    await page.screenshot(out / "08c_opened_sync_and_difficulties.png")
+    print("  hint:", await page.eval("document.getElementById('generate-hint').textContent"))
+    await page.click("#btn-generate")
+    await page.wait(f"{SELECTED}.status === 'done' && !!window.__autostepper.state.detail.chart_data.Easy", 90, "difficulty added to the opened file")
+    await asyncio.sleep(0.8)
+    await page.screenshot(out / "08d_opened_difficulty_added.png")
+    expect(await page.eval("document.querySelectorAll('.result-card').length") == cards + 1, "its card next to the file's")
+    expect(await page.eval("document.querySelectorAll('.result-card .again').length") == 1
+           and await page.eval("document.querySelectorAll('.result-card .added').length") == 1, "only the added chart can be generated again")
+    expect(await page.eval("JSON.stringify(window.__autostepper.state.detail.analysis.timing)") == timing, "the file's timing untouched")
+
     # Without audio: analysis all the same, and playback over silence.
     await send_files(page, source)
     await page.wait(f"{OPENED_AND_READY} && !{SELECTED}.has_audio", 60, "chart opened without audio")
     await asyncio.sleep(0.5)
     await page.screenshot(out / "09_opened_without_audio.png")
+    expect(await page.eval("document.getElementById('diff-panel').hidden && document.getElementById('song-sync').hidden"), "no audio, no generation nor timing to compare")
     print("  toast:", await page.eval("[...document.querySelectorAll('.toast-item')].map((e) => e.textContent).join(' | ')"))
     print("  legend:", await page.eval("document.getElementById('song-legend').textContent"))
     await page.click(".result-card .open")
